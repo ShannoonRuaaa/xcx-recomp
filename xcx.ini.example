@@ -311,6 +311,9 @@
 # imported into Vulkan), mirror (pools used as buffers get a copy in video memory) or verify (mirror plus a check of
 # every copy; slow).
 # memory = auto
+# Use separate Vulkan blocks for small texture images. 0 keeps the standard allocator.
+# Set 1 to 1024 MiB per block and restart. Large images use individual allocations.
+# tex_block_mib = 0
 # A new texture created over a live texture's memory starts with that content instead of empty.
 # tex_alias = 1
 # Host zstd decoder in place of the game's (0 = the game's), and a check that decodes every call both ways and logs

@@ -2639,6 +2639,12 @@ void vk_mem_shutdown(void) {
     for (int i = 0; i < ndead; i++) dead[i].seq = 0, dead[i].tl = 0;   // the device is idle
     collect_locked(c);
     tl_noted = keep;
+    // Deferred images have left the pool. Release the background thread's spare allocation last.
+    if (c->texture_pool) {
+        vk_headroom_textures(NULL, 0, 0);
+        vmaDestroyPool(c->vma, c->texture_pool);
+        c->texture_pool = NULL;
+    }
     for (int i = 0; i < nspare; i++) {
         vkDestroyFence(c->device, spare[i].fence, NULL);
         free(spare[i].stg);

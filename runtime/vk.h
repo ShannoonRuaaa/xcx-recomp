@@ -26,6 +26,9 @@ typedef struct VkCtx {
     VkQueue xfer_queue;                     // equals gfx_queue when xfer_shared
     int xfer_shared;                        // 1: no separate queue; serialise with gfx_queue
     VmaAllocator vma;
+    VkDeviceSize texture_block;   // zero leaves images in the standard allocator
+    VmaPool texture_pool;         // created on first use under the texture lock
+    uint32_t texture_type;
     VkSemaphore timeline;                   // one timeline semaphore; values are issued by vk_sync.c
     VkDebugUtilsMessengerEXT messenger;
     volatile int32_t validation_errors;        // errors seen by the messenger (XCX_VK_VALIDATION=1)
@@ -257,6 +260,7 @@ int vk_mem_vram(uint64_t *used, uint64_t *budget, int *exact);
 // VRAM headroom (vk_headroom.c): the VMA callbacks that see new device memory, and the thread that allocates the next
 // block of each memory type in use ahead of the render thread.
 const VmaDeviceMemoryCallbacks *vk_headroom_callbacks(void);
+void vk_headroom_textures(VmaPool pool, uint32_t type, VkDeviceSize block);
 void vk_headroom_start(void);
 void vk_headroom_stop(void);   // before vmaDestroyAllocator
 int vk_mem_resolve(uint64_t addr, uint64_t size, VkMemSpan *out);   // 1 when all of [addr, addr+size) is backed
@@ -395,6 +399,10 @@ void vk_texture_stats(uint64_t *images, uint64_t *uploads, uint64_t *reuploads);
 // (images not bound into pool memory).
 typedef struct { uint64_t live, released, own_live, own_released, bytes_live, bytes_released; } VkTexCensus;
 void vk_texture_census(VkTexCensus *s);
+// Keep large images out of the pool so that one image cannot pin most of a block.
+static inline int vk_texture_separate(VkDeviceSize block, VkDeviceSize size, VkBool32 preferred, VkBool32 required) {
+    return block && (required || preferred || size >= block / 4);
+}
 void vk_texture_shutdown(void);                     // vk_mem_shutdown calls it
 void vk_texture_new_submit(void);                   // a queue submit starts: draw bindings check storage again
 uint32_t vk_texture_submit_baseline(void);          // asynchronous replay, at the game's submit: see vk_texture.c

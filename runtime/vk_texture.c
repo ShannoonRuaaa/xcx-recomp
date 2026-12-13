@@ -336,6 +336,54 @@ static void init_image(Tex *e, VkCommandBuffer cb) {
     }
 }
 
+// create_tex holds the texture lock. Select the pool's type from the first compatible small image.
+static VmaPool image_pool(VkCtx *c, uint32_t bits) {
+    if (c->texture_pool) return bits & (1u << c->texture_type) ? c->texture_pool : NULL;
+
+    VmaAllocationCreateInfo local = {.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT};
+    VmaPoolCreateInfo info = {.blockSize = c->texture_block};
+    if (vmaFindMemoryTypeIndex(c->vma, bits, &local, &info.memoryTypeIndex) != VK_SUCCESS) return NULL;
+
+    VmaPool pool;
+    if (vmaCreatePool(c->vma, &info, &pool) != VK_SUCCESS) {
+        c->texture_block = 0;
+        rt_log("vk: texture pool unavailable, using standard allocation");
+        return NULL;
+    }
+    c->texture_type = info.memoryTypeIndex;
+    c->texture_pool = pool;
+    vk_headroom_textures(pool, c->texture_type, c->texture_block);
+    rt_log("vk: texture pool on type %u with %llu MiB blocks", c->texture_type,
+           (unsigned long long)(c->texture_block >> 20));
+    return pool;
+}
+
+// Only images with their own allocation take this path. Aliases of guest pool storage stay bound there.
+static VkResult allocate_image(VkCtx *c, const VkImageCreateInfo *ci, VkImage *image, VmaAllocation *allocation) {
+    VmaAllocationCreateInfo standard = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+    if (c->texture_block) {
+        VkMemoryDedicatedRequirements dedicated = {.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
+        VkMemoryRequirements2 req = {.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, .pNext = &dedicated};
+        VkDeviceImageMemoryRequirements query = {.sType = VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS,
+                                                 .pCreateInfo = ci};
+        vkGetDeviceImageMemoryRequirements(c->device, &query, &req);
+        VmaAllocationCreateInfo ai = {0};
+        if (vk_texture_separate(c->texture_block, req.memoryRequirements.size,
+                                dedicated.prefersDedicatedAllocation, dedicated.requiresDedicatedAllocation)) {
+            ai = standard;
+            ai.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+        } else {
+            ai.pool = image_pool(c, req.memoryRequirements.memoryTypeBits);
+        }
+        if (ai.pool || ai.flags) {
+            VkResult result = vmaCreateImage(c->vma, ci, &ai, image, allocation, NULL);
+            if (result == VK_SUCCESS) return result;
+            // There may still be space in a default block. Try it before evicting cached textures.
+        }
+    }
+    return vmaCreateImage(c->vma, ci, &standard, image, allocation, NULL);
+}
+
 // defer_init: the caller records the image's first transition (init_image or alias_copy).
 static Tex *create_tex(const tex_t *t, const TexKey *k, int defer_init, int optional) {
     static volatile int32_t n_unmapped, n_unsupported, n_failed, n_unbound;
@@ -429,14 +477,13 @@ static Tex *create_tex(const tex_t *t, const TexKey *k, int defer_init, int opti
         }
     }
     if (!img) {
-        VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
-        VkResult r = vmaCreateImage(c->vma, &ci, &ai, &img, &e->alloc, NULL);
+        VkResult r = allocate_image(c, &ci, &img, &e->alloc);
         // Out of memory: drop every released texture that has its own memory (trim_released), free the dropped
         // images no submission uses any more (vk_mem_collect) and try once more. Memory a submission in flight still
         // uses comes back when it retires, so a later lookup of this texture can succeed where this one fails.
         if ((r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY) && trim_released(1)) {
             vk_mem_collect();
-            r = vmaCreateImage(c->vma, &ci, &ai, &img, &e->alloc, NULL);
+            r = allocate_image(c, &ci, &img, &e->alloc);
         }
         if (r != VK_SUCCESS) {
             log_limited(&n_failed, "image creation failed (%d): nvn fmt %#x %ux%ux%u target %d levels %u layers %u", (int)r,

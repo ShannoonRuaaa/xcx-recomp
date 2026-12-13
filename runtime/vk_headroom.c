@@ -34,7 +34,10 @@ static struct {
     volatile int64_t types;    // memory types a thread other than this one allocated device memory of
     volatile int64_t made;     // blocks this thread brought in
     volatile int64_t other;    // device memory of 32 MiB or more other threads allocated (VMA blocks, large dedicated)
-    VmaAllocation anchor[64]; // per memory type: the half block that keeps the newest spare block from being deleted
+    VmaAllocation anchor[65];   // slots 0..63 for default pools, 64 for the texture pool
+    VmaPool textures;
+    uint32_t texture_type;
+    VkDeviceSize texture_block;
 } H;
 
 static void VKAPI_PTR on_allocate(VmaAllocator a, uint32_t type, VkDeviceMemory m, VkDeviceSize size, void *user) {
@@ -73,14 +76,25 @@ static void drop_anchor(const VkCtx *c, uint32_t type) {
     H.anchor[type] = NULL;
 }
 
-static void top_up(const VkCtx *c, uint32_t type) {
-    VkDeviceSize block = block_size(c, type);
+// Removing the pool waits out any active top-up before vk_mem_shutdown destroys it.
+void vk_headroom_textures(VmaPool pool, uint32_t type, VkDeviceSize block) {
+    if (!H.started) return;
+    plat_mutex_lock(&H.lock);
+    drop_anchor(vk_ctx(), 64);
+    H.textures = pool;
+    H.texture_type = type;
+    H.texture_block = block;
+    plat_mutex_unlock(&H.lock);
+}
+
+static void top_up(const VkCtx *c, uint32_t type, VmaPool pool, VkDeviceSize block) {
+    uint32_t slot = pool ? 64 : type;
     if (!room(c, type, block)) {
-        drop_anchor(c, type);
+        drop_anchor(c, slot);
         return;
     }
     VkMemoryRequirements req = {.size = block / 2, .alignment = 256, .memoryTypeBits = 1u << type};
-    VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_UNKNOWN};
+    VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_UNKNOWN, .pool = pool};
     VmaAllocation a;
     int64_t before = H.made;
     if (vmaAllocateMemory(c->vma, &req, &ai, &a, NULL) != VK_SUCCESS) return;
@@ -88,12 +102,12 @@ static void top_up(const VkCtx *c, uint32_t type) {
         vmaFreeMemory(c->vma, a);
         return;
     }
-    drop_anchor(c, type);
-    H.anchor[type] = a;
+    drop_anchor(c, slot);
+    H.anchor[slot] = a;
     static volatile int32_t logged;
     if (plat_inc32(&logged) <= 32)
-        rt_log("vk: headroom: a %.0f MiB block of memory type %u allocated ahead (%lld so far; %lld allocations of 32 MiB "
-               "or more on other threads)", (double)block / 1048576.0, type, (long long)H.made, (long long)H.other);
+        rt_log("vk: headroom: a %.0f MiB block of memory type %u%s allocated ahead (%lld so far; %lld allocations of 32 MiB "
+               "or more on other threads)", (double)block / 1048576.0, type, pool ? " (textures)" : "", (long long)H.made, (long long)H.other);
 }
 
 static void headroom_main(void *arg) {
@@ -108,10 +122,13 @@ static void headroom_main(void *arg) {
         plat_mutex_lock(&H.lock);
         const VkCtx *c = H.stop ? NULL : vk_ctx();
         for (uint32_t t = 0; c && t < c->mem_props.memoryTypeCount && t < 64; t++)
-            if (watch >> t & 1) top_up(c, t);
+            if (watch >> t & 1) {
+                top_up(c, t, NULL, block_size(c, t));
+                if (H.textures && t == H.texture_type) top_up(c, t, H.textures, H.texture_block);
+            }
         int stop = H.stop;
         if (stop && (c = vk_ctx()))
-            for (uint32_t t = 0; t < 64; t++) drop_anchor(c, t);
+            for (uint32_t t = 0; t < 65; t++) drop_anchor(c, t);
         plat_mutex_unlock(&H.lock);
         if (stop) return;
     }
@@ -123,7 +140,7 @@ void vk_headroom_stop(void) {
     plat_mutex_lock(&H.lock);
     H.stop = 1;
     const VkCtx *c = vk_ctx();
-    for (uint32_t t = 0; c && t < 64; t++) drop_anchor(c, t);
+    for (uint32_t t = 0; c && t < 65; t++) drop_anchor(c, t);
     plat_mutex_unlock(&H.lock);
     plat_event_set(&H.ev);
 }

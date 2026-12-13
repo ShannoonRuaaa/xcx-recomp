@@ -597,6 +597,12 @@ static int test_gpu(void) {
     if (test_import(&pool) || test_readfile(pool.mem + 0x38000) || test_virtual(&phys, &virt)) return 1;
     GCHECK(vk_pool_init(&tpool), "vk_pool_init of the texture pool");
     if (test_textures(&tpool, &phys)) return 1;
+    if (vk_ctx()->texture_pool) {
+        VmaStatistics stats;
+        vmaGetPoolStatistics(vk_ctx()->vma, vk_ctx()->texture_pool, &stats);
+        GCHECK(stats.blockBytes == vk_ctx()->texture_block * stats.blockCount, "texture pool block size");
+        printf("probe-vkmem: texture pool %u blocks, %u allocations\n", stats.blockCount, stats.allocationCount);
+    }
     VkMemStats st;
     vk_mem_stats(&st);
     GCHECK(st.imported_pools == 2 && st.physical_pools == 1 && st.virtual_pools == 1 && !st.import_failures,
@@ -610,6 +616,11 @@ static int test_gpu(void) {
 }
 
 int probe_vkmem(void) {
+    GCHECK(!vk_texture_separate(0, 4096, 0, 0), "texture pool disabled");
+    GCHECK(!vk_texture_separate(4096, 1023, 0, 0) && vk_texture_separate(4096, 1024, 0, 0),
+           "texture pool size cutoff");
+    GCHECK(vk_texture_separate(4096, 512, 1, 0) && vk_texture_separate(4096, 512, 0, 1),
+           "dedicated texture requests");
     if (test_deswizzle() || test_box() || test_astc() || test_formats()) return 1;
     printf("probe-vkmem: cpu part passed (%u deswizzle cases, %u astc blocks, formats: %u mapped, %u supported by the GPU, "
            "%u unsupported by the GPU, %u unmapped, %u with a fallback)\n",
