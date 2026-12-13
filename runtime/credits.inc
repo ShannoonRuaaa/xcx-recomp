@@ -49,6 +49,7 @@ CREDIT_CONTRIBUTOR("lcd1232", "Russian text in the Linux setup")
 CREDIT_CONTRIBUTOR("tuwary", "An alpha-to-coverage fix for older AMD GPUs")
 CREDIT_CONTRIBUTOR("h-a-forster", "A large CPU saving on Linux: each thread asks for its id once, not on every lock")
 CREDIT_CONTRIBUTOR("simonwjackson", "Linux builds from folders with special characters in their path")
+CREDIT_CONTRIBUTOR("ShannoonRuaaa", "Settings menu contributions")
 
 CREDIT_PROJECT("TotK Recomp", "Valiantsin Dzerakh")
 CREDIT_PROJECT("Ryujinx", "the Ryujinx team")

@@ -85,6 +85,7 @@ How the game's file reads work, and the wrong cancel the recomp corrects: [File 
 - [tuwary](https://github.com/tuwary): An alpha-to-coverage fix for older AMD GPUs
 - [h-a-forster](https://github.com/h-a-forster): A large CPU saving on Linux: each thread asks for its id once, not on every lock
 - [simonwjackson](https://github.com/simonwjackson): Linux builds from folders with special characters in their path
+- [ShannoonRuaaa](https://github.com/ShannoonRuaaa): Settings menu contributions
 
 Each setting in the F1 menu names who added it under its description; the Credits tab lists the people above, the authors whose mods the mod library lists, the projects below and the community cheat list's authors.
 

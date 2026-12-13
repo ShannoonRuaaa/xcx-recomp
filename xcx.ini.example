@@ -267,6 +267,9 @@
 # async_preempt = 1
 # Replay NVN submissions on their own thread, at most one frame behind the game (1 = on). Adds up to a frame of latency.
 # replay_async = 0
+# With async_preempt = 1 or 2, check for a higher-priority waiter on return from a host or system call.
+# A pending request can then transfer the virtual core before the next guest checkpoint. Read at start.
+# host_checkpoint = 0
 # With replay_async = 1: the mirrored vertex and storage data of each frame is read as of the game's submit
 # (copy-on-write), so models do not stretch into spikes at the start of camera pans with large crowds (1 = on).
 # mirror_cow = 0

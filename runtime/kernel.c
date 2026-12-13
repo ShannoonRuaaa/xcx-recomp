@@ -342,6 +342,9 @@ static int core_allowed(const RtThread *t, int c) { return (int)((t->mask >> c) 
 #define AP_FIRST_NS 250000ull   // the waiter spins this long before the first interruption (most waits end sooner)
 #define AP_GAP_NS 1000000ull    // and interrupts the same owner at most this often
 static int g_ap = -1, g_ap_int;   // g_ap_int: interrupt owners (XCX_ASYNC_PREEMPT=2: inheritance and disable only)
+static void checkpoint(int host_return);
+static int yield_on_return;
+static uint64_t host_handoffs;   // actual transfers, counted under the kernel lock
 static int g_ap_log;              // redirects logged so far (AP_LOG_N)
 #define AP_LOG_N 40
 static uintptr_t g_gen_lo, g_gen_hi;   // host code of the lifted modules: first and last function start
@@ -377,6 +380,8 @@ static void ap_init(void) {
             kern_host_track = 1;
         }
     }
+    yield_on_return = g_ap && cfg_bool("XCX_HOST_CHECKPOINT");
+    if (yield_on_return) rt_log("kernel: host return checkpoints enabled");
     rt_log("kernel: asynchronous preemption of virtual cores %s, priority inheritance and preemption disable %s; lifted "
            "code exe+%#llx-exe+%#llx", g_ap_int ? "on" : "off", g_ap ? "on (XCX_ASYNC_PREEMPT=0 turns all off)" : "off",
            (unsigned long long)(g_gen_lo ? g_gen_lo - plat_exe_base() : 0),
@@ -626,6 +631,9 @@ int kern_core_diag_on(void) { return g_diag > 0; }
 void kern_host_left(void *thread) {
     RtThread *t = thread;
     if (g_diag > 0 && t->dg_kick && t->dg_host_kick && !t->dg_host_end) t->dg_host_end = kern_now_ns();
+    // hostfn_tracked and rt_svc call here only when the outermost call has finished.
+    // The normal checkpoint rechecks the waiter and honours the guest preemption disable flag.
+    if (yield_on_return && t == tcur) checkpoint(1);
 }
 
 static int dg_in_host(const RtThread *o) { return __atomic_load_n(&o->host_depth, __ATOMIC_RELAXED) > 0; }
@@ -722,8 +730,11 @@ static void dg_sample(RtThread *t) {
 void kern_core_diag_frame(uint64_t frame, uint64_t interval_ns) {
     if (g_ap > 0 && frame && frame % 600 == 0) {   // XCX_ASYNC_PREEMPT counters since the start
         lock();
+        uint64_t transfers = host_handoffs;
         uint64_t v[8] = {g_ap_sent, g_ap_taken, g_ap_host, g_ap_pc, g_ap_deferred, g_ap_fail, g_ap_spin_ok, g_sync36};
         unlock();
+        if (yield_on_return)
+            rt_log("kernel: frame %llu: %llu host return handoffs", (unsigned long long)frame, (unsigned long long)transfers);
         rt_log("kernel: frame %llu: asynchronous preemption: %llu interrupted, %llu cores given up there; refused: "
                "%llu in a host call, %llu outside game code, %llu preemption disabled, %llu failed; %llu waits ended "
                "in the first spin; SVC 0x36 %llu",
@@ -1029,7 +1040,7 @@ void rt_spin_gate(Cpu *c, uint64_t head) {
 
 // A pending preempt request, at an SVC or an indirect call. The core goes over only if a better thread still waits
 // for it, so core_put grants it to a waiter better than t; a stale request (that waiter got another core) is dropped.
-void kern_checkpoint(void) {
+static void checkpoint(int host_return) {
     RtThread *t = tcur;
     if (!t || !__atomic_load_n(&t->preempt, __ATOMIC_RELAXED)) return;
     lock();
@@ -1043,6 +1054,7 @@ void kern_checkpoint(void) {
         t->preempt = 0;
         g_ap_deferred++;
     } else if (better) {
+        if (host_return) host_handoffs++;
         core_put(t);   // clears preempt (after the sched trace reads it)
         core_take(t);
     } else {
@@ -1054,6 +1066,8 @@ void kern_checkpoint(void) {
     }
     unlock();
 }
+
+void kern_checkpoint(void) { checkpoint(0); }
 
 // kern_ap_stub, on the interrupted owner: where to jump back to, then the core given up as at a checkpoint.
 uint64_t kern_ap_rip(void) { return tcur->ap_rip; }
