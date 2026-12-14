@@ -101,6 +101,7 @@ struct RtThread {
     PlatIntr *hthr;            // the host thread, for plat_intr_stop / resume; open while it may own a core
     uint64_t ap_rip;           // the interrupted host rip kern_ap_stub returns to
     uint64_t ap_last;          // the last redirect attempt on this owner
+    uint64_t host_request_ns;  // published with preempt, read by the owner on host return
     int ap_pending;            // redirected to kern_ap_stub, which has not reached kern_ap_yield yet
     // XCX_CORE_DIAG (holding G, except dg_host_end, which only the thread itself writes)
     uint64_t dg_since;         // as a waiter: core wait start
@@ -631,9 +632,11 @@ int kern_core_diag_on(void) { return g_diag > 0; }
 void kern_host_left(void *thread) {
     RtThread *t = thread;
     if (g_diag > 0 && t->dg_kick && t->dg_host_kick && !t->dg_host_end) t->dg_host_end = kern_now_ns();
-    // hostfn_tracked and rt_svc call here only when the outermost call has finished.
-    // The normal checkpoint rechecks the waiter and honours the guest preemption disable flag.
-    if (yield_on_return && t == tcur) checkpoint(1);
+    // Give short waits the same grace period as an interrupt. Only the owner clears
+    // preempt, so the request time stays stable until this thread releases its core.
+    if (yield_on_return && t == tcur && __atomic_load_n(&t->preempt, __ATOMIC_ACQUIRE) &&
+        kern_now_ns() - t->host_request_ns >= AP_FIRST_NS)
+        checkpoint(1);
 }
 
 static int dg_in_host(const RtThread *o) { return __atomic_load_n(&o->host_depth, __ATOMIC_RELAXED) > 0; }
@@ -896,6 +899,7 @@ static void core_kick(void) {
             o->dg_host_kick = dg_in_host(o);
             o->dg_host_end = 0;
         }
+        if (yield_on_return) o->host_request_ns = kern_now_ns();
         __atomic_store_n(&o->preempt, 1, __ATOMIC_RELEASE);
     }
 }
