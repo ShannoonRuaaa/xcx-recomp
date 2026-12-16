@@ -39,6 +39,7 @@ static struct {
     int decided;
     unsigned ow, oh;   // output (docked)
     int on;            // res_init wrote the table
+    float ui_fit;      // read with the output size, applied only after the table write succeeds
     int scale;         // XCX_RENDER_SCALE in percent, 0 for the game's own
 } R;
 
@@ -60,6 +61,9 @@ static void decide(void) {
     } else {
         rt_log("resolution: XCX_OUTPUT_RES=%s is not <width>x<height> in 640x360..7680x4320; 1920x1080", o);
     }
+    R.ui_fit = 1.0f;
+    if (cfg_bool("XCX_UI_FIT") && R.ow * 9 > R.oh * 16)
+        R.ui_fit = (16.0f * R.oh) / (9.0f * R.ow);
     const char *s = cfg_value("XCX_RENDER_SCALE");
     int pct = s ? atoi(s) : 0;
     if (pct >= 25) {
@@ -176,11 +180,5 @@ void res_sizes(unsigned out[2], unsigned scene[2]) {
 // The interface's horizontal scale on a frame wider than the game's 16:9 canvas (nvn_api_cmd.c ui_fit), 1 otherwise.
 // XCX_UI_FIT=0 keeps the stretched interface.
 float res_ui_fit(void) {
-    static float k = -1;
-    if (k < 0) {
-        const char *s = cfg_get("XCX_UI_FIT");
-        float wide = 16.0f / 9 * R.oh / R.ow;
-        k = (!R.on || (s && !strcmp(s, "0")) || wide >= 1) ? 1 : wide;
-    }
-    return k;
+    return R.on ? R.ui_fit : 1.0f;
 }

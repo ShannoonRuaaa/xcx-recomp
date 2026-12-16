@@ -470,6 +470,7 @@ void rt_frame_presented(const tex_t *t, uint64_t n) {
     rt_day_length_update();
     rt_dawn_dusk_update();
     rt_battle_results_update();
+    rt_battle_spoils_update();
     rt_battle_music_update();
     mod_state_update();   // a save the game loaded: its mods' state (runtime/mod_state.c)
     collect_box_update();   // the mods' collectibles in the item box (runtime/collect_box.c)

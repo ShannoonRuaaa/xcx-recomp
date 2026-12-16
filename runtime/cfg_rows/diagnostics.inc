@@ -1,5 +1,7 @@
 // Diagnostics: logs, the flight recorder, dumps, profiles, probes, test hooks.
 // Rows: runtime/cfg_rows/README.md.
+CFG_ROW("WB_FENCE_LIMIT", "diagnostics", "-1", "-1..1073741824", RESTART)
+CFG_CREDIT("WB_FENCE_LIMIT", NULL, "ShannoonRuaaa", "TotK Recomp")
 CFG_ROW("TRACE", "diagnostics", "", NULL, RESTART)
 CFG_CREDIT("TRACE", NULL, "jmars125", "TotK Recomp")
 CFG_ROW("FLIGHT", "diagnostics", "0", "0|1", RESTART)

@@ -1,0 +1,14 @@
+# Battle spoils panel: the darker band behind the counts, between the line's two levels (unit y 2..54), its
+# left edge on the slant. Dark at 40% over the backdrop. Drawn from x 294 to the unit's right edge.
+name = "spoils_countband"
+what = "spoils: counts band, slanted left edge, dark 40% (three-part)"
+size = [76, 52]
+color = [14, 15, 23]
+blend = "alpha"
+alpha = 0.4
+slices = { left = 60, middle = 8 }
+ship = true
+
+[[shape]]
+kind = "polygon"
+points = [[52, 0], [76, 0], [76, 52], [0, 52]]

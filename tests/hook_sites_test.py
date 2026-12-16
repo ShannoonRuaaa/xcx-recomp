@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / 'recomp'))
 import avatar_beard  # noqa: E402
 import avatar_hair  # noqa: E402
 import battle_results  # noqa: E402
+import battle_spoils  # noqa: E402
 import battle_music  # noqa: E402
 import file_cancel  # noqa: E402
 import hook_checks  # noqa: E402
@@ -121,6 +122,10 @@ class HookSites(unittest.TestCase):
     def test_battle_results(self):
         self.check(battle_results)
         self.mismatch(battle_results)
+
+    def test_battle_spoils(self):
+        self.check(battle_spoils)
+        self.mismatch(battle_spoils)
 
     def test_battle_music(self):
         self.check(battle_music)

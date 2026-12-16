@@ -309,6 +309,11 @@ change passes these, all run with `.venv`:
 
 Screens are checked by replaying button presses and saving pictures of the window: [ui-testing.md](ui-testing.md).
 
+On Windows, `xcx.exe --probe-vkdevice` reports the change in process private bytes during a temporary 64 MiB
+device allocation. It requires a discrete GPU, VK_EXT_memory_budget and at least 256 MiB free on a device-only
+memory type. A rise of at least 32 MiB counts as a charge. Other threads can affect the reading and some drivers
+charge only on first use. An unavailable reading leaves the device test result alone. Normal launches skip the probe.
+
 Runtime probes, each a mode of `xcx.exe` (the list is at the top of `runtime/main.c`): `--probe-kernel`,
 `--probe-vkexec`, `--probe-nvn-tex` and `--probe-shader` cover most runtime changes. `--probe-cheats` checks the cheat
 format and interpreter ([cheats.md](cheats.md)).

@@ -2,6 +2,8 @@
 // Rows: runtime/cfg_rows/README.md.
 CFG_ROW("ASYNC_PREEMPT", "performance", "1", "0|1|2", RESTART)
 CFG_CREDIT("ASYNC_PREEMPT", NULL, "jmars125", "TotK Recomp")
+CFG_ROW("AP_FIRST_US", "performance", "250", "10..1000", RESTART)
+CFG_CREDIT("AP_FIRST_US", NULL, "ShannoonRuaaa", "TotK Recomp")
 CFG_ROW("REPLAY_ASYNC", "performance", "0", "0|1", RESTART)
 CFG_CREDIT("REPLAY_ASYNC", NULL, "jmars125", "TotK Recomp")
 CFG_ROW("MIRROR_COW", "performance", "0", "0|1", RESTART)   // with REPLAY_ASYNC only (vk_memory.c copy-on-write snapshot)

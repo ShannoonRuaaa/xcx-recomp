@@ -1,10 +1,10 @@
 // VRAM headroom: the next VMA block of a memory type is allocated on a background thread, not on the render thread.
 //
-// VMA places an allocation in an existing block of its memory type and allocates a new block (vkAllocateMemory, 32 to
-// 256 MiB) only when none has room. On the render thread that took 8-19 ms per block, several times in the first
+// VMA places an allocation in an existing block of its memory type and allocates a new block (vkAllocateMemory)
+// only when none has room. On the render thread that took 8-19 ms per block, several times in the first
 // minute of play while VRAM grows (textures from create_tex, mirrors). A new VkDeviceMemory made by any other thread
 // (VMA's pfnAllocate callback) wakes this thread for its memory type, which it then checks every 500 ms. A check
-// allocates half a default block of that type (the largest size VMA still places in blocks, not in dedicated memory).
+// allocates half a preferred block of that type (the largest size VMA still places in blocks, not in dedicated memory).
 // When a block has that much room the allocation lands there and is freed at once. When none has, VMA allocates a new
 // block here, and the allocation stays as that block's anchor: VMA deletes an empty block at the next free of its
 // type (VmaBlockVector::Free, "we have another empty block"), so a spare block left empty lasted until the next
@@ -18,7 +18,6 @@
 #include <string.h>
 
 #include "cfg.h"
-#include "low_memory.h"
 #include "host.h"
 #include "vk.h"
 #include "platform/platform.h"
@@ -62,8 +61,7 @@ const VmaDeviceMemoryCallbacks *vk_headroom_callbacks(void) {
 
 static VkDeviceSize block_size(const VkCtx *c, uint32_t type) {
     VkDeviceSize heap = c->mem_props.memoryHeaps[c->mem_props.memoryTypes[type].heapIndex].size;
-    if (heap <= HR_SMALL_HEAP) return heap / 8;
-    return cfg_low_memory() ? LOW_HEAP_BLOCK : 256ull << 20;
+    return heap <= HR_SMALL_HEAP ? heap / 8 : c->heap_block;
 }
 
 static int room(const VkCtx *c, uint32_t type, VkDeviceSize block) {

@@ -41,7 +41,7 @@ on, from the rows its owners register. See [coop.md](coop.md), "The answer table
 | 0xc8880 | "is the online manager up?" (the online page waits on it): its call to the manager | yes when there is a manager (inline, in place of the call) |
 | 0x4e3ae8 | "logged in?" (network, client library, a game session) | yes while ours (`sim_logged_in`, second instruction) |
 | 0x4de270 | Quick Assignment's matchmaking request | join our squad (`sim_quick_assignment`) |
-| 0x4dd310, 0x4dd3b8 | "connected?", "connected as the same user?" | yes while in a squad, ours or an add-on's (`sim_connected`, `sim_user_ok`, [coop.md](coop.md#the-session-who-holds-the-squad)) |
+| 0x4dd310, 0x4dd3b8 | "connected?", "connected as the same user?" | yes while in a squad, ours or an add-on's (`sim_connected`, `sim_user_ok`, [coop.md](coop.md#the-session-who-holds-the-squad)); the one exception is 0x4dd310's caller returning to 0x1197c8, the barracks' room check, which always hears no |
 | 0x4dee90 | Accept and Recruit's recruiting request from server matchmaking data | branch to the function's own "not connected" path (no server data to read) |
 | 0x4ef090, 0x4f69d4, 0x4f7210 | open a named session; its ready check; its per-frame update | a stand-in session; not ready; nothing to do |
 | 0x4dd3f8 | the squad session's seconds left (drives disband warnings) | a week while in a squad, ours or an add-on's, so it never disbands while you play |

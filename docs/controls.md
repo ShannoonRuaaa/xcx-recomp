@@ -1,5 +1,9 @@
 # Controls
 
+In **F1 → Controls**, choose an unused **Walk key** and hold it while moving with the keyboard.
+**Walking speed** scales left-stick movement from 0.20 to 0.90 (default 0.51). It leaves the camera,
+gamepad and existing bindings alone. The modifier starts off. Choose Off to restore full speed.
+
 Input comes from the first SDL3 gamepad, the keyboard and the mouse, merged into one Switch controller (`runtime/input_win.c`). Buttons are ORed; each stick takes the source with the larger deflection. Keys and mouse buttons count only while the game window is in the foreground. `XCX_INPUT=none` disables both (automated runs). `XCX_*` settings can also be set in `xcx.ini` next to `xcx.exe` (`input = none`, `motion = 0`, `rumble = 0`); the environment overrides the file. `XCX_RUMBLE_STRENGTH` is the rumble strength in percent (0 to 300, default 130; 0 is the same as `rumble = 0`). `XCX_RUMBLE_CURVE` is the exponent applied to the amplitude before the strength (0.2 to 1.5, default 0.6; lower makes weak pulses stronger, 1 is linear). `XCX_RUMBLE_TRIGGERS=1` also drives the impulse triggers of an Xbox pad.
 
 `XCX_PAD_LAYOUT` (`pad_layout`, the *Confirm button* row on the Controls tab, live; options Automatic, Right and Bottom) picks which face button is Switch A, the game's confirm button:

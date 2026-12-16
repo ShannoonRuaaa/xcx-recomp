@@ -17,6 +17,7 @@ layout(push_constant) uniform P {
     float bias;   // the angle (as its cosine) a tap must rise over the surface before it counts
     float lo;     // the darkest it gets: the result is lo + (1 - lo) * occlusion, so dense foliage keeps its detail
     float r2;     // the odd taps' radius (metres; 0 = the same as the even ones): broad shade and creases in one pass
+    float trace_rays; // use the ray march instead of the spiral disc
 } pc;
 
 const int TAPS = 16;
@@ -39,6 +40,46 @@ float dist_at(vec2 uv) {   // uv: a texel centre (snap)
 vec3 pos_at(vec2 uv, float z) {   // view space, the camera looking down -z
     vec2 ndc = uv * 2.0 - 1.0;
     return vec3(ndc.x * z / pc.proj.z, ndc.y * z / pc.proj.w, -z);
+}
+
+// Trace a view-space ray against the front layer of the depth buffer. Give the
+// surface a finite thickness so a distant background does not count as a hit
+// just because a ray passed behind a foreground silhouette.
+float trace_visibility(vec3 origin, vec3 dir, float reach, float footprint) {
+    const int steps = 7;
+    for (int i = 1; i <= steps; ++i) {
+        float u = float(i) / float(steps);
+        float t = reach * u * u;
+        vec3 q = origin + dir * t;
+        if (q.z >= -0.001) break;
+        vec2 uv = snap(0.5 - 0.5 * pc.proj.zw * q.xy / q.z);
+        if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) break;
+        float behind = -q.z - dist_at(uv);
+        float thickness = min(0.4, 0.06 + footprint * 2.0 + 0.18 * t);
+        if (behind > 0.0 && behind < thickness)
+            return smoothstep(0.0, reach, t);
+    }
+    return 1.0;
+}
+
+// Cosine-weighted hemisphere, rotated in screen space. Keep it stable across
+// frames because the existing bilateral filter has no temporal history.
+float ray_ao(vec3 c, vec3 n, float angle, float px_per_m) {
+    const int rays = 6;
+    vec3 axis = abs(n.z) < 0.95 ? vec3(0, 0, 1) : vec3(0, 1, 0);
+    vec3 tangent = normalize(cross(axis, n));
+    vec3 bitangent = cross(n, tangent);
+    float footprint = 1.0 / px_per_m;
+    float reach = min(pc.look.x, pc.max_px * footprint);
+    vec3 origin = c + n * max(0.008, 0.6 * footprint);
+    float visibility = 0.0;
+    for (int i = 0; i < rays; ++i) {
+        float r2 = (float(i) + 0.5) / float(rays);
+        float a = angle + float(i) * 2.39996323;
+        vec3 dir = sqrt(1.0 - r2) * n + sqrt(r2) * (cos(a) * tangent + sin(a) * bitangent);
+        visibility += trace_visibility(origin, dir, reach, footprint);
+    }
+    return mix(pc.lo, 1.0, visibility / float(rays));
 }
 
 void main() {
@@ -64,6 +105,12 @@ void main() {
     if (max(r_px, rb_px) < 1.0) { imageStore(out_img, p, vec4(1.0, z, 0.0, 0.0)); return; }
     float noise = fract(52.9829189 * fract(dot(vec2(p), vec2(0.06711056, 0.00583715))));
     float ang0 = noise * 6.2831853;
+    if (pc.trace_rays > 0.0) {
+        float visibility = ray_ao(c, n, ang0, px_per_m);
+        visibility = mix(visibility, 1.0, smoothstep(pc.look.z, pc.look.w, z));
+        imageStore(out_img, p, vec4(visibility, z, 0.0, 0.0));
+        return;
+    }
     float sum = 0.0;
     for (int i = 0; i < TAPS; i++) {
         float t = (float(i) + 0.5) / float(TAPS);

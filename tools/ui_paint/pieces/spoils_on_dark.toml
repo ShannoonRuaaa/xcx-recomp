@@ -1,0 +1,13 @@
+# Battle spoils panel: the current row's band, darker (60%), under the cyan plate.
+name = "spoils_on_dark"
+what = "spoils: current row band, dark 60% (three-part)"
+size = [24, 44]
+color = [14, 15, 23]
+blend = "alpha"
+alpha = 0.6
+slices = { left = 8, middle = 8 }
+ship = true
+
+[[shape]]
+kind = "rect"
+rect = [0, 0, 24, 44]

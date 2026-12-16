@@ -31,6 +31,7 @@
 #include "tex.h"
 #include "vk.h"
 #include "vk_exec.h"
+#include "fence_writeback.h"
 #include "platform/platform.h"
 #include "sha256.h"
 
@@ -54,6 +55,8 @@ typedef struct Tex {
     uint32_t n_up;                // uploads of this entry (vk_texture_debug)
     int last_ch;                  // last vk_mem_changed result of make_fresh: 1 written, 0 clean, -1 not tracked
     struct Tex *next_at;          // other entries at the same storage address
+    uint64_t wb_frame;
+    uint8_t wb_mode, wb_count;
     uint8_t gpu_dirty;            // mirrored, and the GPU wrote the image after the last write-back to the storage
     uint32_t gpu_gen;             // page generation when the GPU write that set gpu_dirty was recorded
     uint32_t cover_gen;           // asynchronous replay: the first submit baseline (vk_texture_submit_baseline) that
@@ -517,6 +520,15 @@ static Tex *create_tex(const tex_t *t, const TexKey *k, int defer_init, int opti
         p->swz[0] = NVN_TEXTURE_SWIZZLE_R, p->swz[1] = NVN_TEXTURE_SWIZZLE_G, p->swz[2] = NVN_TEXTURE_SWIZZLE_B,
         p->swz[3] = NVN_TEXTURE_SWIZZLE_A;
     p->mirrored = (uint8_t)tex_mirrored(t);
+    if (p->mirrored) {
+        static int limit = -2;   // create_tex runs under the texture lock
+        if (limit == -2) {
+            int value = cfg_int("XCX_WB_FENCE_LIMIT");
+            limit = value >= 0 && value <= (1 << 30) ? value : -1;
+            if (limit >= 0) rt_log("vk: adaptive fence readback, limit %d bytes", limit);
+        }
+        e->wb_mode = (uint8_t)wb_policy(limit, t->L.size, t->d.width, t->d.height);
+    }
     p->bound = e->bound_to != NULL;
     p->block_views = (uint8_t)block_views;
     p->fb_usage = (uint8_t)fb_usage;
@@ -1027,7 +1039,11 @@ static Tex *entry_of(const tex_t *t) {
         nvn_hm_put(&by_key, &k, e);
         tex_gen_bump(k.addr);
     }
-    if (e->released) e->released = 0, nreleased--, rel_unlink(e), tex_gen_bump(k.addr);
+    if (e->released) {
+        e->wb_frame = 0;
+        __atomic_store_n(&e->wb_count, 0, __ATOMIC_RELAXED);
+        e->released = 0, nreleased--, rel_unlink(e), tex_gen_bump(k.addr);
+    }
     e->t = *t;
     return e;
 }
@@ -1053,9 +1069,13 @@ const VkTexImage *vk_texture_get(const tex_t *t) {
     return e ? &e->pub : NULL;
 }
 
-// Small render targets the CPU reads without NVN's invalidate (vk_texture_write_back_small); small_pending: one may be
-// dirty. The limit is the 256x256 RGBA8 save thumbnail.
-enum { WB_SMALL = 256 << 10 };
+// The submit thread reads the immutable policy and the replay thread's latest streak.
+// Only the streak is shared across updates. It does not publish the image contents.
+static int fence_copy(const Tex *e) {
+    return e->wb_mode == WB_ALWAYS || (e->wb_mode == WB_OCCASIONAL &&
+           __atomic_load_n(&e->wb_count, __ATOMIC_RELAXED) < WB_CONTINUOUS);
+}
+
 static int small_pending;
 
 // A readback takes plain colour texels: ASTC images hold decoded RGBA8, RGB formats are expanded, depth and stencil
@@ -1084,14 +1104,14 @@ uint32_t vk_texture_submit_baseline(void) {
     uint64_t checks = 0;
     for (int i = 0; i < nowned; i++) {
         uint32_t now;
-        if (owned[i]->t.L.size <= WB_SMALL) storage_rewritten(owned[i], 0, &now), checks++;   // stamps the writes so far
+        if (owned[i]->wb_mode != WB_EXPLICIT) storage_rewritten(owned[i], 0, &now), checks++;   // stamps the writes so far
     }
     __atomic_add_fetch(&n_base, 1, __ATOMIC_RELAXED);
     __atomic_add_fetch(&n_base_checks, checks, __ATOMIC_RELAXED);
     uint32_t g = vk_mem_gen_mark();
     for (int i = 0; i < nowned; i++) {
         uint32_t z = 0;
-        if (owned[i]->t.L.size <= WB_SMALL)
+        if (owned[i]->wb_mode != WB_EXPLICIT)
             __atomic_compare_exchange_n(&owned[i]->cover_gen, &z, g, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
     }
     plat_mutex_unlock_shared(&owned_lock);
@@ -1103,7 +1123,7 @@ void vk_texture_replay_base(uint32_t base) { __atomic_store_n(&replay_base, base
 // tex_lock held: e->gpu_gen for a render the submission being recorded makes into mirrored e.
 static void render_gen(Tex *e) {
     uint32_t base = __atomic_load_n(&replay_base, __ATOMIC_ACQUIRE), cov = __atomic_load_n(&e->cover_gen, __ATOMIC_RELAXED);
-    if (!base || !cov || cov > base || e->t.L.size > WB_SMALL) {
+    if (!base || !cov || cov > base || e->wb_mode == WB_EXPLICIT) {
         storage_rewritten(e, 0, &e->gpu_gen);   // CPU writes up to here are older than this render
         return;
     }
@@ -1127,9 +1147,21 @@ void vk_texture_gpu_written(const tex_t *t) {
             render_gen(e);
             e->gpu_seq = ++gpu_writes;
             e->gpu_fence = vk_exec_recording_fence();
-            if (e->t.L.size <= WB_SMALL) {
+            if (e->wb_mode == WB_OCCASIONAL) {
+                uint64_t frame = __atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED) + 1;
+                int before = fence_copy(e);
+                uint8_t count = __atomic_load_n(&e->wb_count, __ATOMIC_RELAXED);
+                wb_render(frame, &e->wb_frame, &count);
+                __atomic_store_n(&e->wb_count, count, __ATOMIC_RELAXED);
+                if ((rt_trace & RT_TRACE_GFX) && (before != fence_copy(e) || count == 1))
+                    rt_log("vk: fence readback %s %ux%u fmt %#x, %llu bytes, frame %llu",
+                           fence_copy(e) ? "eligible" : "deferred", e->t.d.width, e->t.d.height, e->t.d.format,
+                           (unsigned long long)e->t.L.size, (unsigned long long)frame);
+            }
+            if (fence_copy(e)) {
                 __atomic_store_n(&small_pending, 1, __ATOMIC_RELEASE);
-                if (e->gpu_fence && !e->rb_queued && rb_capable(e)) {
+                // Avoid a permanent staging buffer for large, infrequently read targets.
+                if (e->gpu_fence && !e->rb_queued && rb_capable(e) && e->t.L.size <= WB_LEGACY_BYTES) {
                     if (nrbq == crbq) {
                         int cap = crbq ? crbq * 2 : 32;
                         Tex **q = realloc(rbq, sizeof *q * (size_t)cap);
@@ -2085,8 +2117,8 @@ void vk_texture_write_back(uint64_t addr, uint64_t size) {
 // itself). The save thumbnail is the same: the game renders a 256x256 RGBA8 target, counts three frames and reads the
 // pool bytes itself (main+0xa36e70), with no fence wait or invalidate, so a thumbnail left in the image saves as black
 // (issue 38). On the Switch the bytes are there once the frame's fence has passed. So when the
-// CPU waits for a fence, mirrored targets up to WB_SMALL bytes rendered by work up to that fence go back to their
-// storage, unless the CPU rewrote it since. Larger targets still go back on an invalidate, memcpy or ReadTexels.
+// CPU waits for a fence, mirrored targets selected by fence_copy and rendered by work up to that fence go back to their
+// storage, unless the CPU rewrote it since. Other targets still go back on an invalidate, memcpy or ReadTexels.
 int vk_texture_small_dirty(void) { return __atomic_load_n(&small_pending, __ATOMIC_ACQUIRE); }
 
 int vk_texture_write_back_small(uint64_t fence, int sync) {
@@ -2094,13 +2126,13 @@ int vk_texture_write_back_small(uint64_t fence, int sync) {
     __atomic_store_n(&small_pending, 0, __ATOMIC_RELAXED);
     plat_mutex_lock_shared(&owned_lock);
     int n = 0, later = 0;
-    for (int i = 0; i < nowned; i++) n += owned[i]->gpu_dirty && owned[i]->t.L.size <= WB_SMALL;
+    for (int i = 0; i < nowned; i++) n += owned[i]->gpu_dirty && fence_copy(owned[i]);
     Tex **hit = n ? malloc(sizeof *hit * (size_t)n) : NULL;
     if (n && !hit) rt_fatal("vk: out of memory for a texture write-back");
     n = 0;
     for (int i = 0; i < nowned; i++) {
         Tex *e = owned[i];
-        if (!e->gpu_dirty || e->t.L.size > WB_SMALL) continue;
+        if (!e->gpu_dirty || !fence_copy(e)) continue;
         if (e->gpu_fence > fence) later = 1;
         else hit[n++] = e;
     }

@@ -1,0 +1,13 @@
+# Battle spoils panel: a corner tab on the current row's band (two 16 px legs, 4 px wide), drawn at the
+# band's top right and, mirrored, bottom left, overhanging the corner by 4 px. Opaque white, no glow; the panel tints
+# it (bar cyan, or orange on an Intergalactic's row).
+name = "spoils_tab"
+what = "spoils: corner tab of the current row, white (tinted)"
+size = [20, 20]
+color = [255, 255, 255]
+blend = "alpha"
+ship = true
+
+[[shape]]
+kind = "polygon"
+points = [[0, 0], [16, 0], [16, 4], [4, 4], [4, 16], [0, 16]]

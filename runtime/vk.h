@@ -6,6 +6,7 @@
 #pragma clang diagnostic ignored "-Wnullability-completeness"
 #include "vk_mem_alloc.h"
 #pragma clang diagnostic pop
+#include "low_memory.h"
 #include "nvn_obj.h"   // pool_t, tex_t, view_t, samp_par, NVNcopyRegion (memory and textures block)
 #include "gfx.h"       // GfxShader, GfxShaderRes, GfxShaderAnswers (pipelines block)
 
@@ -47,6 +48,7 @@ typedef struct VkCtx {
     int feedback;                           // VK_FEEDBACK_*
     uint32_t min_imported_host_alignment;   // VK_EXT_external_memory_host
     int device_index;                       // index in vkEnumeratePhysicalDevices
+    VkDeviceSize heap_block;                // preferred block size for heaps over 1 GiB, shared with vk_headroom.c
     uint64_t vram_limit;                    // XCX_VRAM_LIMIT: bytes VMA may allocate from heap vram_limit_heap, 0 none
     uint32_t vram_limit_heap;               //   (vk_device.c vram_limit)
 } VkCtx;
@@ -71,6 +73,11 @@ void vk_caps_features(VkPhysicalDeviceFeatures *f);   // before vkCreateDevice (
 int vk_caps_gpl(const VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT *f,
                 const VkPhysicalDeviceGraphicsPipelineLibraryPropertiesEXT *p);
 void vk_caps_init(VkCtx *c);                          // after it: pretend limits, fallbacks, the boot report
+
+static inline VkDeviceSize vk_large_block(int mib, int low_memory) {
+    if (mib > 0 && mib <= 1024) return (VkDeviceSize)mib << 20;
+    return low_memory ? LOW_HEAP_BLOCK : 256ull << 20;
+}
 
 VkCtx *vk_ctx(void);                        // NULL until vk_init() succeeded
 int vk_init(void);                          // idempotent; 1 on success, 0 on failure (reason logged with rt_log)
@@ -209,10 +216,12 @@ void vk_mem_dirty_submit(void);                   // vk_sync_submit, under its l
 // vk_sync.c records the copies the mirrors' first accesses queued (vk_mem_mirror_pending) into a prologue command
 // buffer with vk_mem_mirror_prologue and submits it right before each part.
 extern int vk_mirror_on;
-void vk_mem_use(VkMemSpan *sp);
-void vk_mem_pick(VkMemSpan *sp);
-#define VK_MEM_USE(sp) do { if (vk_mirror_on && (sp).pool) vk_mem_use(&(sp)); } while (0)
-#define VK_MEM_PICK(sp) do { if (vk_mirror_on && (sp).pool) vk_mem_pick(&(sp)); } while (0)
+void vk_mem_use(VkMemSpan *sp, uint64_t bytes, int remainder);
+void vk_mem_pick(VkMemSpan *sp, uint64_t bytes);
+#define VK_MEM_USE(sp, bytes, remainder) do { \
+    if (vk_mirror_on && (sp).pool) vk_mem_use(&(sp), (bytes), (remainder)); \
+} while (0)
+#define VK_MEM_PICK(sp, bytes) do { if (vk_mirror_on && (sp).pool) vk_mem_pick(&(sp), (bytes)); } while (0)
 void vk_mem_gpu_wrote(const VkMemSpan *sp, uint64_t size);
 // Uniform blocks as of the submit call (vk_usnap.c): vk_exec_record copies the uniform ranges a submission binds before
 // it records, ubo bindings take the copy (0: not copied, bind memory), GPU writes of the replay drop the copies they touch.
@@ -248,6 +257,7 @@ void vk_mem_mirror_prologue(VkCommandBuffer cb, uint64_t fence);   // fence: the
 void vk_mem_shadow_sync(void);
 void vk_mem_gpu_pending(uint64_t addr, uint64_t size);
 void vk_gpu_written(uint64_t addr, uint64_t size);
+void vk_mem_coverage_probe(void);   // report live mirrors after the transfer probe
 int vk_mem_mirror_probe(uint64_t addr);   // --probe-vkexec: the pool at addr gets its mirror as on a first buffer use;
                                           // 1 when it has one
 void vk_mem_class_log(const VkPhysicalDeviceProperties *p, const VkPhysicalDeviceMemoryProperties *m);   // once

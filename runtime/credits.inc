@@ -21,7 +21,7 @@ CREDIT_COLLABORATOR("TechnoOerba", "Mods that work together: Nexus Mods installs
                     "tables, map pieces, file patches), and mods that add regions, enemies and collectibles of their own, "
                     "with the region mod guide. Simulated online and the Online modes. Draw distance (grass, objects, "
                     "crowds), ambient occlusion, bloom, depth of field, rain droplets, day and night, shader preparation, "
-                    "stick dead zones, battle results and battle music, and frame-rate fixes above 30 fps. Test "
+                    "stick dead zones, battle results, battle spoils and battle music, and frame-rate fixes above 30 fps. Test "
                     "hooks that let scripts drive the game: menus, warps, weather, time of day, game state and "
                     "performance")
 CREDIT_COLLABORATOR("WarpedEdge", "Co-op from its first working version, the co-op add-on, and Lua mod support with "
@@ -49,7 +49,7 @@ CREDIT_CONTRIBUTOR("lcd1232", "Russian text in the Linux setup")
 CREDIT_CONTRIBUTOR("tuwary", "An alpha-to-coverage fix for older AMD GPUs")
 CREDIT_CONTRIBUTOR("h-a-forster", "A large CPU saving on Linux: each thread asks for its id once, not on every lock")
 CREDIT_CONTRIBUTOR("simonwjackson", "Linux builds from folders with special characters in their path")
-CREDIT_CONTRIBUTOR("ShannoonRuaaa", "Settings menu contributions")
+CREDIT_CONTRIBUTOR("ShannoonRuaaa", "Low memory mode, the frame queue, Vulkan memory diagnostics and screen-space ray ambient occlusion")
 CREDIT_CONTRIBUTOR("HK47196", "Wayland HDR10 surface format fix")
 
 CREDIT_PROJECT("TotK Recomp", "Valiantsin Dzerakh")

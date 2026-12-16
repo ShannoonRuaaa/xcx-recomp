@@ -312,6 +312,14 @@ uint64_t input_map_buttons(const uint8_t down[KEY_COUNT]) {
     return b;
 }
 
+static int walk_key;
+static double walk_scale;
+
+void input_walk_configure(const char *key, double scale) {
+    walk_key = key ? key_id(key) : KEY_NONE;
+    walk_scale = scale >= 0.2 && scale <= 0.9 ? scale : 0.51;
+}
+
 void input_map_stick(const uint8_t down[KEY_COUNT], int stick, int32_t out[2]) {
     int first = stick ? B_SR_LEFT : B_SL_LEFT, dir[4] = {0, 0, 0, 0};   // left, up, right, down
     for (int i = 0; i < input_map.nkeys; i++) {
@@ -320,6 +328,8 @@ void input_map_stick(const uint8_t down[KEY_COUNT], int stick, int32_t out[2]) {
     }
     int dx = dir[2] - dir[0], dy = dir[1] - dir[3];
     int32_t m = dx && dy ? DIAGONAL : STICK_MAX;
+    // Scale the normalized keyboard vector before input.c compares it with the physical stick.
+    if (!stick && walk_key != KEY_NONE && down[walk_key]) m = (int32_t)lrint(m * walk_scale);
     out[0] = dx * m;
     out[1] = dy * m;
 }

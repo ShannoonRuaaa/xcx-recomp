@@ -1,0 +1,16 @@
+# Battle spoils panel: the low run of the stepped line and its 45-degree corner down into the side
+# line. Unit coordinates: the corner sits at the unit's left edge, the run at y 52. Stretched sideways from x 0 to the
+# slant's foot (x 290); the right end is a butt cut that meets the slant piece. The stub stops at y 66, where the side
+# line starts: both are additive, so any overlap shows as a doubly bright spot.
+name = "spoils_line_low"
+what = "spoils: low run of the stepped line with its 45-degree corner (three-part)"
+size = [36, 68]
+color = [79, 94, 114]
+blend = "add"
+slices = { left = 20, middle = 8 }
+ship = true
+
+[[shape]]
+kind = "polyline"
+points = [[3, 66], [3, 60], [11, 52], [36, 52]]
+width = 2.0

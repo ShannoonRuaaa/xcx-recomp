@@ -6,7 +6,7 @@ need game version 2.0.0: on another version the rows stay in the menu, grayed ou
 
 | Row | Key | Values | Default |
 |---|---|---|---|
-| Ambient occlusion | `ao` | `original`, `light`, `medium`, `strong` | `original` (*Original*) |
+| Ambient occlusion | `ao` | `original`, `light`, `medium`, `strong`, `ray` | `original` (*Original*) |
 | Bloom | `bloom` | `off`, `soft`, `original`, `strong`, `intense` | `original` (*Original*) |
 | Camera rain droplets | `rain_droplets` | `0` (*Off*), `1` (*On*) | `1` |
 | Depth of field | `bokeh` | `off`, `horizon`, `vista`, `portrait` | `off` |
@@ -30,6 +30,10 @@ The soft shading where surfaces meet: in corners, under ledges, between grass cl
 - **Medium:** a 4 m radius on half the samples and 1 m on the rest: broad shade under bushes and foliage, with the
   creases kept.
 - **Strong:** the 4 m radius on every sample, at the full scene size instead of half: the deepest shade.
+- **Screen-space rays** (`ao = ray`) give sharper shadows where objects meet the ground and lighter shade
+  than Medium. In a grass field on an RTX 4090 at 2560x1440 they cost about 0.13 ms more per frame than Medium.
+  Hidden or off-screen objects cannot cast shade, and thin leaves may flicker as the camera moves.
+  This runs on Vulkan compute shaders without requiring hardware ray queries.
 
 ![A grassy scene with the game's own ambient occlusion.](images/effects-ao-original.webp)
 *Ambient occlusion Original (grass distance 3x)*
@@ -38,13 +42,26 @@ The soft shading where surfaces meet: in corners, under ledges, between grass cl
 *Ambient occlusion Strong (grass distance 3x)*
 
 <details>
-<summary>Every value</summary>
+<summary>Light and Medium</summary>
 
 ![The same scene with Light ambient occlusion.](images/effects-ao-light.webp)
 *Ambient occlusion Light (grass distance 3x)*
 
 ![The same scene with Medium ambient occlusion.](images/effects-ao-medium.webp)
 *Ambient occlusion Medium (grass distance 3x)*
+
+</details>
+
+<details>
+<summary>Original and Screen-space rays in a second clearing</summary>
+
+Look at the shade under the bushes in the foreground and around the rock beside the party.
+
+![A grassy clearing with the game's own ambient occlusion.](images/effects-ao-ray-original.webp)
+*Ambient occlusion Original (grass distance 3x)*
+
+![The same view with Screen-space rays shading the bushes and the base of the rock.](images/effects-ao-ray.webp)
+*Ambient occlusion Screen-space rays (grass distance 3x)*
 
 </details>
 
@@ -60,8 +77,14 @@ passes take their place: 16 samples on a spiral disc from the scene depth, orien
 over edges. Light and Medium write the result into the game's target, where the lighting reads it as before. Strong
 works at the scene size, and the lighting pass's binding for that target is pointed at the full-size image instead.
 
-Because the game caps occlusion at about half of the ambient light, a better occlusion alone barely shows. Light,
-Medium and Strong also halve that cap in the lighting programs (a copy of their constants, bound in place of the
+Screen-space rays use the same half-size target and depth-aware blur as Medium. For each sample,
+`runtime/shaders/ao_main.comp` reconstructs a position and normal from the depth buffer. It traces six
+cosine-weighted rays over the surface hemisphere. Each ray tests up to seven positions against visible
+depth, with shorter steps near the origin. The first hit darkens the ambient light according to distance.
+The shader treats surfaces as thin layers to limit halos behind foreground objects. It uses no frame history.
+
+Because the game caps occlusion at about half of the ambient light, a better occlusion alone barely shows. All four
+custom modes also halve that cap in the lighting programs (a copy of their constants, bound in place of the
 game's), which is what makes bushes, plants and corners read darker. In direct sunlight the change stays small, since
 occlusion only darkens ambient light.
 
@@ -184,6 +207,7 @@ against the default on the same save:
 | Setting | GPU time per frame |
 |---|---|
 | Ambient occlusion Light, Medium | +0.13 ms (3.52 → 3.65 ms) |
+| Ambient occlusion Screen-space rays (grass field, compared with Medium) | +0.13 ms (2.73 → 2.86 ms) |
 | Ambient occlusion Strong | +0.62 ms (3.52 → 4.14 ms, about +18 %) |
 | Depth of field Horizon, Vista | +0.11 to +0.12 ms (3.11 → 3.22-3.23 ms) |
 | Depth of field Portrait | +0.17 ms (3.11 → 3.28 ms) |
@@ -191,7 +215,7 @@ against the default on the same save:
 | Camera rain droplets Off | none (draws left out) |
 
 All of them held 144 fps. At the game's 60 fps cap none of them changed the frame rate or the frame time. Depth of
-field's work images (at 1440p about 83 MB, or 44 MB with Sky and Clouds both Soft) and ambient occlusion's (about 11 MB at Light and Medium, 44 MB at Strong) are freed when they are turned off.
+field's work images (at 1440p about 83 MB, or 44 MB with Sky and Clouds both Soft) and ambient occlusion's (about 11 MB at Light, Medium and Screen-space rays, 44 MB at Strong) are freed when they are turned off.
 
 On a Steam Deck the same rows cost more of the GPU (Ambient occlusion Strong about +4.4 ms, depth of field about +1 ms)
 but hardly any frames. The recommended values and the measurements are in the Steam Deck guide:

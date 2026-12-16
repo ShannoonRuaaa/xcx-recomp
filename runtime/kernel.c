@@ -324,7 +324,7 @@ static int core_allowed(const RtThread *t, int c) { return (int)((t->mask >> c) 
 // Here a better waiter only marks the owner, which gives the core up at its next SVC or indirect call; an owner in a
 // stretch of game code with neither keeps it (XCX_CORE_DIAG: 0.5-1.1 ms of thread-time per frame, waits to 16 ms and
 // more). With it on, three parts, all of which MacNativeGames found necessary:
-// - The waiter interrupts the owner (plat_intr_stop) when it has waited AP_FIRST_NS, then every
+// - The waiter interrupts the owner (plat_intr_stop) after the XCX_AP_FIRST_US spin, then every
 //   millisecond: if the owner's host rip is in the lifted modules' code (g_gen_lo..g_gen_hi) and its host depth is 0
 //   (not in a host call or SVC, nor in game code a host call made), it holds no host lock, so its rip is moved to
 //   kern_ap_stub, which saves every volatile register, gives the core up like a checkpoint (kern_ap_yield) and jumps
@@ -339,7 +339,14 @@ static int core_allowed(const RtThread *t, int c) { return (int)((t->mask >> c) 
 //   core to a thread that then spun on that lock).
 // XCX_ASYNC_PREEMPT=0 keeps the old scheduling exactly: raw priorities, no interruption, no disable_count; =2 keeps
 // inheritance and the preemption disable without interrupting owners.
-#define AP_FIRST_NS 250000ull   // the waiter spins this long before the first interruption (most waits end sooner)
+static uint64_t ap_spin_ns;   // set once in ap_init, never read the configuration in the wait loop
+
+uint64_t kern_preempt_delay_ns(double us) {
+    if (us < 10) return 10000;
+    if (us > 1000) return 1000000;
+    return (uint64_t)us * 1000;
+}
+
 #define AP_GAP_NS 1000000ull    // and interrupts the same owner at most this often
 static int g_ap = -1, g_ap_int;   // g_ap_int: interrupt owners (XCX_ASYNC_PREEMPT=2: inheritance and disable only)
 static int g_ap_log;              // redirects logged so far (AP_LOG_N)
@@ -353,6 +360,7 @@ static void ap_init(void) {
     const char *e = cfg_value("XCX_ASYNC_PREEMPT");
     g_ap = strcmp(e, "0") != 0;
     g_ap_int = g_ap && strcmp(e, "2") != 0;
+    ap_spin_ns = kern_preempt_delay_ns(cfg_double("XCX_AP_FIRST_US"));
     if (g_ap) {
         RtModule m[16];
         int n = rt_linked_modules(m, 16);
@@ -377,6 +385,8 @@ static void ap_init(void) {
             kern_host_track = 1;
         }
     }
+    if (g_ap_int && g_ap)
+        rt_log("kernel: first interrupt delay %llu us", (unsigned long long)(ap_spin_ns / 1000));
     rt_log("kernel: asynchronous preemption of virtual cores %s, priority inheritance and preemption disable %s; lifted "
            "code exe+%#llx-exe+%#llx", g_ap_int ? "on" : "off", g_ap ? "on (XCX_ASYNC_PREEMPT=0 turns all off)" : "off",
            (unsigned long long)(g_gen_lo ? g_gen_lo - plat_exe_base() : 0),
@@ -919,7 +929,7 @@ static void core_take(RtThread *t) {
     core_kick();
     if (g_diag > 0) t->dg_cls = dg_class0(t);
     if (g_ap_int && t->target && t->cur_core < 0) {   // most waits end within microseconds: spin before interrupting
-        uint64_t end = kern_now_ns() + AP_FIRST_NS;
+        uint64_t end = kern_now_ns() + ap_spin_ns;
         unlock();
         while (__atomic_load_n(&t->cur_core, __ATOMIC_RELAXED) < 0 && kern_now_ns() < end) plat_pause();
         lock();

@@ -2,6 +2,9 @@
 #pragma once
 #include "host.h"
 
+// Convert the configured first interrupt delay to a bounded spin interval.
+uint64_t kern_preempt_delay_ns(double us);
+
 // Horizon kernel results (module 1).
 #define KERN_R_OUT_OF_RESOURCE 0xCE01u
 #define KERN_R_INVALID_STATE_MEM 0xD401u

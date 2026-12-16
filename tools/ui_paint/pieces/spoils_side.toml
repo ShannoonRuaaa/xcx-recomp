@@ -1,0 +1,12 @@
+# Battle spoils panel: the side line down the unit's left edge, from under the corner (unit y 66) to the
+# bottom. Square ends; cropped from the bottom when the panel has fewer rows.
+name = "spoils_side"
+what = "spoils: side line down the left edge (cropped from the bottom)"
+size = [8, 142]
+color = [79, 94, 114]
+blend = "add"
+ship = true
+
+[[shape]]
+kind = "rect"
+rect = [2, 0, 2, 142]

@@ -17,9 +17,12 @@
 # Changes while the game runs take effect at once.
 # window_size = 1920x1080
 # fullscreen = 0
-# Game resolution: the size the game draws its picture and interface in (1280x720 to 7680x4320). Above 1920x1080 the
-# game's texture heap and memory pool grow with it. Read at start.
+# Game resolution (640x360 to 7680x4320). Wide sizes such as 3440x1440 and 5120x1440 widen the 3D view.
+# The game resolution and interface fit take effect after restarting.
 # output_res = 1920x1080
+# Keep the interface in proportion above 16:9. Set to 0 for a stretched interface. This does not change
+# the field of view. Use picture_fit = keep to preserve the frame when the window has a different shape.
+# ui_fit = 1
 # Frame rate limit: 30, 40, 45, 60, 90, 120, 144, any whole rate from 30 to 360, or display (the refresh rate of the
 # window's monitor). Above 60 is experimental and needs realtime = 1. Changes while the game runs take effect at once.
 # fps_limit = 60
@@ -98,8 +101,8 @@
 # the Commercial District at 4x, about 66 instead of 90 fps). Changes take effect at once.
 # crowd_distance = 1
 # Ambient occlusion, the soft shading where surfaces meet: original (the game's, with soft halos), light (sharper, in
-# creases only), medium (also broad shade under bushes and foliage) or strong (deeper, at the full scene size, at some
-# GPU cost). Changes take effect at once.
+# creases only), medium (broad shade under foliage), strong (deeper, at full size) or ray (sharp contact shade,
+# lighter than medium at slightly higher GPU cost). Hidden surfaces cannot cast rays. Changes take effect at once.
 # ao = original
 # Bloom, the glow around bright light, by amount: off, soft (half the game's), original, strong (1.5 times) or
 # intense (twice). Changes take effect at once.
@@ -146,6 +149,10 @@
 # shows the EXP for a second, then the window, then the notices once it is closed. Takes effect at once. Game version
 # 2.0.0 only.
 # battle_results = original
+# The Battle Spoils window (the Game tab's Battle spoils). original (default): as in the game. streamlined takes
+# everything without showing the window and lists what was taken in a short panel; copies over 99 are sold, as in the
+# game. Takes effect at once. Game version 2.0.0 only.
+# battle_spoils = original
 # Target lines (the Game tab's Target lines): off (default), on_you, enemies or all. In a fight, an arc from each
 # fighter to the one it is attacking, colored by side: all shows the party's and the enemies', enemies only the
 # enemies', on_you only the enemies attacking the character you control. Shown while that character fights; hidden in
@@ -206,6 +213,10 @@
 # glyph_appearance = colored
 # Mouse camera sensitivity (0 to 10; 0 = no mouse camera and no cursor capture).
 # mouse_sens = 1
+# Hold a spare key to walk with keyboard movement. Choose none, lalt, rshift, rctrl or capslock.
+# Existing button bindings still work. The multiplier (0.20 to 0.90) leaves the camera and gamepad alone.
+# walk_key = none
+# walk_scale = 0.51
 # Gamepad stick deadzones in percent of full deflection (Controls tab; 0 to 40; 7.63 = 2500 of 32767, the original).
 # Raise one if the character keeps walking or the camera keeps turning after you let go of a drifting stick.
 # stick_deadzone_l = 7.63
@@ -267,7 +278,7 @@
 # Low memory (restart): smaller Vulkan blocks (16 MiB), upload blocks (4 MiB) and a 16 MiB budget
 # for released textures with their own storage. Defaults to one shader worker per stage and no spare VRAM
 # blocks. Explicit worker and vram_headroom settings win. May increase shader loading time and stutter.
-# Low memory supplies defaults for vma_block_mib (16), tex_released_mib (16) and tex_vram_pressure (75%).
+# Low memory supplies defaults for tex_released_mib (16) and tex_vram_pressure (75%).
 # Explicit values, including zero, take precedence when those settings are available.
 # low_memory = 0
 # The keys of this section and of [diagnostics] are for testing and troubleshooting, and take effect at the next start.
@@ -277,6 +288,9 @@
 # A thread waiting for a virtual core interrupts the owner when it runs game code: 1 = on, 2 = priority inheritance
 # without the interrupt, 0 = off (the old scheduling).
 # async_preempt = 1
+# With async_preempt = 1, wait this many microseconds before the first interrupt attempt (10 to 1000).
+# Shorter delays can increase thread switches. The retry interval stays at one millisecond. Read at start.
+# ap_first_us = 250
 # Replay NVN submissions on their own thread, at most one frame behind the game (1 = on). Adds up to a frame of latency.
 # replay_async = 0
 # With replay_async = 1: the mirrored vertex and storage data of each frame is read as of the game's submit
@@ -323,6 +337,10 @@
 # imported into Vulkan), mirror (pools used as buffers get a copy in video memory) or verify (mirror plus a check of
 # every copy; slow).
 # memory = auto
+# Preferred Vulkan allocation block for heaps over 1 GiB, in MiB (1 to 1024). Restart required.
+# 0 selects 16 MiB with low memory on and 256 MiB with it off. A value from 1 to 1024 overrides either default.
+# Smaller blocks can save memory but may cause more hitches.
+# vma_block_mib = 0
 # Use separate Vulkan blocks for small texture images. 0 keeps the standard allocator.
 # Set 1 to 1024 MiB per block and restart. Large images use individual allocations.
 # tex_block_mib = 0
@@ -372,6 +390,12 @@
 # vk_subgroup_pin = 1
 
 [diagnostics]
+# Fence readback for mirrored render targets. -1 keeps the original 256 KiB cutoff.
+# Set 0 to 1073741824 bytes to also copy larger targets until drawn for 16 consecutive frames.
+# Targets within the chosen limit and the exposure, grass and thumbnail sizes always get copied.
+# Higher limits can increase memory use and stalls. Use trace = gfx to see policy changes. Restart required.
+# Values below 262144 are for testing. They can leave stale images when the game reads memory directly.
+# wb_fence_limit = -1
 # Extra lines in the log, comma separated: svc, host, ipc, fs, gfx, perf, sched, audio, present or all. The menu's
 # Performance log sets perf (frame timings). Default: none.
 # trace = perf

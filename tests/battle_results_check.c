@@ -10,14 +10,18 @@
 #include "../runtime/battle_results.c"
 
 const char rt_game_name[] = "2.0.0";
-static const char *setting = "original";
+static const char *setting = "original", *spoils_setting = "original";
 static unsigned version;      // 0 until a cfg_set, as in cfg.c
 static int64_t world = -1;    // the world clock before the first present
 static int module_there = 1, value_reads, fails;
 static RtLoaded module;
 static uint8_t *mem, manager[STEP + 4], piece[NOTICE_DONE + 1];
 
-const char *cfg_value(const char *name) { value_reads += !strcmp(name, "XCX_BATTLE_RESULTS"); return setting; }
+int rt_battle_spoils_on(void) { return !strcmp(spoils_setting, "streamlined"); }
+const char *cfg_value(const char *name) {
+    value_reads += !strcmp(name, "XCX_BATTLE_RESULTS");
+    return setting;
+}
 unsigned cfg_version(void) { return version; }
 const RtLoaded *ldr_module(int i) { return i == 0 && module_there ? &module : NULL; }
 int64_t frame_step_world_us(void) { return world; }
@@ -150,6 +154,24 @@ int main(void) {
     set_step(0), set_spoils(0), frame(16667);
     ms = run_end(16667, 1);
     CHECK(ms >= 1000 && ms < 1100, "the fight after that: %.0f ms", ms);
+
+    // Battle spoils at Streamlined, whatever Battle results is: a battle's end with spoils waits for nothing and holds
+    // nothing; one without spoils is as Battle results has it
+    for (int i = 0; i < 4; i++) {
+        spoils_setting = "streamlined", set(i & 1 ? "streamlined" : "original"), frame(16667);
+        set_step(1), set_spoils(i >> 1), frame(16667);
+        CHECK(!ask(&a) && !hold(), "Streamlined spoils change a running fight (%d)", i);
+        for (uint32_t s = 2; s <= 8; s++) set_step(s), frame(16667);
+        if (i >> 1) {
+            CHECK(ask(&a) && !a, "Streamlined spoils: the battle's end waits for the notices (%d)", i);
+            CHECK(!hold(), "Streamlined spoils: a notice is held (%d)", i);
+        } else   // no spoils, no window: Battle results as it is set (Streamlined waits only after a window)
+            CHECK(!ask(&a) && !hold(), "Streamlined spoils change an end without spoils (%d)", i);
+        set_step(0), set_spoils(0), frame(16667);
+    }
+    spoils_setting = "original", set("streamlined"), frame(16667);
+    ms = run_end(16667, 1);
+    CHECK(ms >= 1000 && ms < 1100, "Battle results after Original spoils again: %.0f ms", ms);
 
     // an unknown word, and the case of it, mean Original
     for (int i = 0; i < 3; i++) {

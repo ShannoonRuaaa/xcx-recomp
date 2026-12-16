@@ -1,0 +1,13 @@
+# Battle spoils panel: the current row's plate, cyan at 25%, drawn additively (the game's selected-row plate).
+name = "spoils_row_on"
+what = "spoils: current row plate, cyan 25% additive"
+size = [24, 48]
+color = [0, 255, 255]
+blend = "add"
+alpha = 0.25
+slices = { left = 8, middle = 8 }
+ship = true
+
+[[shape]]
+kind = "rect"
+rect = [0, 0, 24, 48]

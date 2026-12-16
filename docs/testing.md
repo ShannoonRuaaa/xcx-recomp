@@ -37,6 +37,7 @@ test hooks: on (XCX_FAKE_PAD XCX_MENU_TEST_CAL)
 | `XCX_TEST_CREATOR_LAYOUT=1` | Serve the character creator's 8-row list layout although nothing wants it yet ([creator-layout.md](creator-layout.md)): the log says `creator layout: the 8-row list made <path>` the first time and `... uses <path> (checked)` when an earlier run's copy is the same, and every creator tab looks as without the key. |
 | `XCX_START_JUMP=<id>` | The game's own fast travel to that jump (skip travel) id (1 to 65535), 8 s after the field is first ready (below), with no plan: for framing a view by hand. Like any test key, it turns the test hooks on by itself. |
 | `XCX_DUMP_HOTKEY=1` | The frame dump (`XCX_DUMP`, `runtime/vk_dump.c`) captures on demand instead of at a fixed frame: Ctrl+F12 in the game window, or a plan's `framedump` line, captures a frame three presents later into `<XCX_DUMP_DIR>/capNN` (default `dump/cap01`, `dump/cap02`, ...), as often as asked, one capture at a time: a Ctrl+F12 while the last one is still being written is logged and ignored, a plan's `framedump` waits for it. The other `XCX_DUMP_*` keys apply to each capture; a capture of a whole frame can write a few GB of pictures, so `XCX_DUMP_ONLY` (one image size) keeps it small. A capture whose folder can't be written is logged and not made. The keys also reach the game: Left Ctrl is the left stick click in the default bindings, so use Right Ctrl, and F12 presses whatever is bound to it. See [What a draw is](#what-a-draw-is). |
+| `XCX_MIRROR_COVERAGE=1` | Count distinct 64 KiB regions requested in live buffer mirrors. See [Mirror coverage](#mirror-coverage). |
 | `XCX_DRAW_HIDE=<hash>[,<hash>...]` | Skip every draw whose vertex or fragment shader, or whose program's guest code, has one of these hashes (up to 64, hex), the ones the frame dump lists: see [What a draw is](#what-a-draw-is). Each shader or program found is logged (`draw hide: hiding the draws of ...`, up to 64 lines). |
 | `XCX_DRAW_CALLERS=1\|2` | Tally the game's draw calls by the game code that made them, and log the table every 5 s (`draw callers: ...`). `1`: draws of more than one instance; `2`: every draw, indirect ones too. See [What a draw is](#what-a-draw-is). |
 | `XCX_NAV_TRACE=1` | Log the Mods tab's focus around each pad or arrow press (see [Debug traces](#debug-traces)). |
@@ -373,6 +374,23 @@ python tools/run_game.py build/upd --plan dump.txt --tag dump-hidden --env XCX_D
 
 The first writes `build/dumps/cap01`; the second takes the same picture with those draws hidden.
 
+## Mirror coverage
+
+Set `XCX_MIRROR_COVERAGE=1` with `--set memory=mirror` or `--set memory=verify`. Every 600 frames,
+`mem: coverage` gives the covered and allocated KiB of the live mirrors. Mirrors of at least 64 MiB also get
+individual lines. Each number identifies a mirror only within that sample. The total omits mirrors whose
+counter allocation failed and reports how many were omitted. Import mode has no mirrors to measure.
+
+A region counts on its first binding, transfer, fill or dump read, up to the end of the aligned mirror.
+The KiB from remainders are a subset of the total. They count regions first touched by an indirect index
+draw (the count lives on the GPU) or a binding without a size. These ranges extend to the end of the pool
+or the binding limit. Later explicit accesses do not change which range first covered a region.
+A released pool leaves the total. A new pool at the same address starts empty. This measures declared
+ranges. It cannot tell which bytes a shader read. Copies and allocation sizes stay the same.
+
+With the hook on, `xcx.exe --probe-vkexec --set memory=mirror` also prints a frame 0 sample after the
+mirror copy and fill checks. Run `python tests/mirror_coverage_test.py` to check region boundaries without a GPU.
+
 ## Debug traces
 
 For finding out what the game does, rather than checking a result: which files it reads, which of its functions run,
@@ -465,6 +483,7 @@ function that applies a weather change (a few times per area, not per frame):
 | `vk_exec_draw.c`, the draw setup | every replayed draw | `TEST_HOOKS_ON()` once before the draw-hide and hide-UI tests; the scene camera capture (`scene_camera.c`, which the world probe and Target lines ask for) has its own flag, one load per draw while nothing asks |
 | `nvn_api_cmd.c`, the draw calls | every recorded draw | before the draw-caller tally |
 | `nvn_api_obj.c`, `nvnQueuePresentTexture` | every present | before noting the presented image |
+| `vk_memory.c`, mirror use and selection | each mirrored range | a null pointer check before counting, no map allocated when off |
 | `vk_backend.c`, the present | every present | before the frame dump's capture key |
 | `boot.c`, `rt_frame_presented` | every frame | one call for all of the hooks' per-frame work, and a hook's picture handed to the shot writer |
 | `input.c`, the gamepad read | every input poll | before the fake pad's update |

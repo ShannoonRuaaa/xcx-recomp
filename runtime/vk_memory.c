@@ -16,6 +16,8 @@
 
 #include "cfg.h"
 #include "low_memory.h"
+#include "mirror_coverage.h"
+#include "test_hooks.h"
 #include "gfx.h"
 #include "host.h"
 #include "nvn_api.h"
@@ -41,6 +43,7 @@ typedef struct PoolRec {
     uint64_t lo, size;                 // GPU address range of the pool
     uint64_t import_lo, import_hi;     // POOL_IMPORT: the imported host range (aligned outwards)
     VkBuffer buf;
+    MirrorCoverage *coverage;          // optional, freed with the mirror after the last GPU use
     VkDeviceMemory mem;                // POOL_IMPORT
     VmaAllocation alloc;               // POOL_PHYS
     VPage *pt;                         // POOL_VIRT: size / 64 KiB entries
@@ -250,6 +253,7 @@ static void destroy_rec(VkCtx *c, PoolRec *r) {
     if (r->mem) vkFreeMemory(c->device, r->mem, NULL);
     if (r->alloc) vmaFreeMemory(c->vma, r->alloc);
     free(r->pt);
+    free(r->coverage);
     free(r);
 }
 
@@ -513,10 +517,13 @@ static int cow_on;
 static void shadow_log(uint64_t frame);
 static int dead_pending(void);
 
+static int coverage_on;
+static void coverage_log(uint64_t frame);
 static void vram_log(uint64_t frame);
 
 void vk_mem_census(uint64_t frame) {
     static uint64_t window_start;
+    if (coverage_on && frame % 600 == 0) coverage_log(frame);
     if ((rt_trace & RT_TRACE_PERF) && frame % 600 == 0) vram_log(frame);
     if ((rt_trace & RT_TRACE_PERF) && !vk_mirror_on) dirty_frame(frame);
     if ((rt_trace & RT_TRACE_PERF) ? frame % 60 == 0 : frame == 600 || frame == 1800)
@@ -1286,6 +1293,7 @@ static void mirror_mode(int discrete) {
         else rt_log("mem: XCX_MEMORY=%s is not import, mirror, verify or auto: auto", e);
     }
     vk_mirror_on = mode > 0;
+    coverage_on = vk_mirror_on && TEST_HOOKS_ON() && test_key_set("XCX_MIRROR_COVERAGE");
     mirror_verify = mode == 2;
     const char *sn = cfg_get("XCX_MIRROR_SNAPSHOT");
     mirror_snap = !sn || !*sn || strcmp(sn, "0");
@@ -1437,6 +1445,7 @@ static void mirror_create(PoolRec *r) {
                  n / 1048576.0, (int)res);
         return refuse(r, MR_ALLOC, why);
     }
+    if (coverage_on) r->coverage = mirror_coverage_new(n);
     r->mhost = (uint8_t)host;
     if (host) plat_inc64(&m_host_n);
     if (host && plat_inc64(&m_host_logged) <= 4)   // short-lived small pools come back all session long
@@ -1826,26 +1835,58 @@ static void mirror_sync(PoolRec *r) {
     mrep.sync_t += qpc() - t0;
 }
 
-void vk_mem_use(VkMemSpan *sp) {
+// The pool lock keeps the list and each counter alive. Only replay writes the map. A present
+// can sample its byte count while the next submission is being recorded.
+static void coverage_log(uint64_t frame) {
+    uint64_t covered = 0, total = 0, remainder = 0;
+    int missing = 0;
+    plat_mutex_lock_shared(&pool_lock);
+    for (int i = 0; i < nm; i++) {
+        PoolRec *r = mlist[i];
+        if (!r->coverage) { missing++; continue; }
+        uint64_t n = r->import_hi - r->import_lo;
+        uint64_t tail = __atomic_load_n(&r->coverage->remainder, __ATOMIC_ACQUIRE);
+        remainder += tail;
+        uint64_t used = __atomic_load_n(&r->coverage->covered, __ATOMIC_RELAXED);
+        total += n;
+        covered += used;
+        if (n >= (64ull << 20))
+            rt_log("mem: coverage frame %llu: mirror %d: %llu of %llu KiB (%llu KiB from remainders)", (unsigned long long)frame, i,
+                   (unsigned long long)(used >> 10), (unsigned long long)(n >> 10), (unsigned long long)(tail >> 10));
+    }
+    plat_mutex_unlock_shared(&pool_lock);
+    rt_log("mem: coverage frame %llu: total %llu of %llu KiB (%llu KiB from remainders), %d unmeasured",
+           (unsigned long long)frame,
+           (unsigned long long)(covered >> 10), (unsigned long long)(total >> 10),
+           (unsigned long long)(remainder >> 10), missing);
+}
+
+void vk_mem_use(VkMemSpan *sp, uint64_t bytes, int remainder) {
     PoolRec *r = sp->pool;
     if (r->mstate == MS_NONE) mirror_create(r);
     if (r->mstate != MS_ON) return;
     if (r->acc_sub != msub) mirror_sync(r);
+    if (r->coverage) mirror_coverage_mark(r->coverage, r->import_hi - r->import_lo, sp->offset, bytes, remainder);
     sp->buffer = r->mbuf;
 }
 
-void vk_mem_pick(VkMemSpan *sp) {
+void vk_mem_pick(VkMemSpan *sp, uint64_t bytes) {
     PoolRec *r = sp->pool;
     if (!r || r->mstate != MS_ON) return;
     if (r->acc_sub != msub) mirror_sync(r);
+    if (r->coverage) mirror_coverage_mark(r->coverage, r->import_hi - r->import_lo, sp->offset, bytes, 0);
     sp->buffer = r->mbuf;
+}
+
+void vk_mem_coverage_probe(void) {
+    if (coverage_on) coverage_log(0);
 }
 
 int vk_mem_mirror_probe(uint64_t addr) {
     VkMemSpan sp;
     if (!vk_mirror_on || !vk_mem_resolve(addr, 1, &sp) || !sp.pool) return 0;
     mepoch = vk_texture_epoch();
-    vk_mem_use(&sp);
+    vk_mem_use(&sp, 0, 0);   // The probe only creates the mirror here.
     return ((PoolRec *)sp.pool)->mstate == MS_ON;
 }
 

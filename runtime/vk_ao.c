@@ -1,4 +1,4 @@
-// Ambient occlusion, the menu's "Ambient occlusion" row (XCX_AO = original | light | medium | strong, live). The
+// Ambient occlusion, the menu's "Ambient occlusion" row (XCX_AO = original | light | medium | strong | ray, live). The
 // levels say how strong the shading is, not a quality: each is our own, sharper occlusion. There is no Off: the game
 // caps its own occlusion at about half of the ambient light, so without it the picture looked the same as Original
 // (the user, 2026-11-25); an old "off" reads as Original.
@@ -9,8 +9,9 @@
 // (fragment slot 7, normalised coordinates, linear filter) and lets it darken the ambient light. Few taps and a blur
 // that crosses edges give the soft dark halos around characters and grass and the shimmer at a distance.
 //
-// Light, Medium and Strong put our own occlusion in its place. The game's occlusion draw and its two blurs are skipped
-// then (vk_exec_draw.c recognises them by their guest code), and the box draw still runs on top:
+// Light, Medium, Strong and Screen-space rays replace the game's occlusion. Screen-space rays trace six directions
+// through visible depth at half size and share Medium's blur and lighting. vk_exec_draw.c recognises the game's
+// occlusion draw and both blurs by their guest code and skips them. The box draw still runs on top:
 // 1. shaders/ao_main.comp: 16 taps on a spiral disc from the scene depth, normal-oriented, a radius in metres (Light: a
 //    short one, creases; Medium: the odd taps wide, the even ones short, broad shade and creases both; Strong: wide).
 // 2. shaders/ao_blur.comp twice: a depth-aware blur across and down, so occlusion does not bleed over edges.
@@ -19,11 +20,11 @@
 // pass's descriptor for that target is pointed at the full-size image instead (vk_ao_swap_image), so the lighting
 // reads one occlusion value per pixel.
 // The game lets occlusion take at most about half of the ambient light, so on its own a better occlusion barely
-// shows. Light, Medium and Strong also halve that floor in the lighting programs (a copy of their constants, vk_ao_floor),
+// shows. All four custom modes also halve that floor in the lighting programs (a copy of their constants, vk_ao_floor),
 // which is what makes bushes, plants and corners read darker; in direct sunlight the change stays small.
 // Original records nothing: no pass, no copy, no skipped draw. The projection comes from the game's occlusion draw
 // itself (its fragment c3: the projection in rows 0-3), the scene depth from the G-buffer pass.
-// Cost, only while on: three compute passes and a blit at half size (Light, Medium) or at the scene size (Strong), minus the
+// Cost, only while on: three compute passes and a blit at half size (Light, Medium, Ray) or at the scene size (Strong), minus the
 // game's three skipped draws.
 #include <math.h>
 #include <stdio.h>
@@ -42,8 +43,8 @@
 #define SCENE_MIN_W 320u
 
 enum { IMG_A, IMG_B, IMG_F, NIMG };   // occlusion + distance (two of them for the blur), the final RGBA8
-enum { MODE_ORIGINAL, MODE_LIGHT, MODE_MEDIUM, MODE_STRONG };   // the menu's order
-static const char *const MODE_NAME[] = {"original", "light", "medium", "strong"};
+enum { MODE_ORIGINAL, MODE_LIGHT, MODE_MEDIUM, MODE_STRONG, MODE_RAY };   // the menu's order
+static const char *const MODE_NAME[] = {"original", "light", "medium", "strong", "ray"};
 
 // radius: metres (the even taps), radius2: the odd taps' radius (0 = the same), max_px: the disc radius cap (1440p
 // scene pixels). The strength was set by pictures in New LA at night (2026-11-22): at 7 the facade darkens as much as
@@ -57,6 +58,8 @@ static const char *const MODE_NAME[] = {"original", "light", "medium", "strong"}
 typedef struct { float radius, radius2, strength, max_px; } Look;
 static const Look LOOK_LIGHT = {1.0f, 0.0f, 8.0f, 96.0f};
 static const Look LOOK_MEDIUM = {1.0f, 4.0f, 8.0f, 256.0f};
+// Rays use only radius and max_px. The spiral sampling angle bias and strength are ignored.
+static const Look LOOK_RAY = {2.0f, 0.0f, 1.0f, 144.0f};
 static const Look LOOK_STRONG = {4.0f, 0.0f, 8.0f, 256.0f};
 #define FADE_START 800.0f    // metres: the occlusion starts to fade out (the game's ends at about 1.2 km)
 #define FADE_END 1200.0f
@@ -103,6 +106,7 @@ static void read_setting(void) {
     int mode = !strcmp(m, "light")    ? MODE_LIGHT
                : !strcmp(m, "medium") ? MODE_MEDIUM
                : !strcmp(m, "strong") ? MODE_STRONG
+               : !strcmp(m, "ray")    ? MODE_RAY
                                       : MODE_ORIGINAL;
     if (mode == K.mode) return;
     K.retry = 1;
@@ -117,8 +121,8 @@ int vk_ao_active(void) {
 }
 
 // The lighting's floor: the lighting programs apply the occlusion as k + (1 - k) * ao with k = (a per-pixel term) *
-// c3[7].y (0.5 in every area checked), so the game lets occlusion take at most about half of the ambient light. Light,
-// Medium and Strong bind a copy of that block with [7].y times this (vk_exec_draw.c light_copy), so our occlusion can darken
+// c3[7].y (0.5 in every area checked), so the game lets occlusion take at most about half of the ambient light. The
+// custom modes bind a copy of that block with [7].y times this (vk_exec_draw.c light_copy), so our occlusion can darken
 // more of it; 1 = the game's floor (Original, or before our occlusion ran this frame). Half: removing the floor
 // altogether (pictures, 2026-11-22) added little more, and the per-pixel term it scales is not known everywhere.
 #define FLOOR_SCALE 0.5f
@@ -300,11 +304,12 @@ static int run(VkExec *ex, const VkExecTarget *t, const float proj[4]) {
                                          z->base_layer, 1, 0);
     if (!zv) return 0;
     float scale = (float)w / (float)z->width;   // output pixels per scene pixel
-    const Look *L = K.mode == MODE_STRONG ? &LOOK_STRONG : K.mode == MODE_MEDIUM ? &LOOK_MEDIUM : &LOOK_LIGHT;
+    const Look *L = K.mode == MODE_RAY ? &LOOK_RAY
+                    : K.mode == MODE_STRONG ? &LOOK_STRONG : K.mode == MODE_MEDIUM ? &LOOK_MEDIUM : &LOOK_LIGHT;
     float pc[16] = {proj[0], proj[1], proj[2], proj[3], L->radius, L->strength, FADE_START, FADE_END,
                     (float)w, (float)h, L->max_px * (float)z->height / 1440.0f * scale, ANGLE_BIAS,
                     0, 0, 0, BLUR_SHARP};
-    pc[12] = AO_LO, pc[13] = L->radius2;
+    pc[12] = AO_LO, pc[13] = L->radius2, pc[14] = K.mode == MODE_RAY;
     dispatch(cb, K.main, zv, K.view[IMG_A], K.view[IMG_B], K.near, pc);
     pc[12] = 1, pc[13] = 0, pc[14] = 0;
     dispatch(cb, K.blur, zv, K.view[IMG_B], K.view[IMG_A], K.near, pc);

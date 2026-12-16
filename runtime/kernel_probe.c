@@ -684,6 +684,9 @@ static void test_platform(void) {
 }
 
 int probe_kernel(void) {
+    CHECK(kern_preempt_delay_ns(-1) == 10000, "preemption delay lower limit");
+    CHECK(kern_preempt_delay_ns(250) == 250000, "preemption delay in nanoseconds");
+    CHECK(kern_preempt_delay_ns(1e20) == 1000000, "preemption delay upper limit");
     a_lock_waiter = hostfn_register("probe-kernel lock waiter", lock_waiter);
     a_cv_waiter = hostfn_register("probe-kernel condvar waiter", cv_waiter);
     a_cv_order_waiter = hostfn_register("probe-kernel condvar order waiter", cv_order_waiter);

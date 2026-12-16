@@ -565,6 +565,7 @@ static void binds_refresh(void) {
     unsigned v = cfg_version();
     if (v == binds_seen) return;
     binds_seen = v;
+    input_walk_configure(cfg_value("XCX_WALK_KEY"), cfg_double("XCX_WALK_SCALE"));
     char now[sizeof binds_applied];
     size_t len = 0;
     for (int a = 0; a < ACTION_COUNT; a++) {

@@ -1,0 +1,325 @@
+{
+ "density": 1.0,
+ "texels_per_unit": 1.5,
+ "note": "painted by tools/ui_paint/paint.py from tools/ui_paint/pieces/*.toml; do not edit by hand",
+ "pieces": {
+  "spoils_back": {
+   "what": "spoils: backdrop with a cut corner, dark 50% (three-part, cropped)",
+   "blend": "alpha",
+   "ship": true,
+   "parts": {
+    "l": {
+     "file": "spoils_back_l.png",
+     "size": [
+      32,
+      208
+     ]
+    },
+    "m": {
+     "file": "spoils_back_m.png",
+     "size": [
+      8,
+      208
+     ]
+    },
+    "r": {
+     "file": "spoils_back_r.png",
+     "size": [
+      8,
+      208
+     ]
+    }
+   },
+   "design_size": [
+    48,
+    208
+   ],
+   "units": [
+    32.0,
+    138.67
+   ]
+  },
+  "spoils_band": {
+   "what": "spoils: row band, dark 25% (three-part)",
+   "blend": "alpha",
+   "ship": true,
+   "parts": {
+    "l": {
+     "file": "spoils_band_l.png",
+     "size": [
+      8,
+      44
+     ]
+    },
+    "m": {
+     "file": "spoils_band_m.png",
+     "size": [
+      8,
+      44
+     ]
+    },
+    "r": {
+     "file": "spoils_band_r.png",
+     "size": [
+      8,
+      44
+     ]
+    }
+   },
+   "design_size": [
+    24,
+    44
+   ],
+   "units": [
+    16.0,
+    29.33
+   ]
+  },
+  "spoils_countband": {
+   "what": "spoils: counts band, slanted left edge, dark 40% (three-part)",
+   "blend": "alpha",
+   "ship": true,
+   "parts": {
+    "l": {
+     "file": "spoils_countband_l.png",
+     "size": [
+      60,
+      52
+     ]
+    },
+    "m": {
+     "file": "spoils_countband_m.png",
+     "size": [
+      8,
+      52
+     ]
+    },
+    "r": {
+     "file": "spoils_countband_r.png",
+     "size": [
+      8,
+      52
+     ]
+    }
+   },
+   "design_size": [
+    76,
+    52
+   ],
+   "units": [
+    50.67,
+    34.67
+   ]
+  },
+  "spoils_line_high": {
+   "what": "spoils: slant and high run of the stepped line (three-part)",
+   "blend": "add",
+   "ship": true,
+   "parts": {
+    "l": {
+     "file": "spoils_line_high_l.png",
+     "size": [
+      60,
+      56
+     ]
+    },
+    "m": {
+     "file": "spoils_line_high_m.png",
+     "size": [
+      8,
+      56
+     ]
+    },
+    "r": {
+     "file": "spoils_line_high_r.png",
+     "size": [
+      8,
+      56
+     ]
+    }
+   },
+   "design_size": [
+    76,
+    56
+   ],
+   "units": [
+    50.67,
+    37.33
+   ]
+  },
+  "spoils_line_low": {
+   "what": "spoils: low run of the stepped line with its 45-degree corner (three-part)",
+   "blend": "add",
+   "ship": true,
+   "parts": {
+    "l": {
+     "file": "spoils_line_low_l.png",
+     "size": [
+      20,
+      68
+     ]
+    },
+    "m": {
+     "file": "spoils_line_low_m.png",
+     "size": [
+      8,
+      68
+     ]
+    },
+    "r": {
+     "file": "spoils_line_low_r.png",
+     "size": [
+      8,
+      68
+     ]
+    }
+   },
+   "design_size": [
+    36,
+    68
+   ],
+   "units": [
+    24.0,
+    45.33
+   ]
+  },
+  "spoils_on_dark": {
+   "what": "spoils: current row band, dark 60% (three-part)",
+   "blend": "alpha",
+   "ship": true,
+   "parts": {
+    "l": {
+     "file": "spoils_on_dark_l.png",
+     "size": [
+      8,
+      44
+     ]
+    },
+    "m": {
+     "file": "spoils_on_dark_m.png",
+     "size": [
+      8,
+      44
+     ]
+    },
+    "r": {
+     "file": "spoils_on_dark_r.png",
+     "size": [
+      8,
+      44
+     ]
+    }
+   },
+   "design_size": [
+    24,
+    44
+   ],
+   "units": [
+    16.0,
+    29.33
+   ]
+  },
+  "spoils_row_on": {
+   "what": "spoils: current row plate, cyan 25% additive",
+   "blend": "add",
+   "ship": true,
+   "parts": {
+    "l": {
+     "file": "spoils_row_on_l.png",
+     "size": [
+      8,
+      48
+     ]
+    },
+    "m": {
+     "file": "spoils_row_on_m.png",
+     "size": [
+      8,
+      48
+     ]
+    },
+    "r": {
+     "file": "spoils_row_on_r.png",
+     "size": [
+      8,
+      48
+     ]
+    }
+   },
+   "design_size": [
+    24,
+    48
+   ],
+   "units": [
+    16.0,
+    32.0
+   ]
+  },
+  "spoils_side": {
+   "what": "spoils: side line down the left edge (cropped from the bottom)",
+   "blend": "add",
+   "ship": true,
+   "parts": {
+    "whole": {
+     "file": "spoils_side.png",
+     "size": [
+      8,
+      142
+     ]
+    }
+   },
+   "design_size": [
+    8,
+    142
+   ],
+   "units": [
+    5.33,
+    94.67
+   ]
+  },
+  "spoils_tab": {
+   "what": "spoils: corner tab of the current row, white (tinted)",
+   "blend": "alpha",
+   "ship": true,
+   "parts": {
+    "whole": {
+     "file": "spoils_tab.png",
+     "size": [
+      20,
+      20
+     ]
+    }
+   },
+   "design_size": [
+    20,
+    20
+   ],
+   "units": [
+    13.33,
+    13.33
+   ]
+  },
+  "spoils_ticks": {
+   "what": "spoils: tick ruler at the side line's foot",
+   "blend": "add",
+   "ship": true,
+   "parts": {
+    "whole": {
+     "file": "spoils_ticks.png",
+     "size": [
+      8,
+      28
+     ]
+    }
+   },
+   "design_size": [
+    8,
+    28
+   ],
+   "units": [
+    5.33,
+    18.67
+   ]
+  }
+ }
+}

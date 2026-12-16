@@ -12,6 +12,9 @@
 #include "vk.h"
 #include "vk_upscale.h"
 #include "platform/platform.h"
+#ifdef _WIN32
+#include "vk_commit_probe.h"
+#endif
 
 static VkCtx g_vk;
 static int g_ready;
@@ -407,10 +410,12 @@ static int create_device(void) {
     g_vk.min_imported_host_alignment = (uint32_t)emh.minImportedHostPointerAlignment;
     vk_caps_init(&g_vk);
 
+    g_vk.heap_block = vk_large_block(cfg_int("XCX_VMA_BLOCK_MIB"), cfg_low_memory());
+    rt_log("vk: preferred large heap block %llu MiB", (unsigned long long)(g_vk.heap_block >> 20));
     int texture_mib = cfg_int("XCX_TEX_BLOCK_MIB");
     if (texture_mib > 0 && texture_mib <= 1024) g_vk.texture_block = (VkDeviceSize)texture_mib << 20;
     VmaAllocatorCreateInfo ai = {.physicalDevice = g_vk.phys, .device = g_vk.device, .instance = g_vk.instance,
-                                 .preferredLargeHeapBlockSize = cfg_low_memory() ? LOW_HEAP_BLOCK : 0,
+                                 .preferredLargeHeapBlockSize = g_vk.heap_block,
                                  .vulkanApiVersion = VK_API_VERSION_1_3,
                                  .flags = (g_vk.has_buffer_device_address ? VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT : 0) |
                                           (g_vk.has_memory_budget ? VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT : 0),
@@ -569,6 +574,14 @@ int probe_vkdevice(void) {
            c->has_conditional_rendering, c->has_transform_feedback, c->has_provoking_vertex, c->has_robustness2,
            c->has_device_fault, c->has_memory_budget, c->has_buffer_device_address, c->has_fragment_shader_interlock,
            c->validation);
+#ifdef _WIN32
+    if (c->props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU && c->has_memory_budget)
+        probe_device_commit(c->phys, c->device, &c->mem_props);
+    else
+        puts("probe-vkdevice: commit unavailable (need a discrete GPU with VK_EXT_memory_budget)");
+#else
+    puts("probe-vkdevice: commit unavailable (Windows private byte count required)");
+#endif
     vk_shutdown();
     printf("probe-vkdevice: %s (validation errors %ld)\n", g_errors_total ? "FAILED" : "passed", g_errors_total);
     return g_errors_total ? 1 : 0;

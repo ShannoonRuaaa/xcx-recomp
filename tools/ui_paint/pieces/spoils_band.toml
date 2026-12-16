@@ -1,0 +1,13 @@
+# Battle spoils panel: the band behind each row (820 x 44, 4 px apart), dark 25% over the backdrop.
+name = "spoils_band"
+what = "spoils: row band, dark 25% (three-part)"
+size = [24, 44]
+color = [14, 15, 23]
+blend = "alpha"
+alpha = 0.25
+slices = { left = 8, middle = 8 }
+ship = true
+
+[[shape]]
+kind = "rect"
+rect = [0, 0, 24, 44]

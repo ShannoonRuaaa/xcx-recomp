@@ -508,6 +508,10 @@ void frame_step_present(uint64_t display_ns, int interval); // nvnQueuePresentTe
 // ---- Battle results (battle_results.c): XCX_BATTLE_RESULTS
 void rt_battle_results_update(void);                       // every present
 int rt_battle_results_available(void);                     // this game build has the hooks (the 2.0.0 update)
+// ---- Battle spoils (battle_spoils.c): XCX_BATTLE_SPOILS
+void rt_battle_spoils_update(void);                        // every present
+int rt_battle_spoils_available(void);                      // this game build has the hooks (the 2.0.0 update)
+int rt_battle_spoils_on(void);                             // Streamlined, on a build with the hooks
 // ---- battle music (battle_music.c): XCX_BATTLE_MUSIC
 void rt_battle_music_update(void);                         // every present
 int rt_battle_music_available(void);                       // this game build has the hook (the 2.0.0 update)

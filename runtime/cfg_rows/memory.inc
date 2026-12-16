@@ -2,6 +2,8 @@
 // Rows: runtime/cfg_rows/README.md.
 CFG_ROW("ASTC", "performance", "auto", "auto|gpu|native|cpu", RESTART)
 CFG_CREDIT("ASTC", NULL, "jmars125", "TotK Recomp")
+CFG_ROW("VMA_BLOCK_MIB", "performance", "0", "0..1024", RESTART)
+CFG_CREDIT("VMA_BLOCK_MIB", NULL, "ShannoonRuaaa", "TotK Recomp")
 CFG_ROW("TEX_BLOCK_MIB", "performance", "0", "0..1024", RESTART)
 CFG_CREDIT("TEX_BLOCK_MIB", NULL, "ShannoonRuaaa", "TotK Recomp")
 CFG_ROW("MEMORY", "performance", "auto", "auto|import|mirror|verify", RESTART)

@@ -1,0 +1,14 @@
+# Battle spoils panel: the tick ruler in the gutter at the side line's foot (5 ticks, 6 x 2, 6 px pitch),
+# slate at about 50%, additive. The panel's one mark.
+name = "spoils_ticks"
+what = "spoils: tick ruler at the side line's foot"
+size = [8, 28]
+color = [79, 94, 114]
+blend = "add"
+alpha = 0.506
+ship = true
+
+[[shape]]
+kind = "rect"
+rect = [0, 1, 6, 2]
+repeat = { count = 5, step = [0, 6] }

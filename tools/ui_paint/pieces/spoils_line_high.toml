@@ -1,0 +1,15 @@
+# Battle spoils panel: the 45-degree slant behind the title and the high run under the counts, ending in a
+# short point. Starts with a butt cut on the low run (unit x 290) and is stretched to the unit's right edge.
+name = "spoils_line_high"
+what = "spoils: slant and high run of the stepped line (three-part)"
+size = [76, 56]
+color = [79, 94, 114]
+blend = "add"
+slices = { left = 60, middle = 8 }
+ship = true
+
+[[shape]]
+kind = "polyline"
+points = [[0, 52], [8, 52], [56, 4], [71, 4]]
+width = 2.0
+cap_end = "point:4"

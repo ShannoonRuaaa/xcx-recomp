@@ -39,6 +39,10 @@ uint64_t rt_mod_menu_label(uint64_t view,uint64_t level,uint64_t visible,uint64_
 uint64_t rt_mod_menu_message(uint64_t view,uint64_t level,uint64_t span,uint64_t offset,uint64_t original);
 int rt_battle_results_ask(Cpu *c);             // battle_results.c: 1 = answered "is a notice still up" for the game
 int rt_battle_results_hold(Cpu *c);            // 1 = this notice piece stands still this frame
+int rt_battle_spoils_step(Cpu *c);             // battle_spoils.c: the spoils window without showing it
+int rt_battle_spoils_open(Cpu *c);
+int rt_battle_spoils_busy(Cpu *c);
+int rt_battle_spoils_hud(Cpu *c);
 void rt_battle_music_pick(Cpu *c);             // battle_music.c: before the game picks the music layer to play
 void rt_battle_music_lock(Cpu *c, int start);  // battle_music.c: before a battle lock starts or ends
 void rt_file_cancel_check(uint64_t holder);   // file_cancel.c: a file holder may only cancel its own read

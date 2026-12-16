@@ -23,6 +23,11 @@
 // the scenes), and the game erases an emptied group (main+0x1a55f8 to main+0x1a561c) when the player's choice in the
 // window closes it, a frame before step 0. So the answer is kept from the first look in a battle's end until the step
 // falls below 2.
+//
+// Battle spoils at Streamlined (battle_spoils.c, rt_battle_spoils_on) leaves no window to wait for, so a battle's end
+// that has spoils does not wait for the notices either, whatever this setting is: both questions answer "no" at once,
+// and the notices play as in the game (no holds; nothing covers them). Without that, step 8 holds the character still
+// for as long as they take, ~5 s with a rank-up. A battle's end without spoils stays as this setting has it.
 #include "cfg.h"
 #include "host.h"
 #include <stdint.h>
@@ -56,7 +61,7 @@ void rt_battle_results_update(void) {
     }
     // A hook already past its look at on can store these after a switch to Original, so this is every present's. Off,
     // the hooks look at nothing, so what they last saw is forgotten and Streamlined starts again without it.
-    if (!__atomic_load_n(&on, __ATOMIC_RELAXED)) {
+    if (!__atomic_load_n(&on, __ATOMIC_RELAXED) && !rt_battle_spoils_on()) {
         __atomic_store_n(&end_us, 0, __ATOMIC_RELAXED);
         __atomic_store_n(&spoils, 0, __ATOMIC_RELAXED);
         __atomic_store_n(&idle_groups, UINT32_MAX, __ATOMIC_RELAXED);
@@ -79,7 +84,7 @@ void rt_battle_results_update(void) {
 // forgets the last one). The count rises during step 1, once for each enemy that drops something. Turned on when no
 // step 0 has been seen yet, any count above 0 counts, as the game's window would show it.
 static int at_end(void) {
-    if (!__atomic_load_n(&on, __ATOMIC_ACQUIRE)) return 0;
+    if (!__atomic_load_n(&on, __ATOMIC_ACQUIRE) && !rt_battle_spoils_on()) return 0;
     uint64_t b = *(volatile uint64_t *)(base + BATTLE);
     uint32_t groups = *(volatile uint32_t *)(base + GROUPS);
     uint32_t step = b ? *(volatile uint32_t *)(b + STEP) : 0;
@@ -108,13 +113,13 @@ static int delay_over(void) {
 // The two questions: 1 = answered here (bit 0 of w0: a notice is still up, keep waiting).
 int rt_battle_results_ask(Cpu *c) {
     if (!at_end()) return 0;
-    c->x[0] = !delay_over();
+    c->x[0] = rt_battle_spoils_on() ? 0 : !delay_over();
     return 1;
 }
 
 // The update of the Rank Up banner or of the Acquired notices: 1 = skipped this frame.
 int rt_battle_results_hold(Cpu *c) {
-    if (!at_end()) return 0;
+    if (!at_end() || rt_battle_spoils_on()) return 0;
     delay_over();   // the second starts with the battle's end, not with step 8
     c->x[0] = *(volatile uint8_t *)(c->x[0] + NOTICE_DONE);
     return 1;

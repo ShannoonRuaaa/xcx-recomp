@@ -1,0 +1,14 @@
+# Battle spoils panel: the faint backdrop behind the whole unit, top-left corner cut at 45 degrees
+# (24 px). Flat dark at 50%, normal blending. Stretched sideways over the unit's 848 px; cropped from the bottom.
+name = "spoils_back"
+what = "spoils: backdrop with a cut corner, dark 50% (three-part, cropped)"
+size = [48, 208]
+color = [14, 15, 23]
+blend = "alpha"
+alpha = 0.5
+slices = { left = 32, middle = 8 }
+ship = true
+
+[[shape]]
+kind = "polygon"
+points = [[24, 0], [48, 0], [48, 208], [0, 208], [0, 24]]
