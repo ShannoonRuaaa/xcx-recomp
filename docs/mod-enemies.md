@@ -18,16 +18,15 @@ mod's own.
 | `23786F1B` (`bdat/<language>/common_ms.bdat`), the enemy name table, by hash | name | from 1; the game's are 1 to 3084 |
 | `BTL_EnBook` (`bdat/common.bdat`) | Enemy Index entry | from 1; the game's are 1 to 1451 |
 
-Ids are those of the 2.0.0 update's data. Each added row has a key of its own (a name, hashed); start it with the mod's
-id (`ashen_shoal_` for `ashen-shoal`), so two mods never add rows with the same key (of two such rows the higher mod's
-is kept, [bdat-merge.md](bdat-merge.md)).
+Ids are those of the 2.0.0 update's data. A mod never writes the ids of the rows it adds, nor their keys (the first
+column, `ID` or `8C7DD24D`): the recomp makes both from the row's `"$name"` ([mod-ids.md](mod-ids.md), "Row keys"). When
+the cells of a game row are copied, its key is left out.
 
 **`CHR_EnList`**: an added row's cells start at 0, so a mod gives it every cell. The simple way is to copy the cells
 of a game enemy it should look, move and fight like (from the player's own data, with a tool such as bdat-toolset),
 one that has an Enemy Index entry of its own (a `BookID` other than 0; most of the game's rows have 0), and change
 these:
 
-- `ID`: the row's key.
 - `Name`: the row of the enemy name table.
 - `ZoneID`: the region it belongs to. Its Enemy Index entry shows that region's name as "Region Found", and the
   region's checkbox in the filter lists it ([regions.md](regions.md)). For a mod region, `@region:<name>`.
@@ -42,13 +41,12 @@ other tables; a copied row keeps the game enemy's.
 
 **The enemy name table**: three columns, all by hash: `8C7DD24D` the row's key, `554EE944` (19 in every row of the
 game's), `DBAF43F0` the name. The game has one copy per language, in nine folders: `us` (English), `jp`, `fr`, `ge`,
-`it`, `sp`, `kr`, `cn` and `tw`. A mod adds the row to every one of them, with the name translated, and at the same
-row id in each. A language folder the mod leaves out gets the English row ([bdat-merge.md](bdat-merge.md), "Text in
-every language"), so the name is never missing, but it reads in English there.
+`it`, `sp`, `kr`, `cn` and `tw`. A mod adds the row to every one of them, with the name translated and the
+same `"$name"` in each. A language folder the mod leaves out gets the English row ([bdat-merge.md](bdat-merge.md),
+"Text in every language"), so the name is never missing, but it reads in English there.
 
 **`BTL_EnBook`**: copy the entry of the game enemy the row was copied from (its `BookID`) and change:
 
-- `ID`: the row's key.
 - `6AD989F7`: the enemy row the entry stands for: its name, region, level range and time come from that row.
 - `BEF6C870`: a second enemy row of the entry (in 1434 of the game's 1451 entries the same as `6AD989F7`); give it the
   same row.
@@ -58,6 +56,12 @@ lists under "Materials Dropped" (0: none). An entry appears in the Enemy Index o
 
 **`BTL_EnBookZone`**: the region's own row, which gives it its checkbox in the filter ([regions.md](regions.md)).
 
+![The Enemy Index filter with a mod region's checkbox ticked.](images/mod-enemies-filter.webp)
+*Enemy Index filter: the mod region ticked*
+
+![The Enemy Index listing the mod's enemy under its region.](images/mod-enemies-listed.webp)
+*Its enemy listed under the region*
+
 ## Names and numbers
 
 The mod's `mod.json` names each added row ([mod-ids.md](mod-ids.md)); the row itself says `"$name"`, and the cells that
@@ -65,9 +69,9 @@ point at it say `@row:<name>`:
 
 ```json
 "rows": [
-  { "table": "CHR_EnList", "name": "enemy/cinder_evello" },
-  { "table": "<23786F1B>", "name": "enemy-name/cinder_evello" },
-  { "table": "BTL_EnBook", "name": "book/cinder_evello" }
+  { "table": "CHR_EnList", "name": "enemy/evello" },
+  { "table": "<23786F1B>", "name": "enemy-name/evello" },
+  { "table": "BTL_EnBook", "name": "book/evello" }
 ]
 ```
 
@@ -77,8 +81,8 @@ point at it say `@row:<name>`:
 {
   "patch": true,
   "rows": [
-    { "$name": "enemy/cinder_evello", "ID": "ashen_shoal_cinder_evello", "Name": "@row:enemy-name/cinder_evello", "ZoneID": "@region:ashen-shoal",
-      "BookID": "@row:book/cinder_evello", "LvMin": 11, "LvMax": 20 }
+    { "$name": "enemy/evello", "Name": "@row:enemy-name/evello", "ZoneID": "@region:shoal",
+      "BookID": "@row:book/evello", "LvMin": 11, "LvMax": 20 }
   ]
 }
 ```
@@ -90,8 +94,7 @@ point at it say `@row:<name>`:
 {
   "patch": true,
   "rows": [
-    { "$name": "enemy-name/cinder_evello", "<8C7DD24D>": "ashen_shoal_cinder_evello_name", "<554EE944>": 19,
-      "<DBAF43F0>": "Cinder Evello" }
+    { "$name": "enemy-name/evello", "<554EE944>": 19, "<DBAF43F0>": "Cinder Evello" }
   ]
 }
 ```
@@ -102,8 +105,7 @@ point at it say `@row:<name>`:
 {
   "patch": true,
   "rows": [
-    { "$name": "book/cinder_evello", "ID": "ashen_shoal_cinder_evello_book", "<6AD989F7>": "@row:enemy/cinder_evello",
-      "<BEF6C870>": "@row:enemy/cinder_evello" }
+    { "$name": "book/evello", "<6AD989F7>": "@row:enemy/evello", "<BEF6C870>": "@row:enemy/evello" }
   ]
 }
 ```
@@ -114,7 +116,7 @@ Primordia's), copies a group of that file that spawns on its own (word 30 at 0) 
 ```json
 {
   "groups": [
-    { "name": "cinder_evello", "like": 650, "enemies": [["@row:enemy/cinder_evello", 100]],
+    { "name": "evello", "like": 650, "enemies": [["@row:enemy/evello", 100]],
       "count": 1, "level": [12, 12],
       "points": [ { "x": -3610.0, "y": 14.0, "z": 5815.0 } ] }
   ]

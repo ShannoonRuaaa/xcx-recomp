@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "low_memory.h"
 #include "host.h"
 #include "vk.h"
 #include "platform/platform.h"
@@ -61,7 +62,8 @@ const VmaDeviceMemoryCallbacks *vk_headroom_callbacks(void) {
 
 static VkDeviceSize block_size(const VkCtx *c, uint32_t type) {
     VkDeviceSize heap = c->mem_props.memoryHeaps[c->mem_props.memoryTypes[type].heapIndex].size;
-    return heap <= HR_SMALL_HEAP ? heap / 8 : 256ull << 20;   // VMA's default preferredLargeHeapBlockSize
+    if (heap <= HR_SMALL_HEAP) return heap / 8;
+    return cfg_low_memory() ? LOW_HEAP_BLOCK : 256ull << 20;
 }
 
 static int room(const VkCtx *c, uint32_t type, VkDeviceSize block) {

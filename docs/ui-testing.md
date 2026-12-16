@@ -23,7 +23,7 @@ Use a disposable profile (a copy of saves in a folder of its own, passed with `-
 
 `XCX_SHOTS=<lo>-<hi>:<step>` saves every `<step>`th presented frame in `[lo, hi]` as `f<n>.png` (480x270 by default; `XCX_SHOTS_FULL=1` keeps the window size) in `XCX_SHOTS_DIR` (default: the current directory). `n` counts presented frames, not ticks. At `fps_limit = 120`, frame `n` is about `2 * tick - 520` for a script started from the title screen. A press at tick 1100 lands near frame 1700, so take the pictures a few hundred frames after it. `w<lo>-<hi>:<step>` counts world-clock seconds instead.
 
-A picture of a small part of the screen (the title bar, a row) is easier to judge when cropped to it; the file is a normal PNG. The host's text entry has its own test hook: `XCX_SWKBD_TEST=type:<text>` types the text 20 frames after it opens and presses OK at frame 40 (`ok`, `cancel` press only), and writes the entry's own picture as `swkbd-test-<frame>.png` in the game folder.
+A picture of a small part of the screen (the title bar, a row) is easier to judge when cropped to it; the file is a normal PNG. The host's text entry has its own test hook: `XCX_SWKBD_TEST=type:<text>` types the text 20 frames after it opens and presses OK at frame 40 (`ok`, `cancel` press only; `XCX_SWKBD_TEST_WAIT=<seconds>` holds the answer until that long after the entry opened), and writes the entry's own picture as `swkbd-test-<frame>.png` in the game folder.
 
 ## Other settings that help
 

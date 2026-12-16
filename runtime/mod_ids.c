@@ -401,6 +401,8 @@ static IdsEnd ids_ends[ENDS_CAP];
 static int ids_nends;
 static ModManifest *ids_man;        // per enabled mod with a mod.json, priority order
 static uint32_t **ids_nums;
+static struct { char folder[65], id[64]; } ids_all[ROMFS_MODS_MAX];   // every enabled mod with a mod.json
+static int ids_nall;
 static uint8_t **ids_taken;     // 1: a location whose label's key another's has (mod_ids_labels)
 static char (*ids_folder)[65];  // each one's folder (its id in romfs-enabled.txt, which mod.json's "id" may rename)
 static int ids_nman;
@@ -448,6 +450,7 @@ static void ids_forget(void) {
     ids_nums = NULL;
     ids_taken = NULL;
     ids_nman = 0;
+    ids_nall = 0;
     ids_nstatus = 0;
 }
 
@@ -473,6 +476,8 @@ static int ids_hand_out(void) {
     for (int i = 0; i < n; i++) {
         ModManifest m;
         if (mod_manifest_read(ids[i], &m) != 1) continue;
+        snprintf(ids_all[ids_nall].folder, sizeof ids_all[0].folder, "%s", ids[i]);
+        snprintf(ids_all[ids_nall++].id, sizeof ids_all[0].id, "%s", m.id);
         int dup = 0;
         for (int j = 0; j < ids_nman && !dup; j++) dup = !strcmp(ids_man[j].id, m.id);
         if (dup)
@@ -677,6 +682,16 @@ void mod_ids_rows_end(const uint32_t *tables, const uint32_t *ends, int n, uint3
         ids_refresh_locked();
     }
     plat_mutex_unlock(&ids_lock);
+}
+
+int mod_ids_id_of(const char *folder, char out[64]) {
+    ids_refresh();
+    plat_mutex_lock(&ids_lock);
+    out[0] = 0;
+    for (int i = 0; i < ids_nall && !out[0]; i++)
+        if (!strcmp(ids_all[i].folder, folder)) snprintf(out, 64, "%s", ids_all[i].id);
+    plat_mutex_unlock(&ids_lock);
+    return out[0] != 0;
 }
 
 BdatId *mod_ids_of(const char *mod, int *n) {

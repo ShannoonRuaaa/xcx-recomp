@@ -1,5 +1,5 @@
 """tools/run_game.py: the checks that need no game: the argument checks that refuse before anything is deleted or
-locked, check_log, and the run folder guard (empty_run_folder and its marker).
+locked, check_log, the run folder guard (empty_run_folder and its marker), --no-save / --keep-save and --stop-at.
 
 The argument checks drive main() with a fake exe file and temporary build folders, so the repository's build/ folder
 is never touched. No game files.
@@ -8,10 +8,12 @@ is never touched. No game files.
 """
 import contextlib
 import io
+import json
 import os
 import re
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -100,6 +102,192 @@ class ArgumentChecks(unittest.TestCase):
 
     def test_plan_only_options_without_plan(self):
         self.assertIn('works only with --plan', self.refused('--seconds', '5', '--mods'))
+
+    def test_no_save_and_save_together(self):
+        (self.build / 'save-backup' / 'st').mkdir()
+        self.assertIn('--no-save and --save', self.refused(*self.plan_args('--no-save', '--save', 'st')))
+
+    def test_keep_save_name(self):
+        for name in ('../x', 'a/b', 'x.', '', 'con', 'AUX', 'nul.txt', 'st.new-12', 'st.old-3'):
+            with self.subTest(name=name):
+                self.assertIn('--keep-save', self.refused(*self.plan_args('--keep-save', name)))
+
+    def test_keep_save_never_replaces_a_folder_it_did_not_make(self):
+        (self.build / 'save-backup' / 'mine').mkdir()
+        self.assertIn('not made by --keep-save', self.refused(*self.plan_args('--keep-save', 'mine')))
+
+    def test_state_key_needs_keep_save(self):
+        self.assertIn('--state-key works only with --keep-save', self.refused(*self.plan_args('--state-key', 'k')))
+
+    def test_stop_at_needs_a_plan_and_a_good_regex(self):
+        self.assertIn('--stop-at works only with --plan', self.refused('--seconds', '5', '--stop-at', 'x'))
+        self.assertIn('--expect / --reject', self.refused(*self.plan_args('--stop-at', '(')))
+        for value in ('nan', '-1', '601'):
+            with self.subTest(value=value):
+                self.assertIn('--stop-delay', self.refused(*self.plan_args('--stop-at', 'x', '--stop-delay', value)))
+
+
+class KeepSave(unittest.TestCase):
+    """--no-save empties a profile copy of saves; --keep-save copies the run's save aside and puts it in place only
+    when the run passed."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name)
+        self.saves = base / 'save-backup'
+        patcher = mock.patch.object(rg, 'SAVES', self.saves)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.src = base / 'profile'
+        (self.src / 'save' / 'user1').mkdir(parents=True)
+        (self.src / 'save' / 'user1' / 'slot.bin').write_bytes(b'old')
+        (self.src / 'save-tx').mkdir()
+        (self.src / 'account.dat').write_bytes(b'acct')
+        self.prof = base / 'prof-x'
+
+    def test_no_save_copy(self):
+        rg.profile_copy(self.prof, None, self.src, no_save=True)
+        self.assertEqual(sorted(p.name for p in self.prof.iterdir()), ['account.dat'])
+
+    def test_kept_when_passed_with_its_stamp(self):
+        rg.profile_copy(self.prof, None, self.src)
+        line = rg.keep_save(self.prof, 'st')
+        self.assertIn('copied (1 files)', line)
+        self.assertEqual(rg.place_save('st', True, {'exe': 'e1', 'key': 'k1'}), (True, ''))
+        self.assertEqual((self.saves / 'st' / 'slot.bin').read_bytes(), b'old')
+        self.assertEqual(json.loads((self.saves / 'st.json').read_text(encoding='utf-8')), {'exe': 'e1', 'key': 'k1'})
+        self.assertFalse(rg.new_save('st').exists())
+
+    def test_save_name_from_the_account(self):
+        prof = Path(self.tmp.name) / 'acct'
+        prof.mkdir()
+        (prof / 'account.uid').write_bytes(bytes.fromhex('557e6fe1e8b6197baef00ff8ca5f34c7'))
+        self.assertEqual(rg.account_save_name(prof), 'c7345fcaf80ff0ae7b19b6e8e16f7e55')
+
+    def test_a_state_goes_into_a_profile_that_never_saved(self):
+        src = Path(self.tmp.name) / 'nosave'
+        src.mkdir()
+        (src / 'account.uid').write_bytes(bytes(range(16)))
+        (self.saves / 'st').mkdir(parents=True)
+        (self.saves / 'st' / 'slot.bin').write_bytes(b'kept')
+        rg.profile_copy(self.prof, 'st', src)
+        users = list((self.prof / 'save').iterdir())
+        self.assertEqual([u.name for u in users], [rg.account_save_name(src)])
+        (src / 'save-tx' / 'new').mkdir(parents=True)
+        rg.profile_copy(self.prof, 'st', src)
+        self.assertFalse((self.prof / 'save-tx').exists())
+        self.assertEqual((users[0] / 'slot.bin').read_bytes(), b'kept')
+
+    def test_each_run_keeps_into_its_own_folder(self):
+        self.assertIn(str(os.getpid()), rg.new_save('st').name)
+
+    def test_placing_over_an_older_state_leaves_only_the_new_one(self):
+        (self.saves / 'st').mkdir(parents=True)
+        (self.saves / 'st' / 'slot.bin').write_bytes(b'older')
+        rg.profile_copy(self.prof, None, self.src)
+        rg.keep_save(self.prof, 'st')
+        self.assertEqual(rg.place_save('st', True, {'exe': 'e2'}), (True, ''))
+        self.assertEqual((self.saves / 'st' / 'slot.bin').read_bytes(), b'old')
+        self.assertEqual(sorted(p.name for p in self.saves.iterdir()), ['st', 'st.json'])
+
+    def test_a_refused_rename_keeps_the_older_state_and_its_stamp(self):
+        (self.saves / 'st').mkdir(parents=True)
+        (self.saves / 'st' / 'slot.bin').write_bytes(b'older')
+        (self.saves / 'st.json').write_text('{"exe": "e1"}', encoding='utf-8')
+        rg.profile_copy(self.prof, None, self.src)
+        rg.keep_save(self.prof, 'st')
+        real = Path.rename
+        def refuse(p, target):
+            if p.name == 'st':
+                raise PermissionError('held open')
+            return real(p, target)
+        with mock.patch.object(Path, 'rename', refuse):
+            placed, why = rg.place_save('st', True, {'exe': 'e2'})
+        self.assertFalse(placed)
+        self.assertIn('moved aside', why)
+        self.assertEqual((self.saves / 'st' / 'slot.bin').read_bytes(), b'older')
+        self.assertEqual(json.loads((self.saves / 'st.json').read_text(encoding='utf-8')), {'exe': 'e1'})
+        self.assertEqual(sorted(p.name for p in self.saves.iterdir()), ['st', 'st.json'])
+
+    def test_a_copy_that_fails_leaves_nothing(self):
+        rg.profile_copy(self.prof, None, self.src)
+        with mock.patch.object(rg.shutil, 'copytree', side_effect=OSError('disk full')):
+            line = rg.keep_save(self.prof, 'st')
+        self.assertIn('could not be copied', line)
+        self.assertFalse(rg.new_save('st').exists())
+        self.assertFalse(rg.place_save('st', True)[0])
+
+    def test_the_copy_is_dated_now_not_like_its_source(self):
+        old = time.time() - 3 * 86400
+        os.utime(self.src / 'save' / 'user1', (old, old))
+        rg.profile_copy(self.prof, None, self.src)
+        rg.keep_save(self.prof, 'st')
+        self.assertGreater(rg.new_save('st').stat().st_mtime, time.time() - 600)
+
+    def test_dropped_when_failed_and_older_state_kept(self):
+        (self.saves / 'st').mkdir(parents=True)
+        (self.saves / 'st' / 'slot.bin').write_bytes(b'good')
+        rg.profile_copy(self.prof, None, self.src)
+        rg.keep_save(self.prof, 'st')
+        self.assertFalse(rg.place_save('st', False)[0])
+        self.assertEqual((self.saves / 'st' / 'slot.bin').read_bytes(), b'good')
+        self.assertFalse(rg.new_save('st').exists())
+
+    def test_no_save_left(self):
+        rg.profile_copy(self.prof, None, self.src, no_save=True)
+        self.assertIn('no save', rg.keep_save(self.prof, 'st'))
+        self.assertFalse(rg.place_save('st', True)[0])
+
+
+class StopAt(unittest.TestCase):
+    def test_kills_after_the_matching_line(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / 'xcx.log'
+            log.write_text('a\nsave meta: commit: 1 bytes\nb\n', encoding='utf-8')
+
+            class Proc:
+                killed = False
+
+                def poll(self):
+                    return 0 if self.killed else None
+
+                def kill(self):
+                    self.killed = True
+            proc, stopped = Proc(), []
+            rg.watch_log(log, re.compile('save meta: commit'), 0, proc, stopped, poll=0)
+            self.assertTrue(proc.killed)
+            self.assertEqual(stopped, ['save meta: commit: 1 bytes', True])   # True: the watcher ended the game
+
+    def test_game_that_ends_by_itself_in_the_delay_keeps_its_exit(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / 'xcx.log'
+            log.write_text('match\n', encoding='utf-8')
+
+            class Proc:   # running at the first look, then gone (a crash in the delay)
+                polls = 0
+
+                def poll(self):
+                    self.polls += 1
+                    return None if self.polls == 1 else 3221225477
+
+                def kill(self):
+                    raise AssertionError('killed a game that had already ended')
+            stopped = []
+            rg.watch_log(log, re.compile('match'), 5, Proc(), stopped, poll=0)
+            self.assertEqual(stopped, ['match'])
+
+    def test_last_line_read_after_the_game_ended(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / 'xcx.log'
+            log.write_text('a\nthe last line, no line end', encoding='utf-8')
+
+            class Ended:
+                def poll(self):
+                    return 0
+            stopped = []
+            rg.watch_log(log, re.compile('the last line'), 0, Ended(), stopped, poll=0)
+            self.assertEqual(stopped, ['the last line, no line end'])
 
 
 class CheckLog(unittest.TestCase):

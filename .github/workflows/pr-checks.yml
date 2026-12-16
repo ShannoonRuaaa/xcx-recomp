@@ -3,28 +3,44 @@
 # need no game files (tools/ci_tests.py, which lists the ones left out and why) on Linux and Windows, and
 # tools/pr_checks.py on what the pull request changes. A ci/* tag or a run started by hand runs it without a pull
 # request, for example on a fork before opening one. Actions are pinned to a commit, with their version beside it.
+#
+# Toolchain caches: a pull request's run can restore caches saved on its base branch, but what it saves stays with
+# that pull request. So master runs the build and test jobs too, on each push and twice a week (GitHub drops a cache
+# unused for 7 days): every pull request starts from master's caches, and master's own build and tests are checked
+# after each merge. The keys come from tools/ci_cache_keys.py: each is a digest of the pins, member lists, patches and
+# build scripts of what its cache holds, so a change to any of them gives a new key and a stale toolchain is never
+# restored. There are no restore-keys for the same reason. A fork's master runs nothing on push (and GitHub keeps
+# a fork's schedules off).
 name: PR checks
 
 on:
   pull_request:
   push:
+    branches:
+      - master
     tags:
       - "ci/**"
+  schedule:
+    - cron: "23 4 * * 1,4"
+    - cron: "23 4 1 * *"   # the month changes the keys of the tools built with compilers that are not pinned
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A new push to a pull request cancels the run of its previous one.
+# A new push to a pull request cancels the run of its previous one. A run on master is never canceled: the next one
+# waits (GitHub keeps one waiting run per group, so of several quick merges the newest is checked).
 concurrency:
   group: pr-checks-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # tools/pr_checks.py: patch sites and page slots, setting rows, and patterns earlier reviews caught in the added lines.
   # A pull request's checkout is its merge commit, whose first parent is the base branch as it is now. Without a pull
   # request the base is master: the parent repository's when this is a fork (a fork's own master may be behind).
+  # Not on master's push and scheduled runs: there is no change to check.
   changes:
+    if: github.event_name != 'schedule' && !(github.event_name == 'push' && github.ref == 'refs/heads/master')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -49,6 +65,7 @@ jobs:
           python tools/pr_checks.py --base "$base"
 
   tests:
+    if: github.event_name != 'push' || github.ref != 'refs/heads/master' || github.repository == 'jmars125/xcx-recomp'
     strategy:
       fail-fast: false
       matrix:
@@ -74,29 +91,30 @@ jobs:
           C:\msys64\usr\bin\bash.exe -lc "pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-clang"
       # Linux: LLVM 23 from the Linux release's pinned download (tools/make_release_linux.py), with the sanitizer
       # runtimes the Load menu test links. Unpacking those members reads the whole 2 GB .tar.xz (about 2.5 min), so
-      # the unpacked folder is cached on its own, keyed exactly on the files that pin the version and the member list
-      # (no restore-keys: a near match would be another LLVM). tar_extract() finds its .unpacked stamp and returns.
+      # the unpacked folder is cached, keyed on the pin and the member list. tar_extract() finds its .unpacked stamp
+      # and returns; on a miss it downloads the archive. Saved as soon as it is unpacked, so a failing test still
+      # leaves the cache for the next run.
+      - if: runner.os == 'Linux'
+        id: keys
+        run: python tools/ci_cache_keys.py
       - if: runner.os == 'Linux'
         id: llvm-tests
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: toolchain/release-work/llvm-tests
-          key: llvm-tests-${{ runner.os }}-${{ hashFiles('tools/make_release.py', 'tools/make_release_linux.py') }}
-      # On a miss, the archive itself. Restore only: the build job below saves that cache with all its downloads,
-      # and a save from here would leave it holding the LLVM archive alone.
-      - if: runner.os == 'Linux' && steps.llvm-tests.outputs.cache-hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: toolchain/release-dl
-          key: release-dl-${{ runner.os }}-${{ hashFiles('tools/make_release.py', 'tools/make_release_linux.py') }}
-          restore-keys: release-dl-${{ runner.os }}-
+          path: toolchain/release-work/llvm-tests
+          key: llvm-tests-${{ runner.os }}-${{ steps.keys.outputs.llvm-tests }}
       # xvfb and xauth, with the action's retries and DNS fallback for Ubuntu's package hosts.
       - if: runner.os == 'Linux'
         uses: ./.github/actions/software-vulkan
       - if: runner.os == 'Linux'
         shell: bash   # with pipefail: an unpack that fails stops here
         run: |
-          python -c "import sys; sys.path.insert(0, 'tools'); import make_release_linux as m; top = f'LLVM-{m.LLVM_VERSION}-Linux-X64'; print(m.tar_extract('llvm-linux', m.WORK / 'llvm-tests', [f'{top}/{x}' for x in m.LLVM_MEMBERS + [f'lib/clang/{m.LLVM_MAJOR}/lib/x86_64-unknown-linux-gnu']], strip=1) / 'bin')" | tail -1 >> "$GITHUB_PATH"
+          python -c "import sys; sys.path.insert(0, 'tools'); import make_release_linux as m; print(m.tar_extract('llvm-linux', m.WORK / 'llvm-tests', m.LLVM_TEST_MEMBERS, strip=1) / 'bin')" | tail -1 >> "$GITHUB_PATH"
+      - if: runner.os == 'Linux' && steps.llvm-tests.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: toolchain/release-work/llvm-tests
+          key: llvm-tests-${{ runner.os }}-${{ steps.keys.outputs.llvm-tests }}
       - name: Tests without game files
         shell: bash
         run: |
@@ -115,8 +133,10 @@ jobs:
             xvfb-run -a python tools/ci_tests.py
           fi
 
-  # The steps of release.yml's windows and linux jobs; keep them in step with it.
+  # The steps of release.yml's windows and linux jobs; keep them in step with it. Unlike a release, these restore the
+  # unpacked Linux toolchain and the built hactool, xcx_xlate and Tcl/Tk from caches (keys: tools/ci_cache_keys.py).
   windows:
+    if: github.event_name != 'push' || github.ref != 'refs/heads/master' || github.repository == 'jmars125/xcx-recomp'
     runs-on: windows-2025
     timeout-minutes: 120
     env:
@@ -126,25 +146,46 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14.9"
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: "10.0.x"
+      - id: keys
+        run: python tools/ci_cache_keys.py
       - run: python -m pip install uv==0.12.5
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: toolchain/release-dl
-          key: release-dl-${{ runner.os }}-${{ hashFiles('tools/make_release.py', 'tools/make_release_linux.py') }}
-          restore-keys: release-dl-${{ runner.os }}-
+          key: dl-${{ runner.os }}-${{ steps.keys.outputs.dl-windows }}
+      # hactool and the translator, keyed on their sources (tools/build_hactool.py identity(), tools/build_xlate.py
+      # identity()) and the month: MSYS2's gcc, the .NET SDK and the runner's Visual Studio linker are not pinned, so a
+      # cached build is made again with today's at least monthly. A hit skips installing gcc (hactool) or the .NET SDK
+      # (xcx_xlate); only these builds use them.
+      - id: hactool
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: toolchain/hactool
+          key: hactool-${{ runner.os }}-${{ steps.keys.outputs.hactool-windows }}
+      - id: xlate
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/xlate/xcx_xlate.exe
+            build/xlate/xcx_xlate.id
+          key: xlate-${{ runner.os }}-${{ steps.keys.outputs.xlate-windows }}
       - uses: ./.github/actions/software-vulkan
       # A core update (pacman, bash, msys2-runtime) makes the first -Syu close MSYS2 before it installs anything, so
       # update twice, then install. A bare -Sy before -S is a partial upgrade.
       - name: MSYS2 gcc and make for hactool
+        if: steps.hactool.outputs.cache-hit != 'true'
         run: |
           C:\msys64\usr\bin\bash.exe -lc "pacman -Syu --noconfirm"
           C:\msys64\usr\bin\bash.exe -lc "pacman -Syu --noconfirm"
           C:\msys64\usr\bin\bash.exe -lc "pacman -S --noconfirm --needed make mingw-w64-ucrt-x86_64-gcc"
-      - run: python tools/build_hactool.py
-      - run: python tools/build_xlate.py
+      - if: steps.hactool.outputs.cache-hit != 'true'
+        run: python tools/build_hactool.py
+      - if: steps.xlate.outputs.cache-hit != 'true'
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      - if: steps.xlate.outputs.cache-hit != 'true'
+        run: python tools/build_xlate.py
       - run: python tools/make_release.py --out build/release/XCX-Setup --zip build/release/${{ env.PACKAGE }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -155,6 +196,7 @@ jobs:
           retention-days: 3
 
   linux:
+    if: github.event_name != 'push' || github.ref != 'refs/heads/master' || github.repository == 'jmars125/xcx-recomp'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -165,21 +207,49 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14.9"
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      - id: keys
+        run: python tools/ci_cache_keys.py
+      - run: python -m pip install pillow==12.3.0
+      # The downloads except the LLVM and sniper archives (3 GB of the 3.3): make_release_linux.py reads those only to
+      # unpack the members cached in the next step, whose .unpacked stamps it finds. The path list comes from
+      # ci_cache_keys.py, as in release.yml, which restores this cache.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.keys.outputs.dl-linux-paths }}
+          key: dl-${{ runner.os }}-${{ steps.keys.outputs.dl-linux }}
+      # The LLVM members and the sniper SDK files make_release_linux.py unpacks (about 2.5 min from the .tar.xz).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            toolchain/release-work/llvm-linux
+            toolchain/release-work/sniper
+          key: llvm-linux-${{ runner.os }}-${{ steps.keys.outputs.llvm-linux }}
+      # hactool, xcx_xlate and Tcl/Tk as built against that LLVM and sysroot, with their .built stamps
+      # (make_release_linux.py tool_stamp). The translator's key also names the month, as on Windows. A hit on it skips
+      # the .NET SDK, which only the translator's build uses.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            toolchain/release-work/hactool-linux/hactool
+            toolchain/release-work/hactool-linux/LICENSE
+            toolchain/release-work/hactool-linux/.built
+          key: hactool-linux-${{ runner.os }}-${{ steps.keys.outputs.hactool-linux }}
+      - id: xlate
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            toolchain/release-work/xlate-linux/xcx_xlate
+            toolchain/release-work/xlate-linux/xcx_xlate.id
+            toolchain/release-work/xlate-linux/.built
+          key: xlate-linux-${{ runner.os }}-${{ steps.keys.outputs.xlate-linux }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: toolchain/release-work/tcltk-xft
+          key: tcltk-linux-${{ runner.os }}-${{ steps.keys.outputs.tcltk-linux }}
+      - if: steps.xlate.outputs.cache-hit != 'true'
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: "10.0.x"
-      - run: python -m pip install pillow==12.3.0
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: toolchain/release-dl
-          key: release-dl-${{ runner.os }}-${{ hashFiles('tools/make_release.py', 'tools/make_release_linux.py') }}
-          restore-keys: release-dl-${{ runner.os }}-
-      # The LLVM members make_release_linux.py unpacks (about 2.5 min from the .tar.xz), cached on their own as in
-      # the tests job, keyed exactly on the files that pin them.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: toolchain/release-work/llvm-linux
-          key: llvm-linux-${{ runner.os }}-${{ hashFiles('tools/make_release.py', 'tools/make_release_linux.py') }}
       - uses: ./.github/actions/software-vulkan
       - run: sudo apt-get install -y make pkg-config
       - run: >-
@@ -203,6 +273,7 @@ jobs:
   # As release.yml's verify: a fresh runner with none of the build's toolchain unpacks each package and passes the
   # check-only installer pass.
   verify:
+    if: github.event_name != 'schedule' && !(github.event_name == 'push' && github.ref == 'refs/heads/master')
     needs: [windows, linux]
     strategy:
       fail-fast: false

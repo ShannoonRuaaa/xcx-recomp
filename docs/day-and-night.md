@@ -13,6 +13,9 @@ grayed out with "Needs game version 2.0.0.".
 
 At the defaults nothing in game memory is read or written.
 
+![The Day and night rows in the F1 menu's Game tab.](images/day-and-night-rows.webp)
+*The Day and night rows*
+
 ## Day length
 
 How many real minutes a whole day takes on the in-game clock. The game's own clock adds a game minute each real
@@ -63,11 +66,62 @@ table in one frame instead of fading to it.
 - **Smoothed & Extended:** as Smoothed, and the times are stretched: dawn from 04:00 to 08:00, dusk from 17:00 to
   21:00.
 
+Each row below is one time of day, with Original, Smoothed and Smoothed & Extended side by side (click a row for full
+size). Smoothed keeps the game's times, so between the steps it looks like Original; Smoothed & Extended keeps its
+light longer and is dark by 21:00.
+
+![One row of three pictures of the same scene at 17:00, showing Original, Smoothed and Smoothed & Extended side by side.](images/day-and-night-dusk-1700.webp)
+*Dawn and dusk at 17:00: Original, Smoothed, Smoothed & Extended*
+
+![One row of three pictures of the same scene at 17:30, showing Original, Smoothed and Smoothed & Extended side by side.](images/day-and-night-dusk-1730.webp)
+*Dawn and dusk at 17:30: Original, Smoothed, Smoothed & Extended*
+
+![One row of three pictures of the same scene at 18:00, showing Original, Smoothed and Smoothed & Extended side by side.](images/day-and-night-dusk-1800.webp)
+*Dawn and dusk at 18:00: Original, Smoothed, Smoothed & Extended*
+
+![One row of three pictures of the same scene at 18:30, showing Original, Smoothed and Smoothed & Extended side by side.](images/day-and-night-dusk-1830.webp)
+*Dawn and dusk at 18:30: Original, Smoothed, Smoothed & Extended*
+
+![One row of three pictures of the same scene at 19:00, showing Original, Smoothed and Smoothed & Extended side by side.](images/day-and-night-dusk-1900.webp)
+*Dawn and dusk at 19:00: Original, Smoothed, Smoothed & Extended*
+
+![One row of three pictures of the same scene at 19:30, showing Original, Smoothed and Smoothed & Extended side by side.](images/day-and-night-dusk-1930.webp)
+*Dawn and dusk at 19:30: Original, Smoothed, Smoothed & Extended*
+
+![One row of three pictures of the same scene at 20:00, showing Original, Smoothed and Smoothed & Extended side by side.](images/day-and-night-dusk-2000.webp)
+*Dawn and dusk at 20:00: Original, Smoothed, Smoothed & Extended*
+
+![One row of three pictures of the same scene at 20:30, showing Original, Smoothed and Smoothed & Extended side by side.](images/day-and-night-dusk-2030.webp)
+*Dawn and dusk at 20:30: Original, Smoothed, Smoothed & Extended*
+
+![One row of three pictures of the same scene at 21:00, showing Original, Smoothed and Smoothed & Extended side by side.](images/day-and-night-dusk-2100.webp)
+*Dawn and dusk at 21:00: Original, Smoothed, Smoothed & Extended*
+
+![One row of three pictures of the same scene at 21:30, showing Original, Smoothed and Smoothed & Extended side by side.](images/day-and-night-dusk-2130.webp)
+*Dawn and dusk at 21:30: Original, Smoothed, Smoothed & Extended*
+
+![One row of three pictures of the same scene at 22:00, showing Original, Smoothed and Smoothed & Extended side by side.](images/day-and-night-dusk-2200.webp)
+*Dawn and dusk at 22:00: Original, Smoothed, Smoothed & Extended*
+
 ## Night darkness
 
 How dark the night is on the ground, people and things: **Darker** is about 78 % and **Darkest** about 60 % of the
 game's brightness on screen. The night sky stays as the game draws it. The darkness fades in at dusk and out at dawn
 with the night light, so it follows whichever Dawn and dusk timing is in use.
+
+![The ground and sky at night with the game's own darkness.](images/day-and-night-night-original.webp)
+*Night darkness Original, 22:00*
+
+<details>
+<summary>Every value</summary>
+
+![The same night view with darker ground and objects.](images/day-and-night-night-darker.webp)
+*Night darkness Darker*
+
+</details>
+
+![The same night view with the darkest ground and objects.](images/day-and-night-night-darkest.webp)
+*Night darkness Darkest*
 
 ## How Dawn and dusk and Night darkness work
 

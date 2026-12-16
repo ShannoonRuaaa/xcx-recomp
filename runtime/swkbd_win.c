@@ -3,6 +3,7 @@
 // selected, so a controller can confirm it: A = OK, B = cancel (each after it was seen released); Enter / Esc and the
 // buttons work too.
 //   XCX_SWKBD_TEST=ok|cancel   open the window, then press OK / Cancel on the first timer tick
+//   XCX_SWKBD_TEST_WAIT=<s>    with XCX_SWKBD_TEST: not before that many seconds after the window opened
 #include <windows.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -30,6 +31,7 @@ typedef struct {
     int result;                          // 0 open, 1 OK, -1 cancelled
     uint64_t armed;                      // buttons seen released since the window opened
     int test;                            // XCX_SWKBD_TEST: 1 press OK, -1 press Cancel
+    ULONGLONG test_at;                   // XCX_SWKBD_TEST_WAIT: the tick count the test answers at
 } Entry;
 
 static wchar_t *wide(const char *utf8, wchar_t *buf, int cap) {
@@ -67,7 +69,10 @@ static LRESULT CALLBACK entry_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         finish(e, -1);
         return 0;
     case WM_TIMER: {
-        if (e->test) { finish(e, e->test); return 0; }
+        if (e->test) {
+            if (GetTickCount64() >= e->test_at) finish(e, e->test);
+            return 0;
+        }
         uint64_t b;
         int32_t lx, ly, rx, ry;
         input_poll_ui(&b, &lx, &ly, &rx, &ry);
@@ -102,6 +107,9 @@ int text_entry_run(const SwkbdRequest *req, uint16_t *out, size_t cap, size_t *n
     Entry e = {.req = req, .armed = 0};
     const char *test = cfg_get("XCX_SWKBD_TEST");
     if (test && *test) e.test = !strcmp(test, "cancel") ? -1 : 1;
+    const char *wait = cfg_get("XCX_SWKBD_TEST_WAIT");
+    long wait_s = wait ? strtol(wait, NULL, 10) : 0;
+    e.test_at = GetTickCount64() + (ULONGLONG)(wait_s > 0 ? (wait_s < 600 ? wait_s : 600) : 0) * 1000;
     NONCLIENTMETRICSW ncm = {.cbSize = sizeof ncm};
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof ncm, &ncm, 0);
     HFONT font = CreateFontIndirectW(&ncm.lfMessageFont);
@@ -152,6 +160,9 @@ int text_entry_run(const SwkbdRequest *req, uint16_t *out, size_t cap, size_t *n
     SetFocus(e.edit);
     SendMessageW(e.edit, EM_SETSEL, 0, -1);
     SetTimer(e.wnd, TIMER_ID, TIMER_MS, NULL);
+    // Unless the game keeps presenting beside it (req->game_presents), nothing is presented while the window is open,
+    // and an owned window of the same process leaves the game "in focus" (WM_ACTIVATEAPP): hold the freeze report.
+    if (!req->game_presents) rt_freeze_watch_hold(1);
     MSG msg;
     int quit = 0;
     while (!e.result) {
@@ -168,6 +179,7 @@ int text_entry_run(const SwkbdRequest *req, uint16_t *out, size_t cap, size_t *n
         DispatchMessageW(&msg);
     }
     KillTimer(e.wnd, TIMER_ID);
+    if (!req->game_presents) rt_freeze_watch_hold(0);
     if (owner) EnableWindow(owner, TRUE);   // before the window goes, so activation returns to the game window
     DestroyWindow(e.wnd);
     if (owner) SetForegroundWindow(owner);

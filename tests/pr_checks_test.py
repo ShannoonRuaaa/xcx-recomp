@@ -118,7 +118,9 @@ class PrChecksTest(unittest.TestCase):
                                             '++ b/x;\nvoid h(char *d) { strcpy(d, "x"); }\n',
                              'runtime/b c.c': 'void k(char *d) { strcpy(d, "x"); }\n',
                              'docs/a.md': 'A heading\n=======\n',
-                             'tests/t.c': 'void g(char *d) { strcpy(d, "x"); }\n'}, 'scan')
+                             'tests/t.c': 'void g(char *d) { strcpy(d, "x"); }\n',
+                             # vendored code, unmodified, is not ours to change
+                             'third_party/lib/v.c': 'void v(char *d) { strcpy(d, "x"); }\n'}, 'scan')
         hits = sorted((lv, f, line) for lv, f, line, _ in got)
         self.assertEqual(hits, [('error', 'runtime/a.c', 9), ('warning', 'runtime/a.c', 3),
                                 ('warning', 'runtime/a.c', 5), ('warning', 'runtime/a.c', 8),

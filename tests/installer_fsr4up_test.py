@@ -1,11 +1,9 @@
-"""installer/fsr4up.py: unpacking fsr4up-vk's archive safely, failures as OSError, and (when the release toolchain and
-the pinned inputs are on this machine) the real build; XCX_SETUP_RELEASE=<unpacked Linux setup release> also builds
-with that release's own tools and trimmed sysroot. No network.
+"""installer/fsr4up.py: fsr4up-vk's source in third_party/ against its pin, copying it safely, failures as OSError,
+and (when the release toolchain and AMD's pinned DLL are on this machine) the real build; XCX_SETUP_RELEASE=<unpacked
+Linux setup release> also builds with that release's own tools and trimmed sysroot. No network.
 
 Run: python tests/installer_fsr4up_test.py
 """
-import hashlib
-import io
 import os
 import sys
 import tarfile
@@ -19,11 +17,13 @@ sys.path.insert(0, str(ROOT))
 from installer import fsr4up  # noqa: E402
 
 # tools/make_release_linux.py's work and download folders: the LLVM release, the sniper sysroot, the Vulkan headers.
-# The two pinned inputs are not fetched by any tool: put them in RELEASE_DL by hand to run the real build.
+# AMD's DLL is not fetched by any tool: put it in RELEASE_DL by hand to run the real build. fsr4up-vk's source archive
+# at the pinned commit, also put there by hand, lets SourceTest compare it with the folder.
 RELEASE_WORK = ROOT / 'toolchain' / 'release-work'
 RELEASE_DL = ROOT / 'toolchain' / 'release-dl'
 AMD_DLL = RELEASE_DL / 'amd_fidelityfx_upscaler_vk.dll'
 ARCHIVE = RELEASE_DL / f'{fsr4up.FSR4UP_COMMIT}.tar.gz'
+SOURCE = ROOT.joinpath(*fsr4up.FSR4UP_DIR.parts)
 CXX = RELEASE_WORK / 'llvm-linux' / 'bin' / 'clang++'
 SYSROOT = RELEASE_WORK / 'sniper'
 VK_INCLUDE = RELEASE_WORK / 'vulkan-headers' / 'include'
@@ -36,24 +36,15 @@ open(out + '/assets_gen.h', 'w').write('')
 """
 
 
-def make_archive(path, members):
-    """A .tar.gz of (name, bytes, or None for a folder, or ('link', tarfile type) for a link member)."""
-    with tarfile.open(path, 'w:gz') as tar:
-        for name, data in members:
-            info = tarfile.TarInfo(name)
-            if data is None:
-                info.type = tarfile.DIRTYPE
-                tar.addfile(info)
-            elif isinstance(data, bytes):
-                info.size = len(data)
-                tar.addfile(info, io.BytesIO(data))
-            else:
-                info.type, info.linkname = data[1], 'elsewhere'
-                tar.addfile(info)
-    return path
+def make_source(folder, files):
+    """A stand-in source folder: {relative name: bytes}."""
+    for name, data in files.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(data)
+    return folder
 
 
-class UnpackTest(unittest.TestCase):
+class SourceTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp = Path(self._tmp.name)
@@ -61,57 +52,70 @@ class UnpackTest(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def test_top_folder_is_left_out(self):
-        top = fsr4up.TOP
-        a = make_archive(self.tmp / 'a.tar.gz', [(top, None), (f'{top}/src', None), (f'{top}/src/x.cpp', b'int x;'),
-                                                 (f'{top}/LICENSE', b'MIT')])
-        fsr4up.unpack(a, self.tmp / 'out')
+    def test_the_folder_is_the_pinned_one(self):
+        self.assertEqual(fsr4up.tree_sha256(SOURCE), fsr4up.FSR4UP_TREE_SHA256)
+        for name in fsr4up.LICENSE_FILES:
+            self.assertTrue((SOURCE / name).is_file(), name)
+
+    @unittest.skipUnless(ARCHIVE.is_file(), 'the fsr4up-vk source archive at the pinned commit is not in '
+                         'toolchain/release-dl (put it there by hand to compare)')
+    def test_the_folder_is_the_upstream_archive(self):
+        # Every file of the archive, its top folder left out, and nothing else
+        top = f'fsr4up-vk-{fsr4up.FSR4UP_COMMIT}/'
+        with tarfile.open(ARCHIVE) as tar:
+            files = {m.name[len(top):]: tar.extractfile(m).read() for m in tar if m.isfile()}
+        self.assertEqual(fsr4up.tree_sha256(make_source(self.tmp / 'a', files)), fsr4up.FSR4UP_TREE_SHA256)
+
+    def test_the_hash_names_each_file_and_its_place(self):
+        base = fsr4up.tree_sha256(make_source(self.tmp / 'a', {'src/x.cpp': b'int x;', 'LICENSE': b'MIT'}))
+        self.assertEqual(fsr4up.tree_sha256(make_source(self.tmp / 'b', {'LICENSE': b'MIT', 'src/x.cpp': b'int x;'})),
+                         base)
+        for i, files in enumerate(({'src/x.cpp': b'int y;', 'LICENSE': b'MIT'},
+                                   {'x.cpp': b'int x;', 'LICENSE': b'MIT'},
+                                   {'src/x.cpp': b'int x;'},
+                                   {'src/x.cpp': b'int x;', 'LICENSE': b'MIT', 'extra': b''})):
+            with self.subTest(files=files):
+                self.assertNotEqual(fsr4up.tree_sha256(make_source(self.tmp / f'c{i}', files)), base)
+
+    def test_copy_takes_files_and_folders(self):
+        src = make_source(self.tmp / 'src', {'src/x.cpp': b'int x;', 'LICENSE': b'MIT'})
+        (src / 'empty').mkdir()
+        fsr4up.copy_source(src, self.tmp / 'out')
         self.assertEqual((self.tmp / 'out' / 'src' / 'x.cpp').read_bytes(), b'int x;')
-        self.assertEqual((self.tmp / 'out' / 'LICENSE').read_bytes(), b'MIT')
+        self.assertTrue((self.tmp / 'out' / 'empty').is_dir())
+        self.assertEqual(fsr4up.tree_sha256(self.tmp / 'out'), fsr4up.tree_sha256(src))
 
-    def test_unsafe_members_fail(self):
-        top = fsr4up.TOP
-        cases = {'dotdot': [(f'{top}/../evil', b'x')], 'absolute': [('/tmp/evil', b'x')],
-                 'other top': [('other/x', b'x')], 'symlink': [(f'{top}/link', ('link', tarfile.SYMTYPE))],
-                 'hard link': [(f'{top}/link', ('link', tarfile.LNKTYPE))]}
-        for i, (case, members) in enumerate(cases.items()):
-            with self.subTest(case):
-                a = make_archive(self.tmp / f'{i}.tar.gz', members)
-                with self.assertRaises(OSError):
-                    fsr4up.unpack(a, self.tmp / f'out{i}')
-                self.assertFalse((self.tmp / 'evil').exists())
-
-    def test_damaged_archive_is_an_oserror(self):
-        bad = self.tmp / 'bad.tar.gz'
-        bad.write_bytes(b'\x1f\x8b not really gzip')
+    @unittest.skipIf(sys.platform == 'win32', 'symbolic links need a privilege on Windows')
+    def test_a_link_fails(self):
+        src = make_source(self.tmp / 'src', {'LICENSE': b'MIT'})
+        (src / 'link').symlink_to(self.tmp / 'elsewhere')
         with self.assertRaises(OSError):
-            fsr4up.unpack(bad, self.tmp / 'out')
+            fsr4up.copy_source(src, self.tmp / 'out')
 
 
 class BuildFailureTest(unittest.TestCase):
-    """build() with a stand-in archive and tools: each failure is an OSError and nothing lands in out_dir."""
+    """build() with a stand-in source and tools: each failure is an OSError and nothing lands in out_dir."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp = Path(self._tmp.name)
-        top = fsr4up.TOP
-        self.archive = make_archive(self.tmp / 'src.tar.gz', [
-            (f'{top}/tools/setup.py', FAKE_SETUP), (f'{top}/src/fsr4up.cpp', b''), (f'{top}/src/assets.S', b'')])
+        self.source = make_source(self.tmp / 'fsr4up-vk', {
+            'tools/setup.py': FAKE_SETUP, 'src/fsr4up.cpp': b'', 'src/assets.S': b''})
         self.dll = self.tmp / 'amd.dll'
         self.dll.write_bytes(b'MZ')
         self.vk = self.tmp / 'vk'
         (self.vk / 'vulkan').mkdir(parents=True)
         (self.vk / 'vulkan' / 'vulkan.h').write_text('')
         self.lines = []
-        self.pin = mock.patch.object(fsr4up, 'FSR4UP_SHA256', hashlib.sha256(self.archive.read_bytes()).hexdigest())
+        self.pin = mock.patch.object(fsr4up, 'FSR4UP_TREE_SHA256', fsr4up.tree_sha256(self.source))
         self.pin.start()
 
     def tearDown(self):
         self.pin.stop()
         self._tmp.cleanup()
 
-    def build(self, cxx, archive=None):
-        return fsr4up.build(self.dll, archive or self.archive, self.tmp / 'work', self.tmp / 'out', cxx=cxx,
+    def build(self, cxx, source=None):
+        return fsr4up.build(self.dll, source or self.source, self.tmp / 'work', self.tmp / 'out', cxx=cxx,
                             sysroot=self.tmp, vk_include=self.vk, python=Path(sys.executable), log=self.lines.append)
 
     def fake_cxx(self, script):
@@ -164,20 +168,36 @@ class BuildFailureTest(unittest.TestCase):
         split = [a for a in lines if a.startswith(('-Wa,', '-Wl,', '-Wp,')) and ('/' in a or '\\' in a)]
         self.assertEqual(split, [])
 
-    def test_other_archive_is_refused(self):
-        other = make_archive(self.tmp / 'other.tar.gz', [(f'{fsr4up.TOP}/x', b'y')])
+    def test_other_source_is_refused(self):
         with self.assertRaises(OSError) as e:
-            self.build(self.tmp / 'missing-clang++', archive=other)
+            self.build(self.tmp / 'missing-clang++')
         self.assertIn('clang++ is missing', str(e.exception))
         with self.assertRaises(OSError) as e:
-            self.build(self.fake_cxx('exit 0\n'), archive=other)
-        self.assertIn('SHA-256 differs', str(e.exception))
+            self.build(self.fake_cxx('exit 0\n'), source=self.tmp / 'missing')
+        self.assertIn('the fsr4up-vk source is missing', str(e.exception))
+        (self.source / 'src' / 'fsr4up.cpp').write_bytes(b'// changed')
+        with self.assertRaises(OSError) as e:
+            self.build(self.fake_cxx('exit 0\n'))
+        self.assertIn('its files differ', str(e.exception))
+        self.assertFalse((self.tmp / 'out').exists())
+
+    @unittest.skipIf(sys.platform == 'win32', 'file names on Windows are always Unicode')
+    def test_a_file_name_that_is_not_utf8_is_refused_not_a_crash(self):
+        # Linux keeps such a name as surrogate escapes: the hash takes its bytes, the build refuses the source with an
+        # OSError (the step warns and retries), and no UnicodeEncodeError reaches the runner
+        name = os.fsdecode(b'\xff')
+        before = fsr4up.tree_sha256(self.source)
+        (self.source / name).write_bytes(b'')
+        self.assertNotEqual(fsr4up.tree_sha256(self.source), before)
+        with self.assertRaises(OSError) as e:
+            self.build(self.fake_cxx('exit 0\n'))
+        self.assertIn('its files differ', str(e.exception))
 
 
-@unittest.skipUnless(all(p.exists() for p in (AMD_DLL, ARCHIVE, CXX, SYSROOT, VK_INCLUDE)),
+@unittest.skipUnless(all(p.exists() for p in (AMD_DLL, CXX, SYSROOT, VK_INCLUDE)),
                      'the release toolchain (toolchain/release-work: tools/make_release_linux.py makes it) or '
-                     'the pinned inputs are absent (toolchain/release-dl: the AMD upscaler DLL of installer/steps.py '
-                     'FFX_PINS and the fsr4up-vk archive of installer/fsr4up.py FSR4UP_URL, named as fetched)')
+                     'the pinned input is absent (toolchain/release-dl: the AMD upscaler DLL of installer/steps.py '
+                     'FFX_PINS, named as fetched)')
 class RealBuildTest(unittest.TestCase):
     def test_build_exports_the_ffx_api_and_needs_glibc_alone(self):
         self.check_build(CXX, SYSROOT, VK_INCLUDE, Path(sys.executable))
@@ -199,7 +219,7 @@ class RealBuildTest(unittest.TestCase):
             tmp = Path(tmp) / folder
             tmp.mkdir(exist_ok=True)
             lines = []
-            so = fsr4up.build(AMD_DLL, ARCHIVE, Path(tmp) / 'work', Path(tmp) / 'out', cxx=cxx, sysroot=sysroot,
+            so = fsr4up.build(AMD_DLL, SOURCE, Path(tmp) / 'work', Path(tmp) / 'out', cxx=cxx, sysroot=sysroot,
                               vk_include=vk_include, python=python, log=lines.append)
             self.assertEqual(so, Path(tmp) / 'out' / fsr4up.FSR4UP_SO)
             needed, exported = fsr4up.elf_dynamic(so)

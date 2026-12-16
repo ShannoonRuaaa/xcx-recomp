@@ -270,7 +270,8 @@ void plat_crash_hook(void (*fn)(const PlatCrash *c));
 // frame is never counted); their count. For rt_fatal's report.
 int plat_backtrace(uintptr_t *frames, int max, int skip);
 int plat_mem_read(uint64_t addr, void *out, size_t n);    // copies n bytes, 0 instead of faulting on unmapped memory
-int plat_mem_readable(uint64_t addr, uint64_t n);         // every page of [addr, addr + n) can be read; no fault
+int plat_mem_readable(uint64_t addr, uint64_t n);         // every page of [addr, addr + n) can be read; no fault;
+                                                          // 0 for a range past the top of the address space
 void *plat_aligned_alloc(size_t size, size_t align);      // free with plat_aligned_free; NULL on failure
 void plat_aligned_free(void *p);
 

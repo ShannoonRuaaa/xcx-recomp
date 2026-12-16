@@ -4,7 +4,8 @@ Proves that marker files in the linked directories and in the linked file surviv
   1. tools/worktree.py remove,
   2. git worktree remove --force with the junctions still in place,
   3. git worktree prune after the worktree directory is deleted with its junctions in place.
-Also checks that git status in a worktree shows no untracked or typechanged entry for the links.
+Also checks that git status in a worktree shows no untracked or typechanged entry for the links, and that remove
+--delete-branch compares with the default branch, whether it is named main or master (this repository's).
 Run with the repo's Python: tests/worktree_test.py
 """
 import os
@@ -43,13 +44,13 @@ def check(main, what):
     print(f'ok: {what}: {len(markers(main))} markers intact')
 
 
-def make_repo(base):
+def make_repo(base, branch):
     main = base / 'main'
     (main / 'tools').mkdir(parents=True)
     shutil.copy(ROOT / 'tools' / 'worktree.py', main / 'tools' / 'worktree.py')
     shutil.copy(ROOT / '.gitignore', main / '.gitignore')   # the repository's own: the test proves it ignores the links
     (main / 'README.md').write_text('x\n')
-    git(main, 'init', '-b', 'main')
+    git(main, 'init', '-b', branch)
     git(main, 'config', 'user.email', 't@t')
     git(main, 'config', 'user.name', 't')
     git(main, 'add', '.')
@@ -65,9 +66,16 @@ def make_repo(base):
 
 
 def main():
+    for branch in ('main', 'master'):
+        scenario(branch)
+    print('PASS')
+
+
+def scenario(branch):
+    print(f'-- default branch {branch}')
     base = Path(tempfile.mkdtemp(prefix='wt-test-')).resolve()
     try:
-        main_dir = make_repo(base)
+        main_dir = make_repo(base, branch)
         check(main_dir, 'setup')
 
         # tools/worktree.py new / status / remove
@@ -116,7 +124,6 @@ def main():
         shutil.rmtree(wt)
         git(main_dir, 'worktree', 'prune')
         check(main_dir, 'rmtree of a linked worktree, then git worktree prune')
-        print('PASS')
     finally:
         # never follow a junction while cleaning up
         for w in (base / 'main' / '.worktrees').glob('*'):

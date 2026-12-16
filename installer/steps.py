@@ -20,7 +20,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import tarfile
 import threading
 import time
 import urllib.request
@@ -1368,7 +1367,7 @@ class Ffx(Step):
     """With --fsr4 and an AMD GPU (or --fsr4-any-gpu): the FidelityFX library the game loads for upscaler = fsr4,
     beside it, and its licences in licenses/. Windows: AMD's signed loader and upscaler DLLs from the FidelityFX SDK
     repository, pinned. Linux: AMD publishes no Linux library, so fsr4up-vk (installer/fsr4up.py) is built here from
-    AMD's pinned upscaler DLL and fsr4up-vk's pinned source archive with the bundled toolchain. Each file is handled
+    AMD's pinned upscaler DLL and fsr4up-vk's source in the release with the bundled toolchain. Each file is handled
     on its own: one that is neither the pinned one nor the one the last run installed is the player's and is kept, and
     the other DLL is still fetched. A failure warns and is tried again on the next run; the game runs on FXAA without
     the library."""
@@ -1389,7 +1388,7 @@ class Ffx(Step):
         if not ffx_windows():
             m = fsr4up()
             pins = [FFX_PINS[FFX_UPSCALER][2], FFX_LICENSE[3],
-                    m.FSR4UP_COMMIT, m.FSR4UP_SHA256]
+                    m.FSR4UP_COMMIT, m.FSR4UP_TREE_SHA256]
         gate = 'any-gpu' if getattr(o, 'fsr4_any_gpu', False) else 'amd'
         return fingerprint('ffx-2', 'windows' if ffx_windows() else 'linux', gate, *pins)
 
@@ -1463,27 +1462,26 @@ class Ffx(Step):
         return out
 
     def build_linux(self, ctx, work):
-        """fsr4up-vk built from AMD's upscaler DLL and its source archive (installer/fsr4up.py build) and its notices
-        into licenses/; {install name: path}."""
+        """fsr4up-vk built from AMD's upscaler DLL and its source in the release (installer/fsr4up.py build) and its
+        notices into licenses/; {install name: path}."""
         m = fsr4up()
         rep, lay = ctx.reporter, ctx.layout
-        url, size, sha = FFX_PINS[FFX_UPSCALER]
-        rep.log(f'ffx: {url}; fsr4up-vk {m.FSR4UP_URL}')
-        dll = download(rep, 'ffx', url, size, sha, work / (FFX_UPSCALER + '.part'))
-        src = download(rep, 'ffx', m.FSR4UP_URL, m.FSR4UP_SIZE, m.FSR4UP_SHA256, work / 'fsr4up-vk.tar.gz.part')
-        # Its licence files must be there before anything is built: the library does not go out without them
-        with tarfile.open(src) as t:
-            names = set(t.getnames())
+        src = lay.root.joinpath(*m.FSR4UP_DIR.parts)
+        # Its licence files must be there before AMD's DLL is downloaded or anything is built: the library does not go
+        # out without them
         for name in m.LICENSE_FILES:
-            if f'fsr4up-vk-{m.FSR4UP_COMMIT}/{name}' not in names:
-                raise OSError(f'the fsr4up-vk archive has no {name}')
+            if not (src / name).is_file():
+                raise OSError(f'the fsr4up-vk source has no {name} ({src})')
+        url, size, sha = FFX_PINS[FFX_UPSCALER]
+        rep.log(f'ffx: {url}; fsr4up-vk {m.FSR4UP_COMMIT[:12]} from {src}')
+        dll = download(rep, 'ffx', url, size, sha, work / (FFX_UPSCALER + '.part'))
         rep.progress('ffx', 'build', force=True)
         # work/build: a folder of its own, since build() empties the folder it gets (the downloads stay in work/)
         so = m.build(dll, src, work / 'build', work / 'out', cxx=lay.llvm / 'bin' / 'clang++',
                      sysroot=lay.sysroot or Path('/'),
                      vk_include=lay.deps / 'include' if lay.deps else Path('/usr/include'), python=lay.python,
                      log=lambda line: rep.log(f'ffx: {line}'))
-        # fsr4up-vk's licence and its notices for the AMD code and data it carries, from the sources build() unpacked
+        # fsr4up-vk's licence and its notices for the AMD code and data it carries, from the copy build() checked
         (ctx.dest / 'licenses').mkdir(parents=True, exist_ok=True)
         for name in m.LICENSE_FILES:
             replace_file(work / 'build' / 'src' / name, ctx.dest / 'licenses' / f'fsr4up-vk-{name}')

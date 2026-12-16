@@ -37,8 +37,11 @@ TESTS = [
     (['tests/installer_game_test.py', '-v'], BOTH, [], 'sorting game files by content, on synthetic NSPs'),
     (['tests/installer_nsz_test.py', '-v'], BOTH, [], 'NSZ back to NSP, on synthetic NCAs'),
     (['tests/installer_fsr4up_test.py', '-v'], BOTH, [r'the release toolchain', r'a shell script stands in',
-                                                       r'XCX_SETUP_RELEASE names no'],
-     "installer/fsr4up.py: the archive's unpacking and its failures (the real build needs the release toolchain)"),
+                                                       r'XCX_SETUP_RELEASE names no', r'the fsr4up-vk source archive',
+                                                       r'symbolic links need a privilege',
+                                                       r'file names on Windows are always'],
+     "installer/fsr4up.py: fsr4up-vk's source against its pin, its copy and the build's failures (the real build "
+     'needs the release toolchain)'),
     (['tests/installer_play_test.py', '-v'], BOTH, [r'the Linux location'], 'Play from Setup with a fake game'),
     (['tests/installer_gui_test.py'], BOTH, [r'build/install-test is absent'],
      'the installer window (its end-to-end cases need a finished install, build/install-test)'),
@@ -78,6 +81,7 @@ TESTS = [
     (['tests/menu/load_menu_check.py'], LINUX, [], "the Load menu hooks on synthetic memory (it maps memory at the "
      "game's addresses: POSIX only)"),
     (['tests/file_cancel_test.py', '-v'], BOTH, [], 'a file holder that may only cancel its own read'),
+    (['tests/layout_files_test.py', '-v'], BOTH, [], 'a layout file kept loaded while live layout nodes use it'),
     (['tests/online_route_test.py', '-v'], BOTH, [], "the Online routing table and the co-op add-on registration"),
     (['tests/credits_test.py', '-v'], BOTH, [], "the credit lines beside the settings rows and the README's People section"),
     (['tests/session_answers_test.py', '-v'], BOTH, [], "the answer table for the game's online checks"),
@@ -87,10 +91,16 @@ TESTS = [
     (['tests/coop_hub_test.py', '-v'], BOTH, [], "the co-op hub: a room's members and the forwarding between them"),
     (['tests/coop_transport_test.py', '-v'], BOTH, [],
      'the co-op transport on loopback: four games join, send, split, leave; the budget; the hub on its own thread'),
+    (['tests/coop_session_test.py', '-v'], BOTH, [],
+     'the co-op session and roster on a fake transport, then on loopback: join late, drop, a second generation'),
+    (['tests/coop_addon_test.py', '-v'], BOTH, [],
+     'the built-in co-op add-on: a room from the Create and Join cards and from the settings, on loopback'),
     (['tests/sim_online_hooks_test.py'], BOTH, [], "simulated online's patch sites and text rows clear of the "
      "native screen hooks (#419-#422)"),
     (['tests/sim_online_session_test.py', '-v'], BOTH, [], "the squad session, simulated and an add-on's at once"),
     (['tests/sim_online_saves_test.py', '-v'], BOTH, [], 'simulated online writes its own files only, none in saves'),
+    (['tests/mem_readable_test.py', '-v'], BOTH, [], "plat_mem_readable on the real platform file: owned memory, the null "
+     "page, ranges that wrap past the top"),
     (['tests/collectopedia_pictures_test.py', '-v'], BOTH, [],
      "tools/collectopedia_pictures.py's BC7 encoder, DDS files and banner grading, on pictures made in the test"),
 ]
@@ -106,14 +116,15 @@ LEFT_OUT = [
     ('tests/achievements_fake_launcher.py', BOTH, 'starts xcx.exe'),
     ('tests/cfg_rows_identity.py', BOTH, 'a check run by hand against a revision given on its command line'),
     ('tests/bdat_merge_test.py, region_paint_test.py, mods_priority_test.py, romfs_mods_test.py, mod_ids_test.py, '
-     'mod_strict_test.py, gimk_merge_test.py, file_patch_test.py', BOTH,
+     'row_keys_test.py, row_of_test.py, mod_strict_test.py, region_guide_test.py, gimk_merge_test.py, '
+     'file_patch_test.py', BOTH,
      'run by Data table merge tests'),
     ('tests/mods_archive_test.py, mods_library_test.py, mods_manager_test.py', BOTH, 'run by Mod manager tests'),
     ('tests/day_length_test.py, battle_results_test.py, battle_music_test.py, region_book_test.py, '
      'collect_regions_test.py, menu_text_test.py, ini_sections_test.py',
      BOTH, 'run by Content guard'),
     ('tests/cfg_rows_test.py, changelog_test.py, dev_build_test.py, emit_cache_test.py, release_tools_test.py, '
-     'run_game_test.py, test_hooks_gate_test.py', BOTH, 'run by Content guard'),
+     'run_game_test.py, run_suite_test.py, test_hooks_gate_test.py', BOTH, 'run by Content guard'),
     ('tests/hook_sites_test.py, mod_state_test.py, cheats_state_test.py, cheats_registers_test.py, '
      'region_layout_test.py, region_sets_test.py, region_order_test.py, minimap_tiles_test.py, '
      'mod_zip_test.py', BOTH,

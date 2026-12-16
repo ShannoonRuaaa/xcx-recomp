@@ -31,6 +31,23 @@ The soft shading where surfaces meet: in corners, under ledges, between grass cl
   creases kept.
 - **Strong:** the 4 m radius on every sample, at the full scene size instead of half: the deepest shade.
 
+![A grassy scene with the game's own ambient occlusion.](images/effects-ao-original.webp)
+*Ambient occlusion Original (grass distance 3x)*
+
+![The same scene with Strong ambient occlusion and deeper shade.](images/effects-ao-strong.webp)
+*Ambient occlusion Strong (grass distance 3x)*
+
+<details>
+<summary>Every value</summary>
+
+![The same scene with Light ambient occlusion.](images/effects-ao-light.webp)
+*Ambient occlusion Light (grass distance 3x)*
+
+![The same scene with Medium ambient occlusion.](images/effects-ao-medium.webp)
+*Ambient occlusion Medium (grass distance 3x)*
+
+</details>
+
 There is no Off: the game lets its occlusion take at most about half of the ambient light, so without it the picture
 looks the same as Original.
 
@@ -59,6 +76,26 @@ sizes and adds them up with fixed weights before adding the glow to the scene.
 - **Strong:** half again as much.
 - **Intense:** twice the game's: big halos at night, and it can wash out a bright sunset sky.
 
+![Primordia at dusk with no bloom glow.](images/effects-bloom-off.webp)
+*Bloom Off, Primordia at 18:40*
+
+![The same view with intense bloom and large halos.](images/effects-bloom-intense.webp)
+*Bloom Intense, Primordia at 18:40*
+
+<details>
+<summary>Every value</summary>
+
+![The same view with soft bloom.](images/effects-bloom-soft.webp)
+*Bloom Soft, Primordia at 18:40*
+
+![The same view with the game's own bloom.](images/effects-bloom-original.webp)
+*Bloom Original, Primordia at 18:40*
+
+![The same view with strong bloom.](images/effects-bloom-strong.webp)
+*Bloom Strong, Primordia at 18:40*
+
+</details>
+
 ### How it works
 
 The draw that sums the three blur sizes reads their weights from its constants (0.2, 0.1, 0.1 in the field). For any
@@ -72,6 +109,12 @@ screen they land on distant ledges and cliffs as big blobs. **Off** leaves those
 splashes on the ground near you stay. A New LA effect that uses the same shader with a different texture is not
 affected.
 
+![A far ledge in the rain, the brightest of 12 frames, with a spray of round droplets on it.](images/effects-rain-on.webp)
+*Camera rain droplets On: the brightest of 12 frames, droplets on the far ledge*
+
+![The same ledge, the brightest of the same 12 frames, with no droplets.](images/effects-rain-off.webp)
+*Camera rain droplets Off: the brightest of 12 frames*
+
 ## Depth of field
 
 Softens what is far away while you play, with disc-shaped bokeh on far lights, so the background feels further away.
@@ -82,9 +125,40 @@ Softens what is far away while you play, with disc-shaped bokeh on far lights, s
 | Vista | about 300 m | about 1500 m |
 | Portrait | about 100 m | about 600 m |
 
+![A view of Kings Falls with everything sharp.](images/effects-dof-off.webp)
+*Depth of field Off, Kings Falls*
+
+![The same view with Portrait depth of field, the far land strongly blurred.](images/effects-dof-portrait.webp)
+*Depth of field Portrait, Kings Falls*
+
+<details>
+<summary>Every value</summary>
+
+![The same view with Horizon depth of field.](images/effects-dof-horizon.webp)
+*Depth of field Horizon, Kings Falls*
+
+![The same view with Vista depth of field.](images/effects-dof-vista.webp)
+*Depth of field Vista, Kings Falls*
+
+</details>
+
 - **Sky:** Sharp (default) keeps the sky (space, the moons, the stars) as the game draws it while the far land softens
   into it; Soft blurs it too.
 - **Clouds:** Sharp (default) keeps the clouds sharp, also over far land; Soft blurs them.
+
+![A night sky with clouds and stars, no depth of field.](images/effects-dof-sky-off.webp)
+*Depth of field Off, midnight*
+
+![The same night sky with Portrait depth of field and a blurred sky and clouds.](images/effects-dof-sky-soft.webp)
+*Portrait, Sky and Clouds Soft, midnight*
+
+<details>
+<summary>Every value</summary>
+
+![The same night sky with Portrait depth of field and a sharp sky and clouds.](images/effects-dof-sky-sharp.webp)
+*Portrait, Sky and Clouds Sharp, midnight*
+
+</details>
 
 The interface is drawn after this, so menus, the map and the HUD are never blurred; markers the game draws into the
 scene itself are. Cutscenes get it too, on top of the game's own depth of field there, which is left as it is.

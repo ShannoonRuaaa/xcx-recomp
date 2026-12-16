@@ -18,6 +18,12 @@ Your party's arcs are light blue (the HUD's TP blue) and enemies' arcs red. Each
 fighter at half opacity and stays a little see-through (85%), and enemies' arcs are drawn over the party's, so an attack
 on the party stands out. The arc of an enemy attacking you is thicker, so it reads without its color too.
 
+![Colored arcs between suids and the party fighting them.](images/target-lines-crowd.webp)
+*Target lines All: suids and the party, party arcs blue, an enemy arc salmon*
+
+![Arcs from the party members up to a giant they are fighting.](images/target-lines-giant.webp)
+*Target lines All: the party on a giant*
+
 An unknown word means Off. The setting applies at once. It needs game version 2.0.0: on another version the row stays
 in the menu, grayed out with "Needs game version 2.0.0.".
 

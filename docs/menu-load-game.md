@@ -5,6 +5,9 @@ Save row into a Data row. It opens a list of two rows: Save, which opens the gam
 Load, which opens the game's own Load screen. Confirming a slot there loads that save into the running game. The sub-list
 has nine slots, so seven are left for more Data options.
 
+![The in-game main menu with the Data row open, listing Save and Load.](images/menu-load-game-data.webp)
+*Main menu Data row open: Save / Load*
+
 Status: built and checked on Linux (RADV) with scripted input and screenshots, against the 2.0.0 `main`, on a copy of
 a test profile. Loading from the menu also runs on Windows. What was seen, all with the game's own widgets, cursor,
 sounds and button icons:

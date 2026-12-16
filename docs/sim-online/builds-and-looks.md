@@ -5,6 +5,9 @@ comes from the game's own tables, read at run time through the game's own table 
 something a player could have had at that level. Code: `runtime/sim_looks.c` (looks) and `runtime/sim_build.c`
 (everything else).
 
+![A close-up of the Player List showing faces, levels, classes and weapons.](../images/sim-online-builds.webp)
+*Player List close up: faces, levels, classes, weapons*
+
 ## Looks
 
 Made the way a player makes an avatar in the creator, from the creator's own lists: the player faces and their

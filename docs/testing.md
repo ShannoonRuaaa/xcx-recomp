@@ -158,6 +158,9 @@ python tools/run_game.py build/upd --plan tools/input/plans/stick_probe.txt --fa
 | `--out <dir>` | The run folder (default `build/test-runs/<tag>`): `xcx.log`, `plan.txt`, `xcx.ini`, `input.txt` (the input script), the pictures. Emptied first; a folder that is not empty and was not made by `run_game.py` is refused. `--log <file>` puts the log elsewhere. |
 | `--fast-title`, `--script <file>` | The input script that gets from the title into the save: `tools/input/load_save_fast.txt` (as fast as the title allows), or another one. Default `tools/input/load_save.txt` (fixed times). |
 | `--save <backup>`, `--profile <dir>` | A folder of `build/save-backup` to swap into the profile copy, and the profile to copy (default `build/profile`). |
+| `--no-save` | Start from a profile copy without its saves (the account stays), so the title offers New Game only. Give it an input script or plan that starts New Game: the default script presses into a save slot that is not there. |
+| `--keep-save <name>`, `--state-key <text>` | When the run passes, keep the save it leaves as the folder `build/save-backup/<name>` (an older one is replaced, but never a folder without the stamp below, such as a backup of your own; a failed run keeps nothing, and a passing run that leaves no save fails), so later runs can start there with `--save <name>`. `<name>.json` beside it records the exe's hash and the key, so a caller can tell what made it. Putting a state in place and copying it never overlap, whichever build folder each run is in. |
+| `--stop-at <regex>`, `--stop-delay <s>` | End the run that many seconds (default 3) after a log line matches, for a run that waits for the game to do something (its autosave, say) rather than for its plan to end. A run ended this way counts as ended by its plan, unless the game ends by itself in the delay (a crash keeps its exit code); a plan that ends first fails the check. With `--plan`. |
 | `--ini <file>` | The run's settings (default: a copy of the build's `xcx.ini`, or an empty one). The run writes only its copy. Test keys in it do nothing: they come from the environment (`--env`). |
 | `--expect <regex>`, `--reject <regex>` | Log lines that must, or must not, appear (repeatable). Each prints ok or FAIL with the line it matched. |
 | `--env KEY=VALUE` | More settings for the run, in its environment (repeatable): the way to give it test keys. |
@@ -175,6 +178,87 @@ To run without the runner (under a debugger, say), set what it sets: `XCX_MENU_T
 `XCX_ASSUME_FOCUS=1`, `XCX_BACKGROUND_WINDOW=1` and `XCX_MOD_DIR` (an empty folder), with `XCX_INPUT` unset, then start
 `xcx.exe --profile <a profile copy>` (`./xcx` on Linux) in the build folder.
 
+## Suites
+
+`tools/run_suite.py` runs suites: lists of test plans, each run through `run_game.py` and checked by its log, with
+the start states they need made on the way. A suite is a Python file in `tools/suites/`, so it reads the same on
+Windows and Linux, and the runner needs nothing but Python:
+
+```
+python tools/run_suite.py build/upd                                    # every suite's smoke and core units
+python tools/run_suite.py build/upd smoke --tier smoke                 # one suite's cheap proofs
+python tools/run_suite.py build/upd smoke/warp                         # one unit, whatever its tier
+python tools/run_suite.py build/upd --changed origin/master --dry-run  # what a change needs, and why
+python tools/run_suite.py --list
+```
+
+**Start states.** Each unit starts from a named state, so a suite gives the same result on every machine without
+anyone sharing a save. `new-game` is a profile copy with no saves (the title then offers New Game only); any other
+name is a folder of `build/save-backup` that a unit with `makes` produces, before the units that need it, when it is
+missing, when another build or other inputs made it (`<state>.json` beside it holds the exe's hash and a hash of the
+maker's suite file, plan, input script and settings file), or always with `--fresh`. A folder there without that
+stamp is your own: it is used as it is and never made again or replaced (the runner says so; move it away to have it
+made).
+Otherwise the maker is left out and the state is used as it is, unless the maker is named on the command line. A
+maker may start from a state another unit makes; the runner makes them in order and refuses states that go round in
+a circle. The smoke suite's `new-game` unit plays a new game from the title to the first field with
+`tools/input/new_game.txt` (it skips the opening and lets the scenes after character creation play, about four
+minutes) and keeps its autosave as `fresh-prologue`, which the other units start from. A unit without a start state
+takes the profile as it is (your own first save, as `run_game.py` does). Putting a state in place and copying it never
+overlap, whichever build folder each run is in (a run copies the state that is there when it starts).
+
+**Picking units.** `--tier smoke` runs the cheap proofs that a feature is alive, `core` (the default) adds the main
+checks, `all` adds `matrix` units (the rest of a grid of cases). With `--changed <ref>` the runner looks at the change
+since that commit (committed and not, new files included) and runs a unit when its `tags` match the changed lines or
+file names, when it failed or never passed, or when its suite file or a plan, script or settings file it names changed
+since its last pass; smoke units also run when shared code changed (`runtime/`, `recomp/`, the runners and their input
+scripts). `--dry-run` prints the choice and the reason. A suite named on the command line runs its units by tier, a
+unit named as `<suite>/<unit>` runs whatever its tier, and both can be given together.
+
+**Results.** Each run writes `build/test-runs/suites/<time>/`: a folder per unit (`run_game.py`'s run folder: log,
+plan, settings, pictures), the runner's output per unit, and `summary.txt`. Each unit's result is added to
+`build/test-runs/suite-history.jsonl`, which `--changed` reads. `--jobs <n>` runs that many units at once (a unit
+starts only once its start state is there); `run_game.py` still holds at most `XCX_MAX_RUNS` games at once. A unit's
+test keys come from its own `env` alone: `XCX_` variables set in your shell do not reach it (except `XCX_MAX_RUNS`).
+The exit code is 0 when every unit passed, 1 when one failed or was skipped (its start state was not made), 2 when a
+suite file can't be read or two suites disagree (a state made twice, makers in a circle), or the command line is
+wrong; `--list` lists what it can read and exits 1 then.
+
+A unit is a dict in the suite's `UNITS` list:
+
+| Field | Is |
+|---|---|
+| `name` | Letters, digits, `-` and `_`, starting and ending with a letter or digit, not a Windows device name (`con`, `aux`, ...); unique in its suite without regard to case. The run folder is `<suite>-<name>`. State and suite names follow the same rule. |
+| `plan` | The plan's text (more than one line), or a plan file as a path from the repository's root. |
+| `start`, `makes` | The start state (`new-game`, a state's name, or none) and the state the unit's save becomes when it passes (`run_game.py --keep-save`). |
+| `tier`, `tags` | `smoke`, `core` (default) or `matrix`; a regex matched against the change for `--changed`. |
+| `expect`, `reject` | Log lines that must, or must not, appear (`run_game.py --expect` / `--reject`). |
+| `env` | Test keys for the run; `{run}` in a value is the unit's run folder (`XCX_SAVE_META_DIR` there, say). |
+| `stop_at`, `timeout`, `script`, `mods` | As `run_game.py`'s `--stop-at`, `--timeout` (default 1200 s), `--script` (default: the fast title script into the first save, or `tools/input/new_game.txt` for `new-game`) and `--mods` (default off). A unit with `makes` whose run leaves no save fails. |
+| `ini` | A settings file under the repository for the run. Default: an empty one, every setting at its default, so the build's own `xcx.ini` never changes a result. |
+| `about` | One line for `--list`. |
+
+A suite may also define `judge(runs)`, for checks the log patterns can't make: it gets `{unit name: run folder}` for
+the units that passed and returns a list of failures, each starting `<unit name>: ` to fail that unit (one that names
+no unit, or a judge that raises, fails one of the units it was given: name the unit).
+These help: `run_suite.log_lines(run)`, `run_suite.step_lines(lines)` (the log cut by the plan's `step` lines),
+`run_suite.picture_detail(png)` (a black or flat picture scores a handful, a scene well over 100),
+`run_suite.picture_change(a, b)` (the mean change of brightness between two pictures shrunk to 160x90, 0 to 255,
+leaving out the screen's top and bottom strips: a moving view gives about 10 and more, a still one a few) and the
+readers under it, `run_suite.png_pixels(png)` and `run_suite.picture_luma(png)`. CI checks that every suite file
+loads (`run_suite.py --list`) and tests the runner and the judges (`tests/run_suite_test.py`); the units themselves
+need the game, so they run on your machine.
+
+| Suite | Units | Checks |
+|---|---|---|
+| `smoke` | new-game, load (smoke); menu, warp | A new game to the first field, kept as `fresh-prologue`; it loads; the menu's tabs; a warp |
+| `stick_cal` | drift (smoke), edges | A drifting stick moves the view and calibration or a deadzone stops it; the sticks as the game reads them; calibration's limits (smallest offset, wobble, unplugged pad, both sticks) |
+| `menu_layout` | layout (smoke) | The rows each settings tab always draws (Display, Graphics, Game, Sound, Controls, Advanced) are on it, and `focus` finds a row from another tab |
+| `menu_value_column` | column (smoke), r1080, r720, deck | At 1440p, 1080p, 720p and 1280x800: values in one column, arrows that line up and stay put under clicks, long values shrunk then cut at 75 % |
+| `crash_report` | freeze (smoke) | A 25 s freeze writes `crash.txt` with the threads and the log tail, and the game recovers |
+
+Every unit here starts from `fresh-prologue`, so the first run makes it (about four minutes) and later runs reuse it.
+
 ## Game state
 
 A test often needs a state the save at hand does not have: a Skell, Skell flight, an item, a story step. Two files
@@ -182,7 +266,8 @@ put it into the loaded game, each through what the game itself reads or calls, a
 found afterwards; one key reads the game's state back. They change the running game only and write no file the game
 reads: a grant reaches a save only when the game saves during the run (a plan's save through the game's menu, a
 player, or the game's own autosave), which is how a test makes a save that has it. `run_game.py` runs on a copy of
-the profile that it deletes afterwards, so the saves in `build/profile` and `build/save-backup` are never written.
+the profile that it deletes afterwards, so the saves in `build/profile` and `build/save-backup` are never written
+(`--keep-save` adds or replaces only the folder it names, its stamp and their temporary copies beside them).
 The grants run again at every start with the key set: set these keys for a run (as `run_game.py --env` does), never
 in a shell or a system setting that a game started by hand also sees, or that game's saves get them.
 

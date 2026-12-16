@@ -13,7 +13,7 @@
 // scale). And the shortest layer (10 m in Primordia, the low fill-in grass) still ends 30 m out at 3x, so the range
 // sites raise every scaled range to at least page +0x108 (30 m x scale).
 //
-// Above 2x the cells no longer fit the grass memory, so set "grasspool" gives the grass system's cell heap 4 MiB more.
+// Above 2x the cells no longer fit the grass memory, so set "grasspool" gives the grass system's cell heap 12 MiB more.
 // It is always on (the heap is made once, when the grass system starts, so it must already be large when the setting
 // is raised later); XCX_GRASS_POOL=0 is only for comparing with the game's size. 4x stops loading grass and then
 // crashes in the cell list code (main+0x993ad0) even with a much larger heap, so the setting is clamped to 3. It is

@@ -32,7 +32,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SKIP_DIRS = re.compile(r'^(deps|vendor|refs|toolchain|build|generated)/|/vendor/')
+SKIP_DIRS = re.compile(r'^(deps|vendor|third_party|refs|toolchain|build|generated)/|/vendor/')
 TEST_DIRS = re.compile(r'^tests/')
 CODE = re.compile(r'\.(c|cc|cpp|h|hpp)$')
 

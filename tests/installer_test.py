@@ -11,7 +11,7 @@ import shutil
 import sys
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -218,7 +218,8 @@ class HostProbe(runner.Step):
 
 class FfxTest(unittest.TestCase):
     """The FidelityFX step (installer/steps.py Ffx) with fake downloads: pins of small fake files, urlopen serving
-    them, and on Linux a fake installer.fsr4up whose build writes a library. No network, no compiler."""
+    them, and on Linux a fake installer.fsr4up whose build writes a library from a stand-in source folder under the
+    layout's root. No network, no compiler."""
 
     def setUp(self):
         from unittest import mock
@@ -234,9 +235,13 @@ class FfxTest(unittest.TestCase):
         self.pin('loader.dll', b'loader')
         self.pin('upscaler.dll', b'upscaler')
         self.license = self.pinned('license.md', b'MIT')
-        self.src = self.pinned('fsr4up.tar.gz', self.archive(('LICENSE', 'THIRD_PARTY_NOTICES.md')))
-        fake = SimpleNamespace(FSR4UP_COMMIT='c0ffee', FSR4UP_URL=self.src[0], FSR4UP_SIZE=self.src[1],
-                               FSR4UP_SHA256=self.src[2], FSR4UP_SO='libfsr4.so',
+        self.root = base / 'release'
+        self.src = self.root / 'third_party' / 'fsr4up-vk'
+        self.src.mkdir(parents=True)
+        for n in ('LICENSE', 'THIRD_PARTY_NOTICES.md'):
+            (self.src / n).write_text(n)
+        fake = SimpleNamespace(FSR4UP_COMMIT='c0ffee', FSR4UP_DIR=PurePosixPath('third_party/fsr4up-vk'),
+                               FSR4UP_TREE_SHA256='tree', FSR4UP_SO='libfsr4.so',
                                LICENSE_FILES=('LICENSE', 'THIRD_PARTY_NOTICES.md'), build=self.build)
         self.loader, self.upscaler = steps.FFX_LOADER, steps.FFX_UPSCALER
         pins = {self.loader: self.pinned('loader.dll', b'loader'),
@@ -248,18 +253,6 @@ class FfxTest(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         self.addCleanup(self.tmp.cleanup)
-
-    @staticmethod
-    def archive(names):
-        """A gzipped tar shaped like fsr4up-vk's source archive at the fake commit, holding names."""
-        import tarfile
-        buf = io.BytesIO()
-        with tarfile.open(fileobj=buf, mode='w:gz') as t:
-            for n in names:
-                info = tarfile.TarInfo(f'fsr4up-vk-c0ffee/{n}')
-                info.size = len(n)
-                t.addfile(info, io.BytesIO(n.encode()))
-        return buf.getvalue()
 
     def pin(self, name, data):
         self.served[f'https://example.invalid/{name}'] = data
@@ -277,7 +270,7 @@ class FfxTest(unittest.TestCase):
         return io.BytesIO(self.served[url])
 
     def build(self, dll, src, work, out_dir, *, cxx, sysroot, vk_include, python, log):
-        self.built.append((dll.read_bytes(), src.read_bytes()))
+        self.built.append((dll.read_bytes(), src))
         if getattr(self, 'build_fails', False):
             raise OSError('clang++ failed')
         (work / 'src').mkdir(parents=True)
@@ -288,7 +281,7 @@ class FfxTest(unittest.TestCase):
         return out_dir / 'libfsr4.so'
 
     def run_ffx(self, windows=True, devices=('AMD Radeon RX 9070 XT',), game_running=False, **opts):
-        layout = Layout(root=Path('.'), dev=True, release='1.0', python=Path('python'), tools=Path('tools'),
+        layout = Layout(root=self.root, dev=True, release='1.0', python=Path('python'), tools=Path('tools'),
                         recomp=Path('recomp'), llvm=Path('llvm'), deps=Path('deps'), runtime=Path('rt'),
                         runtime_lib=Path('lib'), ninja=Path('ninja'), hactool=Path('hactool'), xlate=Path('xlate'))
         options = SimpleNamespace(**{'fsr4': True, **opts})
@@ -341,14 +334,11 @@ class FfxTest(unittest.TestCase):
         r = self.run_ffx()   # an AMD GPU added since: the skipped run is not current
         self.assertEqual(r.rec['installed'], self.steps.FFX_VERSION)
 
-    def test_linux_archive_without_licence_builds_nothing(self):
-        data = self.archive(('LICENSE',))
-        self.served[self.src[0]] = data
-        import hashlib
-        fake = sys.modules['installer.fsr4up']
-        with self.mock.patch.multiple(fake, FSR4UP_SIZE=len(data), FSR4UP_SHA256=hashlib.sha256(data).hexdigest()):
-            r = self.run_ffx(windows=False)
+    def test_linux_source_without_licence_builds_nothing(self):
+        (self.src / 'THIRD_PARTY_NOTICES.md').unlink()
+        r = self.run_ffx(windows=False)
         self.assertEqual((r.warnings, self.built), (['warn.ffx_failed'], []))
+        self.assertNotIn('upscaler.dll', self.fetched)   # nor is AMD's DLL downloaded
 
     def test_license_first(self):
         del self.served[self.license[0]]
@@ -596,8 +586,8 @@ class FfxTest(unittest.TestCase):
     def test_linux_builds_fsr4up_from_the_dll_and_the_source(self):
         r = self.run_ffx(windows=False)
         self.assertEqual(r.result, 'ok')
-        self.assertEqual(self.built, [(b'upscaler', self.served[self.src[0]])])
-        self.assertEqual(sorted(self.fetched), ['fsr4up.tar.gz', 'license.md', 'upscaler.dll'])
+        self.assertEqual(self.built, [(b'upscaler', self.src)])   # the source in the release, nothing downloaded
+        self.assertEqual(sorted(self.fetched), ['license.md', 'upscaler.dll'])
         self.assertEqual((self.dest / 'libfsr4.so').read_bytes(), b'so:upscaler')
         self.assertFalse((self.dest / self.loader).exists())
         lic = sorted(p.name for p in (self.dest / 'licenses').iterdir())
@@ -851,6 +841,21 @@ class CliTest(unittest.TestCase):
         options = [a.split('=')[0] for a in args if a.startswith('--')]
         self.assertEqual([o for o in options if o not in known], [])
         self.assertIn('--fsr4', options)
+
+    def test_launcher_upscaler_choices_are_values_the_game_takes(self):
+        # recomplauncher.json's Upscaling setting writes display/upscaler; each value must be one of the UPSCALER row's
+        # (runtime/cfg_rows/graphics.inc), and FSR 4 is offered, as the setup gets its library for the launcher
+        import re
+        root = Path(__file__).resolve().parent.parent
+        settings = json.loads((root / 'recomplauncher.json').read_text(encoding='utf-8'))['settings']
+        upscaler = next(s for s in settings if s['id'] == 'upscaler')
+        values = [c['set']['display/upscaler'] for c in upscaler['choices']]
+        row = re.search(r'CFG_ROW\("UPSCALER", "graphics", "[a-z0-9]+", "([a-z0-9|]+)"',
+                        (root / 'runtime' / 'cfg_rows' / 'graphics.inc').read_text(encoding='utf-8'))
+        self.assertIsNotNone(row)
+        self.assertEqual([v for v in values if v not in row.group(1).split('|')], [])
+        self.assertIn('fsr4', values)
+        self.assertIn(upscaler['defaults']['display/upscaler'], values)
 
 
 class RecentTest(unittest.TestCase):

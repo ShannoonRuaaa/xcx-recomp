@@ -59,6 +59,7 @@ import battle_results  # noqa: E402
 import battle_music  # noqa: E402
 import dev_warp  # noqa: E402
 import render_lists  # noqa: E402
+import layout_files  # noqa: E402
 import file_cancel  # noqa: E402
 import load_menu  # noqa: E402
 import romfs_mods  # noqa: E402
@@ -263,6 +264,7 @@ class Emitter:
         self.load_menu = load_menu.verified(mod)
         self.dev_warp = dev_warp.verified(mod)
         self.render_lists = render_lists.verified(mod)
+        self.layout_files = layout_files.verified(mod)
         self.romfs_mods = romfs_mods.verified(mod)
         self.mod_state = mod_state.verified(mod)
         self.regions = regions.verified(mod)
@@ -500,6 +502,8 @@ class Emitter:
                 raise ValueError(f'Mod state: hook site {entry:#x} is in a function with an unresolved jump')
             if self.render_lists and render_lists.entry(mod, entry):
                 raise ValueError(f'Render lists: hook site {entry:#x} is in a function with an unresolved jump')
+            if self.layout_files and layout_files.entry(mod, entry):
+                raise ValueError(f'Layout files: hook site {entry:#x} is in a function with an unresolved jump')
             if self.regions and regions.entry(mod, entry):
                 raise ValueError(f'Regions: hook site {entry:#x} is in a function with an unresolved jump')
             if self.avatar_hair and avatar_hair.entry(mod, entry):
@@ -536,6 +540,8 @@ class Emitter:
             if self.dev_warp and (hook := dev_warp.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.render_lists and (hook := render_lists.entry(mod, entry)):
+                out.append('    ' + hook)
+            if self.layout_files and (hook := layout_files.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.mod_state and (hook := mod_state.entry(mod, entry)):
                 out.append('    ' + hook)
@@ -1045,6 +1051,7 @@ def main():
     mod_state.validate_patches(table)
     romfs_mods.validate_patches(table)
     render_lists.validate_patches(table)
+    layout_files.validate_patches(table)
     regions.validate_patches(table)
     session_test.validate_patches(table)
     native_ui.validate_patches(table)

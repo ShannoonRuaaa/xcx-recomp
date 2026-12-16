@@ -42,12 +42,16 @@ int text_entry_run(const SwkbdRequest *req, uint16_t *out, size_t cap, size_t *n
     menu_text_begin(prompt, text, req->max_len, req->min_len, req->disabled, req->numeric);
     gfx_window_sdl_text_input(1);
     rt_log("swkbd: text entry on the overlay");
+    // The repeated frames do not count as the game's presents (boot.c rt_frame_presented), and the field is in the
+    // game's own window, so it keeps the focus: without the hold the freeze report would take the wait for a freeze.
+    if (repeat) rt_freeze_watch_hold(1);
     int answer;
     while (!(answer = menu_text_poll(text, sizeof text))) {
         plat_sleep_ms(15);
         if (repeat) vk_present_repeat();
     }
     if (repeat) vk_present_repeat();   // the frame without the entry, until the game presents again
+    if (repeat) rt_freeze_watch_hold(0);
     gfx_window_sdl_text_input(0);
     rt_log("swkbd: %s", answer > 0 ? "OK" : "cancelled");
     if (answer < 0) {

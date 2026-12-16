@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "low_memory.h"
 #include "appendage_glyph.h"
 #include "inline_glyph.h"
 #include "input_glyphs.h"
@@ -49,6 +50,7 @@ typedef struct Tex {
     uint32_t wgen;                // page generation of the last upload check
     uint32_t checked;             // submit_epoch of the last check from a draw binding
     int uploaded, released;
+    uint64_t cached_bytes;
     uint32_t n_up;                // uploads of this entry (vk_texture_debug)
     int last_ch;                  // last vk_mem_changed result of make_fresh: 1 written, 0 clean, -1 not tracked
     struct Tex *next_at;          // other entries at the same storage address
@@ -100,6 +102,8 @@ static SampSlot *sslots;
 static int nsslots;
 static nvn_hmap samplers = {.klen = sizeof(samp_par)};
 static int nreleased;
+static uint64_t released_bytes;   // only dedicated or suballocated images, never shared pool storage
+static uint64_t own_bytes(const Tex *e);
 static Tex *rel_head, *rel_tail;   // released entries in release order (sweep_released drops from the head)
 static uint64_t n_uploads, n_reuploads;
 static uint64_t trim_released(int all);
@@ -565,6 +569,8 @@ static void own_remove(Tex *e) {
 }
 
 static void rel_append(Tex *e) {
+    e->cached_bytes = cfg_low_memory() ? own_bytes(e) : 0;
+    released_bytes += e->cached_bytes;
     e->rel_next = NULL;
     e->rel_prev = rel_tail;
     if (rel_tail) rel_tail->rel_next = e;
@@ -573,6 +579,7 @@ static void rel_append(Tex *e) {
 }
 
 static void rel_unlink(Tex *e) {
+    released_bytes -= e->cached_bytes;
     if (e->rel_prev) e->rel_prev->rel_next = e->rel_next;
     else rel_head = e->rel_next;
     if (e->rel_next) e->rel_next->rel_prev = e->rel_prev;
@@ -661,6 +668,11 @@ static uint64_t trim_released(int all) {
 
 static void sweep_released(void) {
     while (nreleased > RELEASED_MAX && rel_head) destroy_tex(rel_head);
+    // Drop only images that return memory. destroy_tex defers the free until GPU work retires.
+    for (Tex *e = rel_head, *next; e && released_bytes > LOW_RELEASED_BYTES; e = next) {
+        next = e->rel_next;
+        if (e->cached_bytes) destroy_tex(e);
+    }
     trim_released(0);
 }
 
@@ -2399,6 +2411,7 @@ void vk_texture_shutdown(void) {
     free(tslots), free(sslots);
     tslots = NULL, sslots = NULL, ntslots = nsslots = 0, nreleased = 0;
     rel_head = rel_tail = NULL;
+    released_bytes = 0;
     if (sinfo) memset(sinfo, 0, sizeof *sinfo << 20);   // no slot is registered: tokens 0
     unlock();
 }

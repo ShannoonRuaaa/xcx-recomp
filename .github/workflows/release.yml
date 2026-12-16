@@ -47,11 +47,15 @@ jobs:
         with:
           dotnet-version: "10.0.x"
       - run: python -m pip install uv==0.12.5
-      - uses: actions/cache@v6
+      # The downloads, restored from master's PR checks cache (tools/ci_cache_keys.py) and never saved: a tag's cache
+      # serves only that tag. Each download is checked against its pin's sha256; the rest is fetched. Nothing unpacked or
+      # built is restored: what goes into the package is made from the checked downloads in this run.
+      - id: keys
+        run: python tools/ci_cache_keys.py
+      - uses: actions/cache/restore@v6
         with:
           path: toolchain/release-dl
-          key: release-dl-${{ runner.os }}-${{ hashFiles('tools/make_release.py', 'tools/make_release_linux.py') }}
-          restore-keys: release-dl-${{ runner.os }}-
+          key: dl-${{ runner.os }}-${{ steps.keys.outputs.dl-windows }}
       - uses: ./.github/actions/software-vulkan
       # A core update (pacman, bash, msys2-runtime) makes the first -Syu close MSYS2 before it installs anything, so
       # update twice, then install. A bare -Sy before -S is a partial upgrade.
@@ -87,11 +91,16 @@ jobs:
         with:
           dotnet-version: "10.0.x"
       - run: python -m pip install pillow==12.3.0
-      - uses: actions/cache@v6
+      # The downloads, restored from master's PR checks cache (tools/ci_cache_keys.py) and never saved: a tag's cache
+      # serves only that tag. Each download is checked against its pin's sha256; the rest is fetched. Nothing unpacked or
+      # built is restored: what goes into the package is made from the checked downloads in this run.
+      # The path list comes from ci_cache_keys.py, as in pr-checks.yml: a cache restores only with its own.
+      - id: keys
+        run: python tools/ci_cache_keys.py
+      - uses: actions/cache/restore@v6
         with:
-          path: toolchain/release-dl
-          key: release-dl-${{ runner.os }}-${{ hashFiles('tools/make_release.py', 'tools/make_release_linux.py') }}
-          restore-keys: release-dl-${{ runner.os }}-
+          path: ${{ steps.keys.outputs.dl-linux-paths }}
+          key: dl-${{ runner.os }}-${{ steps.keys.outputs.dl-linux }}
       - uses: ./.github/actions/software-vulkan
       - run: sudo apt-get install -y make pkg-config
       - run: >-

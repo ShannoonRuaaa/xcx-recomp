@@ -20,8 +20,9 @@ holds paths as the log does; the bug report masks the user's own folders in it, 
 
 A host thread wakes once a second and compares the time of the last present, which the runtime keeps for its hang
 checks anyway, with the time now. So a frame costs nothing extra. The count runs only while the window is visible and
-in focus; out of focus or minimized it starts over, since a game in the background may stop presenting. Once the limit
-is reached it writes the report:
+in focus; out of focus or minimized it starts over, since a game in the background may stop presenting. It also
+starts over while the host's text entry (the new-game name box, a save page's name) waits for the player: the game
+presents nothing of its own then, and the entry keeps the window's focus. Once the limit is reached it writes the report:
 
 - **guest threads**: for each thread its priority, core and host thread, the object it waits on (kind, address, key,
   handle) or that it waits on nothing (running, sleeping or in a host call), and its entry, pc and lr as module+offset

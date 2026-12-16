@@ -9,3 +9,6 @@
 
 # Preserve the upstream CC0 license bytes used by the asset provenance check.
 assets/appendage-glyph/License.txt -text whitespace=cr-at-eol,-blank-at-eol
+
+# Vendored as published upstream, byte for byte: installer/fsr4up.py FSR4UP_TREE_SHA256 hashes these files.
+third_party/fsr4up-vk/** -text linguist-vendored

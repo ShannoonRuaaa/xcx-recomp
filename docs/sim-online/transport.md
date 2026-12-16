@@ -5,7 +5,7 @@ whole messages for the layers above, and tells them who the other members are. T
 session and roster on top of it, or another backend below it. The code is `runtime/coop_transport.c`
 (`coop_transport.h`); the datagram is in [wire.md](wire.md), the hub in [hub.md](hub.md); the plan is issue #396.
 
-Nothing in the game calls it yet. The session and roster, which come next, are its first user.
+The session and roster ([session.md](session.md)) are its user; nothing in the game calls either yet.
 
 ## The interface
 

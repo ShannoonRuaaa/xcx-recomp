@@ -25,6 +25,9 @@ Report problems as issues, following [CONTRIBUTING.md](CONTRIBUTING.md). Ideas a
 - In-game settings menu (F1) and performance overlay (F10)
 - HDR10 output with peak, game and HUD brightness settings
 - Keyboard, mouse and gamepad
+- Surround sound on 5.1 speaker systems
+
+XCX Recomp is more than a port. It fills in what a PC version would otherwise lose, and adds things you won't find in any other version of the game. **[See everything it adds](docs/README.md)**.
 
 ## Experimental source mods
 
@@ -48,17 +51,16 @@ Requirements: Windows 10 or later, an x86-64 CPU with AVX2, a GPU with Vulkan 1.
 
 To update, run a newer `XCX-Setup.exe` on the same folder; saves and settings are kept. Settings are in the in-game menu and in `xcx.ini` ([xcx.ini.example](xcx.ini.example) lists every key), or for one run on the command line (`xcx.exe --fullscreen --set fps_limit=40`, [docs/command-line.md](docs/command-line.md)). Controls: [docs/controls.md](docs/controls.md). Started from [RecompLauncher](https://recomplauncher.com), the game reports Recomp Achievements ([docs/achievements.md](docs/achievements.md)).
 
-Game settings explained: [World detail](docs/world-detail.md) (grass, object detail and crowd distance).
+The [documentation](docs/README.md#settings) explains the settings in more detail.
 
-Game settings explained: [Day and night](docs/day-and-night.md) (day length, dawn and dusk, night darkness), [Effects](docs/effects.md) (ambient occlusion, bloom, camera rain droplets, depth of field), [Online mode](docs/sim-online/settings.md) (simulated online).
+How the game's file reads work, and the two bugs around them the recomp corrects: [File reads](docs/file-reads.md).
 
-Game settings explained: [Battle results](docs/battle-results.md) (the EXP, the Battle Spoils window and the notices at the end of a fight).
-Game settings explained: [Target lines](docs/target-lines.md) (an arc from each fighter to the one it is attacking).
-Sound settings explained: [Battle music](docs/battle-music.md) (the field's music through ordinary fights).
+## Low memory mode
 
-Bug reports and crash reports carry the game state as ids and numbers, so it can be rebuilt: [Game state in the log](docs/state-log.md).
-
-How the game's file reads work, and the wrong cancel the recomp corrects: [File reads](docs/file-reads.md).
+Enable **F1 → Advanced → Textures and memory → Low memory** and restart, or launch once with `--set low_memory=1`.
+This reduces Vulkan allocation and upload block sizes, limits the cache of released textures with their own
+storage to 16 MiB and uses one shader worker per stage by default. Explicit worker settings take priority.
+Loading can take longer and some scenes may stutter. Total memory still depends on the scene and driver.
 
 ## People
 
@@ -85,7 +87,8 @@ How the game's file reads work, and the wrong cancel the recomp corrects: [File 
 - [tuwary](https://github.com/tuwary): An alpha-to-coverage fix for older AMD GPUs
 - [h-a-forster](https://github.com/h-a-forster): A large CPU saving on Linux: each thread asks for its id once, not on every lock
 - [simonwjackson](https://github.com/simonwjackson): Linux builds from folders with special characters in their path
-- [ShannoonRuaaa](https://github.com/ShannoonRuaaa): Vulkan texture memory pool
+- [ShannoonRuaaa](https://github.com/ShannoonRuaaa): Settings menu contributions
+- [HK47196](https://github.com/HK47196): Wayland HDR10 surface format fix
 
 Each setting in the F1 menu names who added it under its description; the Credits tab lists the people above, the authors whose mods the mod library lists, the projects below and the community cheat list's authors.
 

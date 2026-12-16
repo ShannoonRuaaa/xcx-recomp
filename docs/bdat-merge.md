@@ -67,7 +67,8 @@ Per table:
   values, the higher mod's value is kept.
 - **Added rows.** Rows mods add are kept, after the layout's rows. Two mods adding a row with the same key: the
   higher mod's row is kept. Keys stay unique: a renamed or added key that another row already has gives way to the
-  higher mod's row, and the lower change is left out.
+  higher mod's row, and the lower change is left out. Where the keys the merge makes of two mods' names meet
+  ([mod-ids.md](mod-ids.md), "Row keys"), the lower mod's row gets another one, and both rows stay.
 - **Row numbers.** Rows that end up at another number than in a mod's own copy are reported for that mod: its other
   tables may point at them by number (text ids, for one). Not for the tables the game searches by a column of
   theirs, their region (`FLD_WeatherRefer`, `FLD_ZoneEnvSe`, `MNU_MapZoneInfo`, `MNU_ZoneNameConvert`,
@@ -128,17 +129,17 @@ bytes no table can be read from ("no table can be made of it"). Of two JSON tabl
 ("another of its tables is for that table"), or with the same new name ("another of its tables has that name"), the
 first by file name is used. If a mod has only JSON tables and none of it can be used, the game gets its own copy.
 
-**Text in every language.** The game reads one text file per run, its language's: `bdat/<folder>/common_ms.bdat`,
-with the folder `us` (English), `jp`, `fr`, `ge`, `it`, `sp`, `kr`, `cn` or `tw`. Every copy has the same tables and
-row ids. A mod ships each text table in every language folder, translated, at the same rows. Where it leaves a
-language out, its English tables of only some rows (`bdat/us/<file>/<table>.json` with `"patch": true`, below) stand
-in, so its text never goes missing: when the game opens `bdat/jp/common_ms.bdat`, each such English table of the mod
-is merged into it unless the mod has a file of the same name in `bdat/jp/common_ms/` or a whole
-`bdat/jp/common_ms.bdat`. The rows it names, and only those, read in English there; an added row gets the id it gets
-in English. A whole English table doesn't stand in: it would put English in every row of that language's table. A
-translation in a mod of its own goes above the mod it translates in the priority list, as the English rows of a
-higher mod win over it like any change. The report names each table that stood in, and each that couldn't (below),
-so a missing translation shows there.
+**Text in every language.** The game reads one text file per run, its language's: `bdat/<folder>/common_ms.bdat`, with
+the folder `us` (English), `jp`, `fr`, `ge`, `it`, `sp`, `kr`, `cn` or `tw`. Every copy has the same tables and row ids.
+A mod ships each text table in every language folder, translated, at the same rows. Where it leaves a language out, its
+English tables of only some rows (`bdat/us/<file>/<table>.json` with `"patch": true`, below) stand in, so its text never
+goes missing: when the game opens `bdat/jp/common_ms.bdat`, each such English table of the mod is merged into it unless
+the mod has a file of the same name in `bdat/jp/common_ms/` or a whole `bdat/jp/common_ms.bdat`. The rows it names, and
+only those, read in English there; an added row gets the id it gets in English. (An `"$of"` row of English text, below,
+changes only a row that is English there too.) A whole English table doesn't stand in: it would put English in every row
+of that language's table. A translation in a mod of its own names the rows of the mod it translates with `"$of"`
+([mod-ids.md](mod-ids.md), "Rows of another mod"), and then wins over its text at any place in the priority list. The
+report names each table that stood in, and each that couldn't (below), so a missing translation shows there.
 
 A new location's key and text in rows put on `FLD_Location` may be `"@label:<name>"` ([mod-ids.md](mod-ids.md),
 "Labels of new locations"). An integer cell may hold `"@kind:name"`, and the `"table"` key a name ending in one: the
@@ -154,7 +155,7 @@ A mod that ships none of the game's data writes only the rows it adds or changes
   "patch": true,
   "rows": [
     { "$id": 12, "Price": 500 },
-    { "<8C7DD24D>": "my_mod_line1", "<554EE944>": 1, "<DBAF43F0>": "A line of our own." }
+    { "$key": "line1", "<554EE944>": 1, "<DBAF43F0>": "A line of our own." }
   ]
 }
 ```
@@ -163,13 +164,21 @@ The rows are put on the table the file names (as for a whole JSON table), in the
 
 - a row with `"$id"` changes that row; it keeps its key (a key cell, if it gives one, must be the row's own);
 - a row without one, in a table whose first column is a unique hash key, changes the row with the key it gives, or is
-  added at the end when the table has no such key (a second row with the same new key changes the added one); in a
-  table whose first column is a hash, an added row must give its key;
+  added at the end when the table has no such key (a second row with the same new key changes the added one);
+- a row with `"$key"` is added at the end, with a key made of that name and the mod's id
+  ([mod-ids.md](mod-ids.md), "Row keys"). In a table whose first column is a hash, an added row gives one of `"$key"`,
+  `"$name"` or a key written by hand (a mod with a `mod.json` gives a name: one that writes such a key isn't loaded, but
+  for the cases in "Row keys");
+- a row with `"$of": "<mod id>/<name>"` changes a row another mod adds, the one it calls by that `"$name"` or `"$key"`
+  ([mod-ids.md](mod-ids.md), "Rows of another mod"); it adds nothing;
+- in a table of labels (`FLD_Location`, the NPCs, the item lists and others, "Row keys" there), a row without `"$id"` or
+  a key changes the row with the label it gives, or is added with a key made of it;
 - in any other table, a row without `"$id"` is added at the end;
 - a row with `"$name"` is added at the end as the region, site or row of that name its `mod.json` declares, and the
   merge puts it at the number that name was given ([mod-ids.md](mod-ids.md), "Names in place of numbers"); it has no
-  `"$id"`, and its key, if the table has one, is no other row's; a site's row (`FnetVeinList`) and a location's row
-  (`<D12FB959>`) get that number in the column that holds their own number, whatever the row says there;
+  `"$id"`, and its key is made as for `"$key"` (one written by hand is no other row's); a site's row (`FnetVeinList`)
+  and a location's row (`<D12FB959>`) get that number in the column that holds their own number, whatever the row says
+  there;
 - a row changes only the cells it names, by column name (plain or `<8 hex digits>`), with values as in a whole JSON
   table; the cells it doesn't name keep the table's values, and an added row's are 0 or the empty string.
 
@@ -190,9 +199,11 @@ rows"); more than 16,777,215 rows, before or after the added ones ("too many row
 is not an object"); an `"$id"` that isn't one of the table's rows ("$id is not one of the table's rows"); a row with
 `"$id"` and a key cell other than the row's own ("a row with $id keeps its key"); a key that is not a hash ("its key is
 not a hash"); an added row without its key in a table whose first column is a hash ("an added row gives the table's
-key"); a column the table doesn't have ("the table has no column ..."); a value that doesn't fit its column ("not a
-value of its type"); a table over 4 GB ("the table would be too big"); rows no table can be made of ("no table can be
-made of it").
+key"); a `"$key"` that can't be one, or whose key another row has, and a row without a label
+in a table of labels, and an `"$of"` that can't be one or gives a cell that is the row's own mod's (the line says why);
+a column the table doesn't have
+("the table has no column ..."); a value that doesn't fit its column ("not a value of its type"); a table over 4 GB
+("the table would be too big"); rows no table can be made of ("no table can be made of it").
 
 ## The report
 
@@ -211,6 +222,9 @@ and one line per event:
 - **english**: in another language's text file, a table whose rows are a mod's English ones, as the mod has no copy
   of it for that language, or a whole English table that couldn't stand in (above). In the report only: not in the
   log or the Mods tab, and neither an event nor a conflict.
+- **patched**: a table in which a mod changes rows other mods add (`"$of"`), how many and whose, and how many English
+  ones were not used because that mod has them in the language. In the report and the log, not in the Mods tab, and no
+  conflict.
 
 The log has the same lines (the first few of each merge), and the Mods tab shows the counts and the caveats and
 left-out changes of this run. In its Mod priority list each mod's row also carries what the merges said about it

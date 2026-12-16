@@ -473,14 +473,18 @@ site grassrescan main 9fd908 395b8aa1 @page:x1 f9008834 395b8aa1
 # (main+0x9badc0) makes one allocation of 0x1e7070 bytes: +0x5200 the cell heap of 0x1c0000 bytes (main+0x9bb130
 # allocates from it, first fit, null when full), +0x1c5200 a 0x20000 bump arena (+0x3c68), +0x1e5200 a scratch area
 # (+0x3c70), +0x1e7000 the list headers ([x19+0x18], [x19+0x20]). The cells of 3x grass distance do not fit: these
-# sites give the cell heap 4 MiB more (0x5c0000) and move everything after it by the same amount.
+# sites give the cell heap 12 MiB more (0xdc0000) and move everything after it by the same amount (the ADD immediates
+# allow up to about 14 MiB more). The heap fragments as the camera moves, so it needs room well beyond the cells in use
+# (about 6.5 MiB in dense grass at 3x). The block counts against game heap 49 (the id at [[x19]]+0x14), a budget of
+# 0x15c0000 bytes that the game does not enforce: the heap object's +0x4c is 0, so allocations go to the global
+# allocator and only count against the budget.
 set grasspool XCX_GRASS_POOL 1
-site grasspool main 9badd0 72a003c1 72a00bc1
-site grasspool main 9bae18 91479d00 91579d00
-site grasspool main 9bae20 91471509 91571509
-site grasspool main 9bae30 91479509 91579509
-site grasspool main 9bae44 91479d08 91579d08
-site grasspool main 9bae70 52a00389 52a00b89
+site grasspool main 9badd0 72a003c1 72a01bc1
+site grasspool main 9bae18 91479d00 91779d00
+site grasspool main 9bae20 91471509 91771509
+site grasspool main 9bae30 91479509 91779509
+site grasspool main 9bae44 91479d08 91779d08
+site grasspool main 9bae70 52a00389 52a01b89
 
 # Crowd distance (runtime/crowd.c, XCX_CROWD_DISTANCE): the crowd people (the walkers of NLA and the other "mob"
 # groups, FLD_MobList<map>) spawn while the player is within a group's gene_dist (25 m in NLA) and fade out past its

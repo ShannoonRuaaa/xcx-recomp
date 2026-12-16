@@ -23,6 +23,7 @@ import file_cancel  # noqa: E402
 import hook_checks  # noqa: E402
 import render_lists  # noqa: E402
 import mod_state  # noqa: E402
+import layout_files  # noqa: E402
 import native_ui  # noqa: E402
 import regions  # noqa: E402
 import romfs_mods  # noqa: E402
@@ -236,6 +237,11 @@ class HookSites(unittest.TestCase):
     def test_render_lists(self):
         self.check(render_lists)
         self.mismatch(render_lists)
+
+    def test_layout_files(self):
+        self.check(layout_files)
+        self.mismatch(layout_files)
+        self.refuses(layout_files, layout_files.HOOKS)
 
 
 if __name__ == '__main__':

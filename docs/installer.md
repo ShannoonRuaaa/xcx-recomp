@@ -19,6 +19,9 @@ holds only the game; the installer and its tools stay outside it.
    a Play screen while the folder holds a finished build of its release ([command-line.md](command-line.md),
    "XCX-Setup"). The source NSP or XCI can be deleted.
 
+![The Setup window working through its steps with a progress bar.](images/installer-run.webp)
+*Setup running its steps*
+
 The install folder (`main.c` `portable_paths()` reads this layout; it stays portable):
 
 ```
@@ -69,6 +72,9 @@ Given another update file than the recorded one (1.2.1, then 1.4.3), the install
 keeps `profile/`. Saves carry over both ways: 1.4.3 converts a 1.2.1 save on load, and 1.2.1 loads the saves 1.4.3 wrote.
 
 ## Mods
+
+![Setup's Mods window listing library mods and installed mods.](images/installer-mods.webp)
+*Setup's Mods window*
 
 **Mods** (on the first screen and the finish screen) opens the mod manager for the install folder in the form
 (`installer/gui_mods.py` over `installer/mods.py`; `python -m installer.mods --dest DIR ...` is the same from a
@@ -265,17 +271,17 @@ Setup's look (`installer/theme.py`) takes the colors of the F1 menu (`runtime/ui
      FidelityFX SDK repository at tag v2.4.0 (`Kits/FidelityFX/signedbin`, about 36 MB) and check each one's size
      and SHA-256; one already there with the pinned hash is not downloaded again.
    - Linux: AMD ships no Linux library, so the step builds one: fsr4up-vk's `amd_fidelityfx_upscaler_vk.so`, an
-     implementation of the same API that carries AMD's FSR 4 shaders and network data. It downloads AMD's upscaler DLL
-     (as on Windows) and fsr4up-vk's source archive at a pinned commit (both checked by size and SHA-256), reads the
-     DLL as data with fsr4up-vk's `tools/setup.py` (the setup's own Python, `-I`: nothing in the DLL runs) and compiles
-     the library with the setup's clang against its sniper sysroot (`installer/fsr4up.py`). On a Ryzen 5 7600X the
-     build takes about 10 s, plus the downloads (about 36 MB for the DLL, 0.1 MB for the source), and needs about
-     200 MB of temporary space. A release uses nothing from the system for it; a dev layout on Linux (a repository)
+     implementation of the same API that carries AMD's FSR 4 shaders and network data. fsr4up-vk's source is in the
+     release (`third_party/fsr4up-vk`, unmodified at a pinned commit; the build checks one SHA-256 over its files). The
+     step downloads AMD's upscaler DLL (as on Windows, checked by size and SHA-256), reads it as data with fsr4up-vk's
+     `tools/setup.py` (the setup's own Python, `-I`: nothing in the DLL runs) and compiles the library with the setup's
+     clang against its sniper sysroot (`installer/fsr4up.py`). On a Ryzen 5 7600X the build takes about 10 s, plus the
+     download (about 36 MB), and needs about 200 MB of temporary space. A release uses nothing from the system for it; a dev layout on Linux (a repository)
      builds with the system's clang, against `/` as the sysroot and `/usr/include`'s Vulkan headers.
    The SDK's licence (both DLLs are under its MIT terms), downloaded first, goes to the folder's `licenses/` as
    `AMD-FidelityFX-SDK-license.md`; on Linux fsr4up-vk's `LICENSE` and `THIRD_PARTY_NOTICES.md` (its notices for the
    AMD code and data it carries) go there as `fsr4up-vk-LICENSE` and `fsr4up-vk-THIRD_PARTY_NOTICES.md`, and the build
-   does not start when the archive lacks them. The libraries are put in place last, so a failed download or build leaves
+   does not start when the source lacks them. The libraries are put in place last, so a failed download or build leaves
    the old ones. A library in the folder that is neither the pinned one nor what the last run installed is the player's:
    it is kept, with a warning, and the other DLL is still fetched. A failed download or build warns: the game runs
    without FSR 4 (the upscaler setting keeps the game's FXAA and the log says why), and the next run of the setup
@@ -387,6 +393,7 @@ AppRun                starts python/bin/python3 -m installer.gui (no bytecode wr
 xcx-setup             the tarball's start script: AppRun with the same arguments
 xcx-setup.desktop, xcx-setup.png
 installer/, recomp/, tools/, data/, licenses/, THIRD_PARTY_NOTICES.md, xcx.ini.example, VERSION   as on Windows
+third_party/fsr4up-vk/   fsr4up-vk's source, which the FidelityFX step builds (Linux only)
 python/               python-build-standalone 3.14 (with tkinter) + the installer's packages; a .pth puts the folder,
                       tools/ and recomp/ on sys.path
 llvm/                 LLVM 23 (clang, lld, llvm-ar) and llvm/sysroot: the files of the Steam Runtime 3 "sniper" SDK the
@@ -432,7 +439,7 @@ Each run builds `XCX-Setup-<version>-windows.zip` on Windows and `XCX-Setup-<ver
 `check_content`, the check-only installer pass and the window's `--selftest` inside `tools/make_release.py` and
 `tools/make_release_linux.py`. Runners have no GPU, so the host check runs on Mesa's CPU Vulkan driver
 (`.github/actions/software-vulkan`). A second runner then unpacks each package and repeats those checks
-(`tools/check_release.py`), and on Linux also starts a fake build with `--play` through `AppRun` and `xcx-setup`. Downloads are cached from `toolchain/release-dl/`.
+(`tools/check_release.py`), and on Linux also starts a fake build with `--play` through `AppRun` and `xcx-setup`. Downloads are kept in `toolchain/release-dl/`, each checked against its pin. A release run restores the PR checks' download cache from `master` (`tools/ci_cache_keys.py`) and saves none; everything in the packages is unpacked and built from those checked downloads in the run. In a local run and in the PR checks, the Linux hactool, `xcx_xlate` and Tcl/Tk builds in `toolchain/release-work/` are reused while their sources, the LLVM and the sysroot are unchanged (each tree's `.built` stamp); delete a tree to build it again.
 
 For a test build, push a tag `test-<name>` on the commit to try (`git tag test-issue123 && git push origin
 test-issue123`), or start the Release workflow on a branch from the Actions tab (`gh workflow run release.yml --ref

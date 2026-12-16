@@ -48,3 +48,8 @@ The rules for size and order are in [CONTRIBUTING.md](CONTRIBUTING.md), "Pull re
 - When the work is more than one pull request, propose the split before writing code: the pieces, their order, and how
   each one is tried or tested without the later ones. For a large feature, draft the issue or Discussion for that.
 - Build the first piece and offer to open it before you start the next.
+- A change you can see in the game gets screenshots in the pull request description (CONTRIBUTING.md, "Pull
+  requests"). Take them yourself with `XCX_SHOTS` and `XCX_SHOTS_FULL=1`, with `hdr = 0` (in HDR the pictures clip
+  highlights), on a disposable profile ([docs/ui-testing.md](docs/ui-testing.md) says how to pick the frames): before
+  and after from the same spot for graphics, the new screen or row for UI. Point `XCX_SHOTS_DIR` outside the repository
+  and hand the pictures to the contributor to attach; never commit them.

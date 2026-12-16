@@ -23,6 +23,8 @@
 # Frame rate limit: 30, 40, 45, 60, 90, 120, 144, any whole rate from 30 to 360, or display (the refresh rate of the
 # window's monitor). Above 60 is experimental and needs realtime = 1. Changes while the game runs take effect at once.
 # fps_limit = 60
+# Start the next frame earlier at the cap. Can add a frame of input lag. Live.
+# frame_queue = 0
 # Older key, read only while fps_limit is unset: fps60 = 0 means a limit of 30.
 # fps60 = 1
 # Cutscene frame rate: 1 (every cutscene and video at 30 fps, as on the console), mixed (most in-game cutscenes at
@@ -167,6 +169,10 @@
 # audio_prefill_ms = 20
 # Volume in percent (0 to 100), on top of the game's own. Changes while the game runs take effect at once.
 # volume = 100
+# Speaker setup (the Sound tab's row): stereo (default), 5.1 or auto. At 5.1 the game gets six channels and writes its
+# surround mix into them; keep stereo for headphones and stereo speakers. auto follows the system's speaker setup (5.1
+# when it has six or more channels). Changes while the game runs take effect at once.
+# speaker_setup = stereo
 # Voice language: ja (Japanese) or en (English), with the matching lip sync, whatever the text language. Unset, the
 # game picks: Japanese voices with Japanese or Chinese text, English otherwise. Takes effect when the game next
 # applies its options, as on loading a save.
@@ -258,6 +264,12 @@
 # highfps_fix = 1
 
 [performance]
+# Low memory (restart): smaller Vulkan blocks (16 MiB), upload blocks (4 MiB) and a 16 MiB budget
+# for released textures with their own storage. Defaults to one shader worker per stage and no spare VRAM
+# blocks. Explicit worker and vram_headroom settings win. May increase shader loading time and stutter.
+# Low memory supplies defaults for vma_block_mib (16), tex_released_mib (16) and tex_vram_pressure (75%).
+# Explicit values, including zero, take precedence when those settings are available.
+# low_memory = 0
 # The keys of this section and of [diagnostics] are for testing and troubleshooting, and take effect at the next start.
 # The Advanced tab of the settings menu (F1) shows all of them except zstd_native, zstd_check and state_log.
 
@@ -352,8 +364,9 @@
 # Dynamic alpha to coverage, 0 or 1. Default: on, except on AMD's driver for RDNA 2 and older (RX 400 to RX 6000),
 # which applies alpha to coverage while the dynamic state says off.
 # vk_dyn_a2c = 1
-# Barrier between draws, 0 or 1: in the scene's G-buffer pass, a draw whose shaders change starts a new pass and waits
-# for the draws before it. Default: on for AMD RDNA 4 (RX 9000), where grass flickered black without it; off elsewhere.
+# Barrier between draws, 0 or 1: in the scene's G-buffer pass, where a grass draw meets a draw with other shaders, a new
+# pass starts and waits for the draws before it. Default: on for AMD RDNA 4 (RX 9000), where grass flickered black without
+# it; off elsewhere.
 # vk_draw_barrier = 0
 # Pin the shader subgroup size to 32 when the GPU allows it.
 # vk_subgroup_pin = 1

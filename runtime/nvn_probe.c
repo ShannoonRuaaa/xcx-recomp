@@ -608,13 +608,14 @@ static void parse_all(uint64_t h) {
         }
         case OP_DRAW: {
             const p_draw *p = a;
-            CHECK(p->prim == NVN_DRAW_PRIMITIVE_TRIANGLES && p->first == 0 && p->count == 6 && p->instances == 1, "DRAW payload");
+            CHECK(p->prim == NVN_DRAW_PRIMITIVE_TRIANGLES && p->first == 0 && p->count == 6 && p->instances == 1 &&
+                      p->flags == 0, "DRAW payload");
             break;
         }
         case OP_DRAW_IDX: {
             const p_draw_idx *p = a;
             CHECK(p->itype == NVN_INDEX_TYPE_UNSIGNED_SHORT && p->count == 12 && p->base_vertex == -3 && p->base_instance == 2 &&
-                      p->instances == 5 && p->ibuf == 0x8000, "DRAW_IDX payload");
+                      p->instances == 5 && p->ibuf == 0x8000 && p->flags == 0, "DRAW_IDX payload");
             break;
         }
         case OP_DISPATCH: {

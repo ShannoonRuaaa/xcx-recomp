@@ -13,6 +13,7 @@
 
 #include "cfg.h"
 #include "cheats.h"
+#include "coop_addon.h"
 #include "host.h"
 #include "input.h"
 #include "ov.h"
@@ -83,6 +84,7 @@ static void ov_style_set(Cpu *c) {
 // overload, 0 for the Joy-Con overloads (never connected).
 static void npad_states(Cpu *c, uint32_t want) {
     sim_online_on_input(c);    // sim_online.c: simulated online's poll
+    coop_addon_poll();         // coop_addon.c: the co-op session's poll; one test while no room is wanted
     NpadState *out = arg_p(c, 0);
     int max = (int)arg_x(c, 1);
     uint32_t id = *need_id(c, 2, "GetNpadStates");

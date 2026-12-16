@@ -32,6 +32,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "coop_addon.h"
 #include "host.h"
 #include "platform/platform.h"
 #ifdef _WIN32
@@ -751,6 +752,12 @@ static void run_marker_clear(void) {
     if (g_marker_path[0]) plat_file_delete(g_marker_path);
 }
 
+// What every exit runs (plat_exit_hook). The room first: its other members are told at once.
+static void exit_hook(void) {
+    coop_addon_exit();
+    run_marker_clear();
+}
+
 // state: "", "freeze" or "freeze recovered". Written whole or not at all (a hard reset right after must not leave a
 // cut file); if the process began to exit meanwhile, the marker goes again.
 static void run_marker_write(const char *state) {
@@ -1336,7 +1343,7 @@ int main(int argc, char **argv) {
     if (cfg.shot && !cfg.seconds) return usage(argv[0]);
     if (cfg.seconds && mode) return usage(argv[0]);
     log_open(!mode);
-    plat_exit_hook(run_marker_clear);
+    plat_exit_hook(exit_hook);
     if (!mode) run_marker_check();   // after log_open: the logs have moved, xcx.1.log is the run before
     test_hooks_init();   // after the settings and the log: whether any test key is set (test_hooks.h)
     if (TEST_HOOKS_ON() && test_key_set("XCX_TEST_CREATOR_LAYOUT")) creator_layout_want(1);   // docs/creator-layout.md
@@ -1344,7 +1351,9 @@ int main(int argc, char **argv) {
         profile_fallback(&cfg);
         cfg.boot = cfg.seconds > 0;   // --seconds starts the game like --boot, with its checkpoints
         if (!cfg.shot && !cfg.seconds) rt_mods_start();
+        coop_addon_init();   // after the mods (an add-on a mod registered keeps the place), before the Online mode applies
         rt_boot();
+        coop_addon_close();   // a guest that returns; every other end of the run leaves in exit_hook
         rt_mods_shutdown();
         run_marker_clear();
         return 0;

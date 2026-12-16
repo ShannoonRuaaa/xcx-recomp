@@ -18,6 +18,12 @@ Streamlined does two things:
 - **The loot doesn't wait for the notices.** The window comes after that same second whether the fight brought notices or
   not.
 
+![EXP and Class EXP shown beside the party's name cards just after a kill.](images/battle-results-streamlined.webp)
+*Streamlined: EXP and Class EXP by the name cards, a second after the kill*
+
+![The Battle Spoils window covering the name cards at the same moment.](images/battle-results-original.webp)
+*Original: the Battle Spoils window over them at the same moment*
+
 An unknown word means Original. The setting applies at once. It needs game version 2.0.0: on another version the row stays
 in the menu, grayed out with "Needs game version 2.0.0.". Also with Streamlined:
 

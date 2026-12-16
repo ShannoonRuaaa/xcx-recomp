@@ -11,6 +11,12 @@ While you are in a squad, squad tasks run back to back on the real clock, throug
 - Leaving the squad ends the running task. Going back to the title or loading a save stops ours with the world,
   without a word to the game's task manager; the next join starts a new task. With Online mode Off none of this runs.
 
+![The Navigation Panel's Squad Tasks tab with a task running.](../images/sim-online-task-underway.webp)
+*Squad tasks underway*
+
+![The Squad Tasks tab after all targets are cleared.](../images/sim-online-task-complete.webp)
+*Squad tasks complete*
+
 ## Where the tasks come from
 
 The targets, their counts and the time limit come from the game's squad mission tables, a row picked from the rows

@@ -44,6 +44,9 @@ it runs, and shows "Preparing shaders: N%" in the top left corner. Not current m
 whose answers differ), or the cache's translations are gone (of up to 64 records sampled across the list, first and
 last included, half or more without their stored inputs in the cache's `in/` folder).
 
+![The game with the Preparing shaders percentage in the top left corner.](images/shaders-corner.webp)
+*Preparing shaders while playing*
+
 - The pass may run one translator process per thread on top of the ones play uses, so the game's own translations never
   wait behind it. On Linux those processes are the pass's own, at nice 4; on Windows, where they would run at the same
   priority anyway, play and the pass share all of them, so none is restarted to change hands. On Windows the threads run
@@ -70,6 +73,9 @@ The F1 menu's Advanced tab, under Shaders and pipelines, has both settings and t
   and keys, the record of what play met and the prepared list are deleted. The seed stays, so with
   `shader_prepare = 1` the shaders are then prepared again. In the shader cache folder only the file kinds the cache
   writes are deleted, so other files there stay; a cache folder that is the game's own folder is left alone.
+
+![The Advanced tab's Prepare shaders now button while the pass runs.](images/shaders-menu.webp)
+*Prepare shaders now, running*
 
 ## Cost
 

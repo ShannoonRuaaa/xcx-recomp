@@ -17,6 +17,9 @@ over real weeks, shown in the game's own Player List, with an hourly squad task 
 mode row decides who serves each Online option, so a co-op add-on can take over any of them. More parts follow,
 each with its own pages.
 
+![The game's squad screen with the squad choices.](../images/sim-online-squad.webp)
+*The squad screen*
+
 ## Pages
 
 | Page | For | What it covers |
@@ -29,6 +32,8 @@ each with its own pages.
 | [wire.md](wire.md) | co-op authors, reviewers | the co-op datagram: its 16-byte header, splitting a message over datagrams and joining it |
 | [hub.md](hub.md) | co-op authors, reviewers | the co-op hub: a room's seats, what it forwards and drops, its control messages |
 | [transport.md](transport.md) | co-op authors, reviewers | the co-op transport: joining a room, messages, the packet budget, its threads, the `loopback` backend |
+| [session.md](session.md) | co-op authors, reviewers | the co-op session and roster: members, peer ids and game stations, the owner, generations, what is told and in what order |
+| [addon.md](addon.md) | co-op authors, reviewers | the built-in co-op add-on: its settings, a room from the Create and Join cards or from the settings, what the screens and the log are told |
 | [design.md](design.md) | everyone | how simulated online hooks the game, who owns each Online option, what is code |
 | [hooks.md](hooks.md) | reviewers, contributors | every patch site, what it replaces and why |
 | [saves.md](saves.md) | everyone | what is written where, and why a save stays safe |

@@ -316,7 +316,7 @@ So the two never step on each other:
 | The routing table | `runtime/online_route.c` (the table, `online_addon_register`, `online_addon`, `online_coop_available`), `runtime/sim_online.c` (`online_owners_init`, `online_session`, `online_ext_session`, `online_ext_on`), the `OnlineAddon` struct and the `OPT_*` / `OWN_*` / `SESSION_*` enums in `runtime/host.h` | shared: changed together |
 | The overlap check | `tests/sim_online_hooks_test.py` | simulated online; reads co-op's catalog |
 | Native screen hooks (#419-#422) | their pull requests' files | co-op |
-| Co-op's add-on | its own folder, its native provider and Lua mod | co-op |
+| Co-op's add-on | `runtime/coop_addon.c` ([addon.md](addon.md)) and the layers under it, `runtime/coop_*.c` | co-op |
 
 Before changing the other side's files, ask first. That goes for:
 - adding an option to the table (both sides read the enum);

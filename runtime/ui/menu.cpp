@@ -726,6 +726,7 @@ static void tab_display(float scale) {
     static const UiTextId present[] = {UI_MENU_PRESENT_MAILBOX, UI_MENU_PRESENT_VSYNC, UI_MENU_PRESENT_IMMEDIATE};
     opt_choice("XCX_VK_PRESENT", UI_MENU_PRESENT, present, 3, UI_MENU_PRESENT_DESC, present_note());
     row_fps_limit();   // under Presentation: VSync and the limit decide the frame rate together
+    opt_toggle("XCX_FRAME_QUEUE", UI_MENU_FRAME_QUEUE, UI_MENU_FRAME_QUEUE_DESC);
     static const UiTextId cut[] = {UI_MENU_CUTSCENE_30, UI_MENU_CUTSCENE_MIXED, UI_MENU_CUTSCENE_LIMIT};
     opt_choice("XCX_CUTSCENE_30", UI_MENU_CUTSCENE_FPS, cut, 3, UI_MENU_CUTSCENE_FPS_DESC);
     row_gpu();
@@ -993,10 +994,12 @@ static void tab_game(float scale) {
     opt_end();
 }
 
-// Sound: the volume, the voices' language and when a fight changes the music.
+// Sound: the volume, the speaker setup (stereo or 5.1), the voices' language and when a fight changes the music.
 static void tab_sound(float scale) {
     opt_begin("##sound", scale);
     opt_slider("XCX_VOLUME", UI_MENU_VOLUME, 0, 100, UI_MENU_VOLUME_DESC, 5, "%.0f %%");
+    static const UiTextId speakers[] = {UI_MENU_SPEAKER_STEREO, UI_MENU_SPEAKER_51, UI_MENU_AUTO};
+    opt_choice("XCX_SPEAKER_SETUP", UI_MENU_SPEAKER_SETUP, speakers, 3, UI_MENU_SPEAKER_SETUP_DESC);
     static const UiTextId voice[] = {UI_MENU_GAME_LANG_AUTO, UI_MENU_VOICE_JA, UI_MENU_VOICE_EN};
     opt_choice("XCX_VOICE_LANG", UI_MENU_VOICE_LANG, voice, 3, UI_MENU_VOICE_LANG_DESC);
     if (!rt_battle_music_available()) opt_disable_next(UI_MENU_NEEDS_GAME_200);
@@ -1889,6 +1892,7 @@ static void tab_advanced(float scale) {
     bool ask_clear = shader_buttons();
 
     opt_group(UI_MENU_GROUP_TEXMEM);
+    opt_toggle("XCX_LOW_MEMORY", UI_MENU_LOW_MEMORY, UI_MENU_LOW_MEMORY_DESC);
     static const UiTextId astc[] = {UI_MENU_ASTC_AUTO, UI_MENU_ASTC_GPU, UI_MENU_ASTC_NATIVE, UI_MENU_ASTC_CPU};
     opt_choice("XCX_ASTC", UI_MENU_ASTC, astc, 4, UI_MENU_ASTC_DESC);
     static const UiTextId mem[] = {UI_MENU_MEMORY_AUTO, UI_MENU_MEMORY_IMPORT, UI_MENU_MEMORY_MIRROR,
@@ -1976,6 +1980,25 @@ static void tab_advanced(float scale) {
 static const UiTextId kTabNames[TAB_COUNT] = {UI_MENU_TAB_DISPLAY, UI_MENU_TAB_GRAPHICS, UI_MENU_TAB_GAME,
                                               UI_MENU_TAB_SOUND, UI_MENU_TAB_CONTROLS, UI_MENU_TAB_ADVANCED,
                                               UI_MENU_TAB_MODS, UI_MENU_TAB_CREDITS, UI_MENU_TAB_CHEATS};
+
+// The tabs in the order the bar shows them: the enum's order, except that Credits is always last, after the Cheats tab,
+// which shows only while cheats are on. Fills order and returns how many tabs show.
+static int tab_order(int order[TAB_COUNT]) {
+    int n = 0;
+    for (int k = 0; k < TAB_COUNT; k++)
+        if (k != TAB_CREDITS && k != TAB_CHEATS) order[n++] = k;
+    if (cfg_bool("XCX_CHEATS")) order[n++] = TAB_CHEATS;
+    order[n++] = TAB_CREDITS;
+    return n;
+}
+
+// The position of tab in the list tab_order filled; -1 when that tab doesn't show.
+static int tab_position(const int *order, int tabs, int tab) {
+    for (int i = 0; i < tabs; i++)
+        if (order[i] == tab) return i;
+    return -1;
+}
+
 static int g_tab;               // the tab shown
 static uint64_t g_registered_epoch;
 static char g_registered_owner[65];
@@ -1989,6 +2012,7 @@ static int g_focus_page = -1;   // this tab's first row takes the cursor once it
 static PlatMutex text_lock = PLAT_MUTEX_INIT;
 static char g_text_buf[(KB_LIMIT + 1) * 3], g_text_prompt[0x101 * 3];
 static int g_text_max, g_text_min, g_text_digits, g_text_focus, g_text_answer, g_text_frames;
+static uint64_t g_text_test_at;   // XCX_SWKBD_TEST_WAIT: text_test answers no sooner than this plat_now_ms
 static uint32_t g_text_disabled;
 static int g_text_row, g_text_col, g_text_upper, g_text_shift, g_text_once, g_text_edit, g_text_select_initial;
 static int g_text_pad_ready, g_text_repeat_dir = -1;
@@ -2013,6 +2037,9 @@ extern "C" void menu_text_begin(const char *prompt, const char *initial, int max
     snprintf(g_text_buf, sizeof g_text_buf, "%s", initial);
     g_text_max = max_len, g_text_min = min_len, g_text_disabled = disabled, g_text_digits = digits_only;
     g_text_focus = 1, g_text_answer = g_text_frames = 0;
+    const char *wait = cfg_get("XCX_SWKBD_TEST_WAIT");
+    long wait_s = wait ? strtol(wait, NULL, 10) : 0;   // 0 to 600, as swkbd_win.c reads it
+    g_text_test_at = plat_now_ms() + (uint64_t)(wait_s > 0 ? (wait_s < 600 ? wait_s : 600) : 0) * 1000;
     g_text_row = 1, g_text_col = g_text_upper = g_text_shift = g_text_once = g_text_edit = 0;
     g_text_pad_ready = 0;
     g_text_select_initial = 1;
@@ -2247,17 +2274,19 @@ static int text_grid(float scale, bool short_text) {
 }
 
 // Test hook XCX_SWKBD_TEST=ok|cancel|type:<text>: OK or Cancel 30 frames into the entry; type: types <text> at frame
-// 20 (over the selected starting text) and presses OK at frame 40. The frame that answers goes to XCX_MENU_TEST_DIR as
+// 20 (over the selected starting text) and presses OK at frame 40. With XCX_SWKBD_TEST_WAIT=<seconds> the answer also
+// waits until that long after the entry opened. The frame that answers goes to XCX_MENU_TEST_DIR as
 // swkbd-test-<frame>.png. Returns the answer as text_pad does.
 static int text_test(ImGuiIO &io) {
     const char *t = cfg_get("XCX_SWKBD_TEST");
     if (!t) return 0;
     int f = ++g_text_frames;
+    int due = plat_now_ms() >= g_text_test_at;
     if (!strncmp(t, "type:", 5)) {
         if (f == 20) io.AddInputCharactersUTF8(t + 5);
-        return f >= 40;
+        return f >= 40 && due;
     }
-    return f < 30 ? 0 : !strcmp(t, "cancel") ? -1 : 1;
+    return f < 30 || !due ? 0 : !strcmp(t, "cancel") ? -1 : 1;
 }
 
 // The text entry's window; returns this frame's answer (1 OK, -1 Cancel, 0 none). pad: text_pad's answer.
@@ -2318,15 +2347,18 @@ static void layout_menu(uint32_t w, uint32_t h, float scale) {
              : ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_E, false) ? 1
              : ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false) ? -1
                                                                                                          : 0;
-    int tabs = cfg_bool("XCX_CHEATS") ? TAB_COUNT : TAB_CHEATS;   // the Cheats tab is last and shows while cheats are on
-    if (g_tab >= tabs) g_tab_request = TAB_GAME;   // cheats turned off on their own tab: back to the switch
-    if (step) g_tab_request = (g_tab + step + tabs) % tabs;
+    int order[TAB_COUNT];
+    int tabs = tab_order(order);
+    int pos = tab_position(order, tabs, g_tab);
+    if (pos < 0) g_tab_request = TAB_GAME;   // the open tab went away (cheats turned off on their own tab): back to the switch
+    else if (step) g_tab_request = order[(pos + step + tabs) % tabs];
     if (g_tab_request >= 0) g_focus_page = g_tab_request;   // the new page's first row takes the cursor
 
     const ImGuiStyle &st = ImGui::GetStyle();
     float bottom = ImGui::GetFrameHeight() + st.ItemSpacing.y * 2;
     if (ImGui::BeginTabBar("##tabs", ImGuiTabBarFlags_NoTabListScrollingButtons)) {
-        for (int k = 0; k < tabs; k++) {
+        for (int i = 0; i < tabs; i++) {
+            int k = order[i];
             char label[128];
             snprintf(label, sizeof label, "  %s  ###tab%d", menu_text(kTabNames[k]), k);   // the id stays per language
             if (!ImGui::BeginTabItem(label, nullptr, g_tab_request == k ? ImGuiTabItemFlags_SetSelected : 0)) continue;
@@ -3576,7 +3608,8 @@ static void plan_frame(uint64_t frame) {
         case 'F': {   // focus <XCX_KEY>: the cursor on that row, scrolled into view (its description shows). The open tab
                       // first; a row it doesn't have is looked for on the next tabs in turn, so a plan written before a
                       // row moved to another tab still finds it
-            int tabs = cfg_bool("XCX_CHEATS") ? TAB_COUNT : TAB_CHEATS;
+            int order[TAB_COUNT];
+            int tabs = tab_order(order);
             if (!g_plan.ftries) {
                 g_plan.ftries = 1;
             } else if (!opt_focus_pending()) {   // drawn: the row has the cursor
@@ -3586,7 +3619,7 @@ static void plan_frame(uint64_t frame) {
                 g_plan.ftries = 0;
                 return;
             } else if (g_plan.ftries < tabs) {
-                g_tab_request = (g_tab + 1) % tabs;
+                g_tab_request = order[(tab_position(order, tabs, g_tab) + 1) % tabs];
                 g_plan.ftries++;
             } else {
                 rt_log("menu: test step %d/%d: focus %s: no tab has that row", plan_num(), g_plan.total, c.text);

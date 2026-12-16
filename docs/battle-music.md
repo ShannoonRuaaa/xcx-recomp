@@ -10,6 +10,9 @@ version 2.0.0.".
 |---|---|---|---|
 | Battle music | `battle_music` | `original`, `big_fights` (*Big fights only*) | `original` (*Original*) |
 
+![The Battle music row in the F1 menu's Sound tab.](images/battle-music-row.webp)
+*Battle music row*
+
 An unknown word means Original. A change takes effect the next time the music changes layers: when a fight starts,
 when its rank rises, when its fight-start track times out (28 seconds in), or when an event's music comes and goes. So a
 change in the first 28 seconds of an ordinary fight takes effect in that fight (to *Big fights only*, the field's music

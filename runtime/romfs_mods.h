@@ -43,8 +43,8 @@ void romfs_mods_load_started(void);
 int romfs_mods_enabled(char (*ids)[65], int cap);
 // Whether the enabled mod id is left out, as the last rebuild of the file map decided: for its mod.json's requires
 // (mod_requires_unmet's answer: 1 with the missing names in why, 2 for a requires that is not a list of names), or
-// ROMFS_MOD_NUMBERED for a number it gives something it adds (mod_strict_refused; the file and the fix in why); 0
-// loaded. A mod that rebuild did not look at is asked now.
+// ROMFS_MOD_NUMBERED for something it adds by number or by a key written by hand (mod_strict_refused; the file and the
+// fix in why); 0 loaded. A mod that rebuild did not look at is asked now.
 #define ROMFS_MOD_NUMBERED 3
 #define ROMFS_MOD_WHY 600   // room for the longest why
 int romfs_mods_unmet(const char *id, char *why, size_t cap);

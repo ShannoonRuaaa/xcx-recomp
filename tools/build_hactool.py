@@ -10,6 +10,7 @@ toolchain/hactool/hactool (unicode.patch only adds a Windows manifest, under EXE
 """
 
 import argparse
+import hashlib
 import os
 import shutil
 import subprocess
@@ -27,6 +28,15 @@ CONFIG_MK = ('CC = gcc\nEXEEXT = .exe\nCFLAGS = -O2 -Wall -Wextra -pedantic -std
              'LDFLAGS = -lmbedtls -lmbedx509 -lmbedcrypto -static\n') if WIN else \
             ('CC = cc\nEXEEXT =\nCFLAGS = -O2 -Wall -Wextra -pedantic -std=gnu11\n'
              'LDFLAGS = -lmbedtls -lmbedx509 -lmbedcrypto\n')
+
+
+def identity():
+    """sha256 over what the build reads besides the compiler: this script (the commit and config.mk) and the patches.
+    tools/make_release_linux.py and the PR checks' caches reuse a hactool built from the same identity."""
+    h = hashlib.sha256()
+    for f in [Path(__file__).resolve(), *PATCHES]:
+        h.update(f'{f.name}\0{hashlib.sha256(f.read_bytes()).hexdigest()}\n'.encode())
+    return h.hexdigest()
 
 
 def git(src, *args):

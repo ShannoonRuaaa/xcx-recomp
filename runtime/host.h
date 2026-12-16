@@ -269,6 +269,7 @@ void kern_hang_dump(void);                                 // XCX_HANG_DUMP: eve
 int kern_freeze_dump(void (*out)(const char *line));        // the freeze report's guest threads; 0: lock held
 void rt_freeze_report(unsigned secs);                       // main.c: crash.txt of kind freeze, game left running
 void rt_freeze_recovered(unsigned secs);                    // main.c: frames came back after a freeze report
+void rt_freeze_watch_hold(int on);                         // boot.c: 1/0 around a wait for the player (not a freeze)
 uint32_t kern_handle_new(int kind, void *obj);             // kind: KERN_SESSION or KERN_TMEM (ipc.c)
 void *kern_handle_get(uint32_t h, int kind);
 void kern_handle_close(uint32_t h);                        // CloseHandle from the host side, any thread; fatal on a
@@ -284,6 +285,7 @@ uint64_t kern_now_ns(void);
 int oe_suspended(void);              // ov_system.c: the game is out of focus (suspended, as under the console's HOME menu)
 uint64_t oe_clock_ns(void);          // ov_system.c: kern_now_ns less the time spent out of focus
 void audio_out_suspend(int on);      // ov_audio_out.c: pause every started AudioOut stream while out of focus
+int audio_out_device_channels(void);   // ov_audio_out.c: 2 or 6, what the output device reports (speaker_setup)
 extern uint64_t rt_guest_start_ns;   // kern_now_ns when the guest started (boot.c), 0 before
 typedef struct { uint64_t svcs, threads, host_calls; } RtStats;
 RtStats rt_stats(void);                                    // host_calls: hostfn_calls()

@@ -2,11 +2,13 @@
 
 AMD ships FSR 4 for Vulkan only as a Windows DLL. fsr4up-vk (MIT, https://github.com/auz466/fsr4up-vk) implements the
 same FidelityFX API natively on Linux; it embeds the SPIR-V shaders and network initializers it reads, as data, out
-of AMD's signed amd_fidelityfx_upscaler_vk.dll (FidelityFX SDK 2.4.0, MIT). The release carries neither: the setup
-downloads the DLL and fsr4up-vk's source archive, both pinned, and build() makes the library with the setup's own
-tools, the way fsr4up-vk's CMakeLists.txt builds it (the release has no CMake):
+of AMD's signed amd_fidelityfx_upscaler_vk.dll (FidelityFX SDK 2.4.0, MIT). fsr4up-vk's source is in this
+repository and the Linux release (third_party/fsr4up-vk, FSR4UP_DIR), unmodified at FSR4UP_COMMIT; the setup downloads
+AMD's DLL (pinned), and build() makes the library with the setup's own tools, the way fsr4up-vk's CMakeLists.txt builds
+it (the release has no CMake):
 
-1. the source archive is unpacked into an empty folder of its own (regular files and folders only, relative names);
+1. the source folder is copied into an empty folder of its own (regular files and folders only), and the copy must
+   hash to FSR4UP_TREE_SHA256;
 2. its tools/setup.py runs in the setup's Python with -I: it reads the DLL as data, checks every blob it takes against
    the SHA-256 in its data/model.json, and writes the pack the library embeds (assets.bin, by src/assets.S) and its
    index (assets_gen.h). Nothing in the DLL runs, and nothing touches the network;
@@ -24,16 +26,25 @@ import re
 import shutil
 import struct
 import subprocess
-import tarfile
 import time
 from pathlib import Path, PurePosixPath
 
+# https://github.com/auz466/fsr4up-vk at this commit, whose source archive (SHA-256
+# 90680d69bcc1da10c876732f5af6c573e7df280cc52a43030de07c2293e4c480) unpacks to the files of FSR4UP_DIR byte for byte.
+# .gitattributes keeps Git from changing those bytes (-text). To move to another fsr4up-vk commit, all three steps:
+# 1. Replace the folder with the files of the new commit's archive (its top folder left out) and add them with
+#    `git add -f`; `git status --ignored third_party/fsr4up-vk` must then list nothing, since the root and the
+#    vendored .gitignore (*.dll, *.so, build/, ...) would otherwise leave a matching upstream file out.
+# 2. Put that archive in toolchain/release-dl as <commit>.tar.gz (the last part of its URL) and run
+#    tests/installer_fsr4up_test.py: test_the_folder_is_the_upstream_archive must run and pass, not skip. It is the
+#    only check that ties the folder to upstream; CI has no archive and skips it.
+# 3. Update FSR4UP_COMMIT, FSR4UP_TREE_SHA256 (tree_sha256 of the folder) and fsr4up-vk's row in
+#    THIRD_PARTY_NOTICES.md.
 FSR4UP_COMMIT = 'bef010431d775de1d07e1145d387798ecf84c47b'
-FSR4UP_URL = f'https://github.com/auz466/fsr4up-vk/archive/{FSR4UP_COMMIT}.tar.gz'
-FSR4UP_SHA256 = '90680d69bcc1da10c876732f5af6c573e7df280cc52a43030de07c2293e4c480'
-FSR4UP_SIZE = 118568
+FSR4UP_DIR = PurePosixPath('third_party/fsr4up-vk')   # under the repository's or the release's root
+FSR4UP_TREE_SHA256 = 'da742758128793c3b6a569c9c762ad874512122637acfbbe89c209563665ec17'   # tree_sha256 of FSR4UP_DIR
 FSR4UP_SO = 'amd_fidelityfx_upscaler_vk.so'
-# fsr4up-vk's own licence and its notices for the AMD code and data it carries, under work/src after build()
+# fsr4up-vk's own licence and its notices for the AMD code and data it carries, in FSR4UP_DIR and under work/src
 LICENSE_FILES = ('LICENSE', 'THIRD_PARTY_NOTICES.md')
 
 # The library's API, and the dynamic libraries it may need: glibc's alone (the C++ runtime is linked in)
@@ -42,7 +53,6 @@ NEEDED_OK = frozenset({'libc.so.6', 'libm.so.6', 'libdl.so.2', 'libpthread.so.0'
 # The whole build (setup.py, compile, link) took about 10 s on a Ryzen 5 7600X. The limit is for a hung tool, not a
 # slow PC.
 STEP_TIMEOUT = 30 * 60
-TOP = f'fsr4up-vk-{FSR4UP_COMMIT}'   # the archive's one top folder
 # clang's words for a header it cannot find: here, a sysroot made for the game alone (tools/make_release_linux.py
 # used_sysroot_files keeps the headers a game build reads, and the C++ ones this build needs on top)
 MISSING_HEADER = re.compile(r"fatal error: '([^']+)' file not found")
@@ -56,30 +66,28 @@ def sha256(path):
     return h.hexdigest()
 
 
-def unpack(archive, dest):
-    """The archive's files under dest, its top folder (TOP) left out. Only regular files and folders with relative
-    names that stay inside dest are taken; anything else (links, devices, absolute names, '..') fails the build."""
+def tree_sha256(folder):
+    """One hash of a folder's files: SHA-256 over a sorted line per file, its relative name (with /) and its own
+    SHA-256. Folders count only through their files. A name that is not UTF-8 (Linux keeps its bytes as surrogate
+    escapes) is hashed as those bytes: it then makes the hash differ, an OSError in build(), not a crash here."""
+    folder = Path(folder)
+    lines = sorted(f'{p.relative_to(folder).as_posix()}\0{sha256(p)}\n' for p in folder.rglob('*') if p.is_file())
+    return hashlib.sha256(''.join(lines).encode('utf-8', 'surrogateescape')).hexdigest()
+
+
+def copy_source(src, dest):
+    """src's files and folders under dest, which must not exist. Anything else (a link, a device) fails the build:
+    the source is plain files in the repository and in the release."""
     dest.mkdir(parents=True)
-    try:
-        with tarfile.open(archive, 'r:gz') as tar:
-            for m in tar:
-                name = PurePosixPath(m.name)
-                if name.is_absolute() or '..' in name.parts or name.parts[:1] != (TOP,):
-                    raise OSError(f'unexpected member {m.name!r} in the fsr4up-vk archive')
-                rel = name.parts[1:]
-                if not rel:
-                    continue
-                target = dest.joinpath(*rel)
-                if m.isdir():
-                    target.mkdir(parents=True, exist_ok=True)
-                elif m.isfile():
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    with tar.extractfile(m) as src, open(target, 'wb') as out:
-                        shutil.copyfileobj(src, out)
-                else:
-                    raise OSError(f'unexpected member {m.name!r} (type {m.type!r}) in the fsr4up-vk archive')
-    except (tarfile.TarError, EOFError) as e:
-        raise OSError(f'the fsr4up-vk archive is damaged: {e}') from None
+    for p in sorted(Path(src).rglob('*')):
+        target = dest / p.relative_to(src)
+        if p.is_symlink() or not (p.is_dir() or p.is_file()):
+            raise OSError(f'unexpected entry {p} in the fsr4up-vk source')
+        if p.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(p, target)
 
 
 def run(cmd, log, cwd):
@@ -134,27 +142,30 @@ def elf_dynamic(path):
     return needed, exported
 
 
-def build(dll, src_archive, work, out_dir, *, cxx, sysroot, vk_include, python, log):
-    """out_dir/FSR4UP_SO built from AMD's upscaler DLL and fsr4up-vk's source archive (FSR4UP_URL), with the setup's
+def build(dll, src_dir, work, out_dir, *, cxx, sysroot, vk_include, python, log):
+    """out_dir/FSR4UP_SO built from AMD's upscaler DLL and fsr4up-vk's source folder (FSR4UP_DIR), with the setup's
     clang++ (cxx; clang's own lld and llvm-strip beside it), sysroot, Vulkan headers (vk_include, the folder holding
     vulkan/) and Python. work is emptied and used for the sources and objects; nothing else is written outside it but
     the library in out_dir. Raises OSError with a short reason on any failure. Returns the library's path."""
-    dll, src_archive, work, out_dir = Path(dll), Path(src_archive), Path(work), Path(out_dir)
+    dll, src_dir, work, out_dir = Path(dll), Path(src_dir), Path(work), Path(out_dir)
     cxx, sysroot, vk_include, python = Path(cxx), Path(sysroot), Path(vk_include), Path(python)
     t0 = time.monotonic()
-    for p, what in ((dll, 'the AMD upscaler DLL'), (src_archive, 'the fsr4up-vk archive'), (cxx, 'clang++'),
+    for p, what in ((dll, 'the AMD upscaler DLL'), (src_dir / 'src' / 'fsr4up.cpp', 'the fsr4up-vk source'),
+                    (cxx, 'clang++'),
                     (sysroot, 'the sysroot'), (vk_include / 'vulkan' / 'vulkan.h', 'the Vulkan headers'),
                     (python, 'Python')):
         if not p.exists():
             raise OSError(f'{what} is missing ({p})')
-    if sha256(src_archive) != FSR4UP_SHA256:
-        raise OSError(f'{src_archive} is not fsr4up-vk at {FSR4UP_COMMIT[:12]} (SHA-256 differs)')
 
     shutil.rmtree(work, ignore_errors=True)
     if work.exists():
         raise OSError(f'cannot empty {work}')
     src, gen, obj = work / 'src', work / 'gen', work / 'obj'
-    unpack(src_archive, src)
+    # The copy is what gets built and checked: a file changed in the source folder, or in the copy, fails here
+    copy_source(src_dir, src)
+    if tree_sha256(src) != FSR4UP_TREE_SHA256:
+        raise OSError(f'{src_dir} is not fsr4up-vk at {FSR4UP_COMMIT[:12]} (its files differ: a file added, '
+                      'removed or changed; ignored files count too, see git status --ignored)')
     gen.mkdir()
     obj.mkdir()
 

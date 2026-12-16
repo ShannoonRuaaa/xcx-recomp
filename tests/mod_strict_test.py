@@ -38,6 +38,11 @@ def game():
         Table(h('SHP_Prices'), [(h('ID'), 9), (h('Price'), 3), (h('reward'), 2)], [(0x5000 + i, 100, 0) for i in range(4)]),
         Table(h('CHR_EnList'), [(h('ID'), 9), (h('ZoneID'), 1)], [(0x6000 + i, 2) for i in range(10)], base=0),
         Table(REWARDS, [(h('ID'), 9), (h('zone'), 1), (0x91C93FAD, 2)], [(0x7000 + i, 2, 1 + i) for i in range(4)]),
+        Table(h('FLD_SePopList'), [(h('ID'), 9), (h('name'), 7), (h('a'), 2)], [(h('SE_1'), b'SE_1', 1)]),
+        Table(h('npc_union'), [(h('ID'), 9), (h('unionID'), 7)], [(h('uni0001'), b'uni0001')]),
+        Table(h('MNU_GuestNpc'), [(h('ID'), 9), (h('a'), 2)], [(h('look'), 1)]),
+        Table(h('FLD_FormationList'), [(h('ID'), 9), (h('a'), 2)], [(0, 1), (0, 2), (h('l'), 3)]),   # keys repeat
+        Table(0x06FBB0CF, [(h('ID'), 9), (h('a'), 2)], [(0x8000 + i, i) for i in range(5)]),   # beside the locations
         Table(LOCATIONS, [(h('ID'), 9), (h('name'), 7), (0x9759C6FA, 2)],
               [(h('FLD_ZONE01_%02d' % r), b'FLD_ZONE01_%02d' % r, r) for r in range(1, 6)]),
     ]
@@ -45,8 +50,8 @@ def game():
 
 GAME_LABELS = [b'FLD_ZONE01_%02d' % r for r in range(1, 6)]
 LOC_FIX = 'write "@label:<name>" and declare the row of that name in mod.json\'s "rows"'
-ROW_FIX = ('give the row "$name": "<name>" and "@label:<name>" as its ID and name, and declare that name in mod.json\'s '
-           '"rows"')
+ROW_FIX = ('give the row "$name": "<name>" and "@label:<name>" as its name, leave its key out, and '
+           'declare that name in mod.json\'s "rows"')
 
 
 def text():
@@ -199,13 +204,15 @@ class ModStrict(unittest.TestCase):
 
     def test_a_names_only_region_mod_loads_without_reading_the_game(self):
         reads = self.loads({
-            'bdat/common/FLD_FieldNameList.json': patch({'$name': 'isle', 'ID': 'isle', 'name': '@row:name', 'zoneNo': 1501,
+            'bdat/common/FLD_FieldNameList.json': patch({'$name': 'isle', 'name': '@row:name', 'zoneNo': 1501,
                                                          'nameCondition': '@row:cond', 'flg': '@flag:seen'}),
-            'bdat/common/FLD_WeatherRefer.json': patch({'ID': 'isle_w', 'zoneID': '@region:isle'}),
+            'bdat/common/FLD_WeatherRefer.json': patch({'$key': 'weather', 'zoneID': '@region:isle'},
+                                                       {'ID': 'm/sound', 'zoneID': '@region:isle'},
+                                                       {'$of': 'other/weather', 'zoneID': '@region:isle'}),
             'bdat/common/SEG_TerminalZone-isle.json': dict(REGION, rows=[
                 {'$name': 'hex/1', 'ID': 'h1', 'flg_open': '@flag:hex', '<5BF33ED8>': 0, '<70BAC821>': 0},
                 {'ID': 'h2', 'flg_open': 0, '<5BF33ED8>': 0, '<70BAC821>': 0}]),
-            'bdat/us/common_ms/F05B0D47.json': patch({'$name': 'name', '<8C7DD24D>': 'isle_name', 'name': 'Isle'}),
+            'bdat/us/common_ms/F05B0D47.json': patch({'$name': 'name', 'name': 'Isle'}),
             'zone/zone0001/isle.json': {'runs': [[1, 2, 3, '@region:isle'], [1, 9, 1, 19]]},
             'gimmick/1501/arrangement_enemypopdata/e.json': {'groups': [{'enemies': [['@row:en', 100]]}]},
         }, {'id': 'm', 'regions': [{'name': 'isle'}]})
@@ -228,8 +235,8 @@ class ModStrict(unittest.TestCase):
 
     def test_numbers_of_the_games_things_in_the_same_columns(self):
         self.loads({
-            'bdat/common/FLD_WeatherRefer.json': patch({'ID': 'a', 'zoneID': 2}, {'ID': 'b', 'zoneID': 80},
-                                                       {'ID': 'c', 'zoneID': 100}, {'ID': 'd', 'zoneID': 1501}),
+            'bdat/common/FLD_WeatherRefer.json': patch({'$key': 'a', 'zoneID': 2}, {'$key': 'b', 'zoneID': 80},
+                                                       {'$key': 'c', 'zoneID': 100}, {'$key': 'd', 'zoneID': 1501}),
             'bdat/common/FLD_FieldNameList.json': patch({'$id': 2, 'nameCondition': 21, 'name': 30, 'flg': 6145},
                                                         {'$id': 3, 'flg': 0xFFFF}),
             'bdat/common/FnetVeinList.json': patch({'$id': 109, '<3791D641>': 108}),
@@ -242,6 +249,87 @@ class ModStrict(unittest.TestCase):
             'gimmick/1501/arrangement_enemypopdata/e.json': {'groups': [{'enemies': [[9, 100]]}]},
             'zone/zone0001/cells.json': {'runs': [[1, 2, 3, 19], [1, 2, 3, 100]]},
         })
+
+    # ---- keys written by hand
+
+    WEATHER = 'bdat/common/FLD_WeatherRefer.json'
+
+    def test_a_key_written_by_hand(self):
+        at = 'romfs/' + self.WEATHER + ': row 0: a key written by hand (%s); '
+        new = 'write "$key": "<name>" instead'
+        for key, shown, fix in (('weather', '"weather"', new), ('<00ABCDEF>', '"<00ABCDEF>"', new), (77, '"77"', new),
+                                ('M/weather', '"M/weather"', new),   # no mod's id has capitals
+                                ('isle/caf\u00e9', '"isle/caf??"', new), ('', '""', new), ('a b/c', '"a b/c"', new),
+                                ('other/w', '"other/w"', new + ', or "$of": "other/w" for a row the mod other adds'),
+                                ('m/', '"m/"', new), ('/w', '"/w"', new), ('a\nb\u00e9', '"a?b??"', new)):
+            self.refused_with({self.WEATHER: patch({'ID': key, 'zoneID': 1})}, at % shown + fix)
+        self.refused_with({self.WEATHER: patch({'zoneID': 1, '<DBEA0DF4>': 'weather'})}, at % '"weather"' + new)
+        # beside a name, also in a text table, whose key column has another name
+        self.refused_with({'bdat/common/FLD_NameCondition.json': patch({'$key': 'x', 'a': 1}, {'$name': 'c', 'ID': 'cond'})},
+                          'romfs/bdat/common/FLD_NameCondition.json: row 1: a key written by hand ("cond"); leave it out, '
+                          'it is made of the row\'s "$name"')
+        # rows others point at need a number, so a "$name"
+        for path, cells in (('us/common_ms/F05B0D47', {'<8C7DD24D>': 'isle', 'name': 'Isle'}),
+                            ('common/FLD_FieldNameList', {'ID': 'isle', 'zoneNo': 1501}),
+                            ('common/FLD_NameCondition', {'ID': 'isle', 'a': 1}),
+                            ('common/06FBB0CF', {'ID': 'isle'})):   # beside the locations
+            self.refused({'bdat/%s.json' % path: patch(cells)},
+                         'a key written by hand ("isle"); write "$name": "<name>" instead')
+
+    def test_the_longest_line_is_whole(self):
+        key = 'x' * 20 + '/' + 'y' * 19
+        _, why, _, _ = self.look({self.WEATHER: patch({'ID': key, 'zoneID': 1})})
+        self.assertTrue(why.endswith('"$of": "%s" for a row the mod %s adds' % (key, 'x' * 20)), why)
+        _, why, _, _ = self.look({self.WEATHER: patch({'ID': key + 'y', 'zoneID': 1})})   # cut: no "$of" to copy
+        self.assertTrue(why.endswith('write "$key": "<name>" instead'), why)
+
+    def test_keys_that_are_fine(self):
+        h = lambda x: mm3(x.encode())
+        self.loads({self.WEATHER: patch({'ID': 'm/weather', 'zoneID': 1},        # the one made of a name
+                                        {'ID': '<%08X>' % 0x4001, 'zoneID': 2},   # the game's rows, edited
+                                        {'ID': 0x4002, 'zoneID': 2}, {'$id': 1, 'ID': 'any', 'zoneID': 1}),
+                    # a label, as text, hash or number, and where any column holds the key's text
+                    'bdat/common/FLD_SePopList.json': patch({'ID': 'SE_2', 'name': 'SE_2'}, {'name': 'SE_3'},
+                                                            {'ID': '<%08X>' % h('SE_4'), 'name': 'SE_4'},
+                                                            {'ID': h('SE_5'), 'name': 'SE_5'}),
+                    'bdat/common/npc_union.json': patch({'ID': 'uni0002', 'unionID': 'uni0002'}),
+                    'bdat/us/common_ms/F05B0D47.json': patch({'<8C7DD24D>': 'Isle', 'name': 'Isle'}),
+                    'bdat/common/MNU_GuestNpc.json': patch({'ID': 'my_look', 'a': 1}),     # found by its key
+                    'bdat/common/FLD_FormationList.json': patch({'ID': 'land', 'a': 1}),   # its keys repeat
+                    'bdat/common/own.json': {'table': 'MyTable', 'schema': [{'name': 'ID', 'type': 9}],
+                                             'rows': [{'ID': 'mine'}]}})
+        self.loads({self.WEATHER: patch({'ID': 'isle-mod/weather', 'zoneID': 1})}, '{"id": "isle-mod"}')
+        self.refused({self.WEATHER: patch({'ID': 'm/weather', 'zoneID': 1})}, 'a key written by hand',
+                     manifest='{"id": "isle-mod"}')
+        # a mod.json that can't be read: no id to tell its keys by
+        self.assertFalse(self.look({self.WEATHER: patch({'ID': 'weather', 'zoneID': 1})}, '{')[0])
+
+    def test_a_key_of_another_label(self):
+        self.refused_with({'bdat/common/FLD_SePopList.json': patch({'ID': 'mine', 'name': 'SE_2'})},
+                          'romfs/bdat/common/FLD_SePopList.json: row 0: a key written by hand ("mine"); leave it out, it is '
+                          "made of the row's name")
+        self.refused({'bdat/common/npc_union.json': patch({'ID': 'mine', 'unionID': 'uni0002'})},
+                     "leave it out, it is made of the row's unionID")
+        self.refused({'bdat/common/FLD_SePopList.json': patch({'ID': 'mine', 'name': '', 'a': 4})},
+                     'give the row its "name" instead')
+        self.refused({'bdat/common/FLD_SePopList.json': patch({'ID': 'isle/se', 'a': 4})},   # no label to make one of
+                     'give the row its "name" instead, the key is made of it, or "$of": "isle/se" for a row the mod isle adds')
+        # a column given twice: the last one is the row's
+        twice = '{"patch": true, "rows": [{"ID": "mine", "name": "mine", "name": "SE_2"}]}'
+        self.refused({'bdat/common/FLD_SePopList.json': twice}, "leave it out, it is made of the row's name")
+        # the label of another row of the file: that row, edited
+        self.loads({'bdat/common/FLD_SePopList.json': patch({'name': 'SE_9', 'a': 1}, {'ID': 'SE_9', 'a': 5})})
+
+    def test_a_file_the_merge_leaves_out_is_the_merges_to_refuse(self):
+        for more in ({'table': 'FLD_WeatherRefer'}, {'schema': [{'name': 'ID', 'type': 9}]}):
+            self.loads({self.WEATHER: dict(patch({'ID': 'weather', 'zoneID': 1}), **more)})
+
+    def test_keys_before_the_games_files_are_mounted(self):
+        bad = {self.WEATHER: patch({'ID': 'weather', 'zoneID': 1})}
+        refused, _, later, _ = self.look(bad, mounted=False)
+        self.assertEqual((refused, later), (False, True))   # asked again
+        ok = {self.WEATHER: patch({'ID': 'm/weather', 'zoneID': 1}, {'$key': 'x', 'zoneID': 1})}
+        self.assertEqual(self.look(ok, mounted=False)[2:], (False, 0))
 
     def test_rows_added_by_number(self):
         self.refused({'bdat/common/FLD_NameCondition.json': patch({'$id': 22, 'a': 1})},
@@ -359,7 +447,8 @@ class ModStrict(unittest.TestCase):
         # a row added by "$name", or by a key the game's table doesn't have
         for row in ({'$name': 'loc/shore', 'ID': 'my_place', 'name': 'my_place'},
                     {'$name': 'loc/shore', 'ID': '@label:loc/shore', 'name': 'my_place'},
-                    {'ID': 'my_place', 'name': 'my_place'}, {'ID': 'my_place'}):
+                    {'ID': 'my_place', 'name': 'my_place'}, {'ID': 'my_place'},
+                    {'$name': 'loc/shore', 'name': 'my_place'}, {'name': 'my_place'}):   # (its key is its label)
             self.refused_with({'bdat/common/FLD_Location.json': patch(row)}, table + '("my_place"); ' + ROW_FIX, rows)
         self.refused_with({'bdat/common/FLD_Location.json': patch({'$id': 2}, {'ID': 'FLD_ZONE01_03'},
                                                                   {'ID': '<12345678>', 'name': 'x'})},
@@ -378,6 +467,9 @@ class ModStrict(unittest.TestCase):
             self.refused_with({path: {'records': [dict(box, label='@label:loc/shore'), dict(box, label=label)]}},
                               'romfs/%s: record 2: a new location with its label written by hand ("%s"); %s'
                               % (path, label, LOC_FIX), rows)
+        # another mod's location changed ("$of") is no new one: what its row may not give is the merge's to say
+        self.loads({'bdat/common/FLD_Location.json': patch({'$of': 'o/k', 'name': 'A place'}, {'$of': 'o/k', 'ID': 'x'})},
+                   rows)
         # the game's locations edited, by "$id" or by key, and boxes added under their labels
         self.loads({'bdat/common/FLD_Location.json': patch({'$id': 2, 'name': 'renamed'},
                                                            {'ID': 'FLD_ZONE01_03', 'name': 'FLD_ZONE01_03'},
@@ -406,6 +498,9 @@ class ModStrict(unittest.TestCase):
                  'gimmick/1501/arrangement_locationdata/a.json': {'records': [dict(box, label='@label:loc/shore')]},
                  'gimmick/@ashen/arrangement_locationdata/a.json': {'records': [dict(box, label='@label:loc/shore')]}}
         self.assertEqual(self.loads(named, rows), 0)
+        named['bdat/common/FLD_Location.json'] = patch({'$name': 'loc/shore', 'name': '@label:loc/shore'})
+        self.assertEqual(self.loads(named, rows), 0)
+        self.loads({'bdat/common/FLD_Location.json': patch({'name': 'FLD_ZONE01_03'})}, rows)   # the game's
         # rows past the game's in a whole copy are rows by number
         g = game()
         g[-1].rows.append((mm3(b'my_place'), b'my_place', 6))

@@ -285,6 +285,13 @@ tag pushed to a fork, or a run started by hand, runs it without a pull request:
   (`runtime/cfg_rows/`) that `xcx.ini.example` lacks or gives another default, and patterns earlier reviews caught in the added lines (narrow
   Windows path calls, `open` without `O_CLOEXEC`, `setenv` while the game runs, unbounded string calls, `pacman -Sy`).
 
+The build and test jobs also run on each push to `master` and twice a week, which fills the toolchain caches every
+pull request restores: the downloads, the unpacked Linux LLVM and sniper SDK, and the built hactool, `xcx_xlate` and
+Linux Tcl/Tk. `tools/ci_cache_keys.py` makes each key from the pins, patches and build scripts of what that cache holds,
+so a change to any of them misses on purpose: a pull request that changes one builds it cold, and the next run on
+`master` saves the new cache. The builds made with compilers that are not pinned (MSYS2's gcc, the .NET SDK) are made
+again at least monthly. A pull request based on another branch restores only the caches whose keys match `master`'s.
+
 The lifter (`recomp/`) and the CPU headers (`runtime/cpu.h`, `runtime/simd.h`) are checked against Unicorn. Every lifter
 change passes these, all run with `.venv`:
 

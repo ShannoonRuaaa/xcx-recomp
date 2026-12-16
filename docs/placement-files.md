@@ -189,8 +189,8 @@ moment, while the mod list itself is read).
   left out, and one that inserts a label instead of appending changes every later one, so the other mods' changes
   to those are left out.
 - Labels a mod adds are matched by name. A new location's can be made for it (`"@label:<name>"`, above); the others
-  authors pick: start yours with your mod's id. Two mods adding the same name clash, the higher one's kept, as their
-  rows with that key do in the tables.
+  authors pick: start yours with your mod's id. Two mods adding the same name clash, and the higher one's is kept, as
+  is its row in most tables of labels ([mod-ids.md](mod-ids.md), "Row keys").
 - Numbers inside a whole copy's records or entries (an enemy row in a spawn group) are not moved; in JSON, name your
   own enemy rows with `"@row:<name>"`.
 - A zone loads only the placement files its entry in `gimmick/world_info.bin` names: records for a kind of file a

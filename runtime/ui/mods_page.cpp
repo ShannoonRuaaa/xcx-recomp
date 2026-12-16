@@ -157,8 +157,8 @@ static bool row_title(const char *label,bool selected) {
     return pressed;
 }
 
-// An enabled game-file mod left out (romfs_mods_unmet: as the file map decided), for its requirements or for a number
-// it gives something it adds: the line to show greyed, or NULL. Asked again when the mods change (a capability
+// An enabled game-file mod left out (romfs_mods_unmet: as the file map decided), for its requirements or for a
+// number or key it gives something it adds: the line to show greyed, or NULL. Asked again when the mods change (a capability
 // switched, a mod updated or turned on) and once a second.
 static const char *needs_of(const char *id) {
     static char ids[128][65],line[128][ROMFS_MOD_WHY+120];static int n;static double next;static uint32_t gen;

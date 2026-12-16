@@ -1243,8 +1243,9 @@ int plat_mem_read(uint64_t addr, void *out, size_t n) {
 }
 
 int plat_mem_readable(uint64_t addr, uint64_t n) {
-    uint8_t b;
     uint64_t end = addr + (n ? n : 1);
+    if (end < addr) return 0;   // a range past the top of the address space (a -1 pointer)
+    uint8_t b;
     for (uint64_t a = addr; a < end; a = (a | 4095) + 1)
         if (!plat_mem_read(a, &b, 1)) return 0;
     return 1;
@@ -1595,8 +1596,8 @@ void plat_exit_hook_run(void) {
     if (hook) hook();
 }
 
-// SIGHUP (the terminal closed) ends the process past plat_exit: the hook runs (main.c's only deletes a file, which is
-// safe in a signal handler), then the default action. SIGTERM (Steam's Exit game) and SIGINT are SDL's: it installs its
+// SIGHUP (the terminal closed) ends the process past plat_exit: the hook runs (main.c's wakes the co-op add-on's
+// thread when a room is up and deletes a file, both safe in a signal handler), then the default action. SIGTERM (Steam's Exit game) and SIGINT are SDL's: it installs its
 // own handlers only where they are still the default, and turns them into a window close through plat_exit. Before SDL
 // is up (the first seconds of a start) they end the process with the marker left, which the next start reports.
 static void exit_signal(int sig) {

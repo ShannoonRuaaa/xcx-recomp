@@ -1,0 +1,23 @@
+# Title screen with no saves to the prologue's autosave in a new game, whatever screen each press lands on: New Game,
+# the opening skipped (PLUS opens the skip prompt, A takes it), then a cycle that works on every screen of character
+# creation and the scenes after it: A (a choice or a dialog), R six times (the creation tabs, ending on Confirm), A,
+# UP and A (the prompt to begin opens on Cancel), A. The scenes after creation are not skipped, and the cycle holds no
+# PLUS, so it never opens the main menu in the field, where the game shows a tip that A closes and then autosaves.
+# Load times differ from run to run, so the cycle repeats for the whole run instead of pressing at fixed times; end
+# the run at the autosave (run_game.py --stop-at on its state line; a new game also saves once before character
+# creation, at story 1). The name box is answered without a window by XCX_SWKBD_ANSWER. tools/suites/smoke.py runs it.
+120 A 4
+600 PLUS 4
+660 A 4
+1000 A 4 every 520
+1040 A 4 every 520
+1080 R 4 every 520
+1110 R 4 every 520
+1140 R 4 every 520
+1170 R 4 every 520
+1200 R 4 every 520
+1230 R 4 every 520
+1280 A 4 every 520
+1320 UP 4 every 520
+1360 A 4 every 520
+1420 A 4 every 520

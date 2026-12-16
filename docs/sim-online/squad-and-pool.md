@@ -10,6 +10,9 @@ Joining unlocks what the game keeps for a squad: Change Squad, the Player List a
 while you play. You leave it the way the game does, by returning to the title. Online needs the story point the game
 itself requires.
 
+![The game's Player List showing the squad members.](../images/sim-online-player-list.webp)
+*The Player List*
+
 ## The pool
 
 512 BLADEs, 64 per division, made once per profile from a seed (`<profile>\sim-online\roster.txt`). The same seed

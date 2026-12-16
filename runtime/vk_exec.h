@@ -169,6 +169,8 @@ typedef struct {
                                                                // their pass, in-pass barriers, pass restarts, layout
                                                                // transitions
     uint64_t fb_wars;                                          // draws and clears writing a target a draw sampled
+    uint64_t grass_draws, draw_splits;                         // draws tagged DRAW_GRASS; passes split by the draw
+                                                               // barrier (vk_exec_draw.c draw_barrier_prepare)
 } VkExecFrame;
 extern VkExecFrame vk_exec_frame;
 void vk_exec_frame_written(const tex_t *t);                    // vk_texture_gpu_written: t rendered or copied into

@@ -128,15 +128,20 @@ def sha256_file(path):
     return h.hexdigest()
 
 
+def dl_path(name):
+    """Where fetch() keeps a pinned download in toolchain/release-dl."""
+    if name == 'libvpx-src':
+        return DL / 'libvpx-1.17.0.tar.gz'
+    return DL / Path(PINS[name][0].split('?')[0]).name.replace('%7E', '~')
+
+
 def fetch(name):
     """The pinned download, from the cache or the network, checked against its sha256."""
     url, want = PINS[name]
     DL.mkdir(parents=True, exist_ok=True)
-    path = DL / Path(url.split('?')[0]).name.replace('%7E', '~')
-    if name == 'libvpx-src':
-        path = DL / 'libvpx-1.17.0.tar.gz'
-    # A cached file that does not match the pin is downloaded again: a cache restored from before a pin changed
-    # (CI's restore-keys, a local release-dl) holds the old file. The new download must match the pin.
+    path = dl_path(name)
+    # A cached file that does not match the pin is downloaded again: a local release-dl from before a pin changed
+    # holds the old file. The new download must match the pin.
     got = sha256_file(path) if path.is_file() else None
     if got is not None and got != want:
         print(f'{path.name}: the cached file does not match its pin; downloading it again')

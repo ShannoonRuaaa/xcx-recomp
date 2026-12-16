@@ -774,7 +774,7 @@ void audio_mixer_render(AudioRenderer *r, double seconds) {
     output_push(m, lr, frames);
 }
 
-// ---- IAudioDevice: one stereo output device
+// ---- IAudioDevice: one output device, stereo or 5.1 (ov_audio_out.c audio_out_device_channels)
 static const char device_name[] = "AudioTvOutput";
 
 static void put_name(const IpcBuffer *b, IpcResponse *rs, int pointer) {
@@ -813,7 +813,7 @@ void audio_device_handler(IpcSession *s, const IpcRequest *rq, IpcResponse *rs) 
         put_name(&b, rs, pointer);
         return;
     }
-    case 5: { int32_t n = 2; IPC_OUT(rs, n); return; }   // GetActiveChannelCount
+    case 5: { int32_t n = audio_out_device_channels(); IPC_OUT(rs, n); return; }   // GetActiveChannelCount
     case 4: case 11: case 12: {   // QueryAudioDeviceSystemEvent, ...InputEvent, ...OutputEvent
         uint32_t ev = __atomic_load_n(&change_event, __ATOMIC_ACQUIRE);
         if (!ev) {

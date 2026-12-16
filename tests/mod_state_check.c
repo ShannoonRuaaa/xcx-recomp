@@ -343,6 +343,10 @@ int main(int argc, char **argv) {
             for (int i = 0; i < n; i++)
                 if (ids[i].label[0]) printf("label %s %s %d\n", ids[i].name, ids[i].label, ids[i].label_taken);
             free(ids);
+        } else if (!strcmp(cmd, "idof") && sscanf(line, "%*s %127s", a) == 1) {
+            char id[64];
+            int is = mod_ids_id_of(a, id);
+            printf("idof %s %d \"%s\"\n", a, is, id);
         } else if (!strcmp(cmd, "site") && sscanf(line, "%*s %lu %127s", &u1, a) == 2) {
             unsigned v[3];
             if (u1 <= MOD_SITE_LAST && sscanf(line, "%*s %*u %u %u %u", &v[0], &v[1], &v[2]) == 3)

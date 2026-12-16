@@ -9,6 +9,7 @@ typedef struct {
     const char *stem;     // the file name without .json: the table's name, or "<8 hex digits>" (its hash)
     const uint8_t *data;
     size_t size;
+    int english;          // 1: an English table standing in for another language's (BdatModFiles.nfallback)
 } BdatJson;
 
 // A number handed out to a mod (runtime/mod_ids.c; docs/mod-ids.md): what its mod.json calls it, the number its own
@@ -63,11 +64,17 @@ typedef struct {
     const BdatId *ids;    // the numbers it was given; none: nothing is moved (its JSON names are then undeclared)
     int nids;
     int loose;            // 1: the mod has no mod.json (a caveat says which rows it adds by number)
+    const char *id;       // its mod.json's "id", which the keys of the rows it adds by name are made of (bdat_row_key);
+                          // NULL or "": none
 } BdatInput;
 
 // A name as the game's tables and bdat-toolset write it: "<8 hex digits>" is the hash itself, anything else its
 // murmur3 (seed 0).
 uint32_t bdat_merge_name_hash(const char *s, size_t n);
+
+// The key of a row the mod of that mod.json id adds under name (n bytes): the hash of "<mod>/<name>", as a key written
+// that way by hand. Never changed: files that give such a key by hand and by name mean one row.
+uint32_t bdat_row_key(const char *mod, const char *name, size_t n);
 
 // Where tables' rows end, for the rows a mod.json names without a number (runtime/mod_ids.c, docs/mod-ids.md): for
 // each tables[t], the row id past the last row of the game's copy (base) and of every mods[k] copy that
@@ -89,18 +96,19 @@ static inline int bdat_region_is_new(int64_t v) { return v >= 24 && v <= 255 && 
 #define BDAT_FLAG_NEW 0xC000
 #define BDAT_FLAG_NONE 0xFFFF
 
-// What a mod with a mod.json may not number (runtime/mod_strict.c; docs/mod-ids.md, "Only names for what a mod adds"), in
-// one of its files. key is the file's place in its romfs folder, in lower case but for a JSON table's name: a data
-// table (bdat/common.bdat), a JSON table (bdat/common/<table>.json), placement records
-// (gimmick/<zone>/arrangement_<x>/<any>.json) or a paint file (zone/zone0001/<any>.json). 1 when the file
-// says the number of something the mod adds, where and what to write instead in why; 0 when not, and for a file that
-// can't be read as its kind (the merge leaves it out with a line).
+// What a mod with a mod.json may not number or key by hand (runtime/mod_strict.c; docs/mod-ids.md, "Only names for what
+// a mod adds"), in one of its files. id is the mod's, which the keys it may write start with ("" or NULL: not known).
+// key is the file's place in its romfs folder, in lower case but for a JSON table's name: a data table
+// (bdat/common.bdat), a JSON table (bdat/common/<table>.json), placement records
+// (gimmick/<zone>/arrangement_<x>/<any>.json) or a paint file (zone/zone0001/<any>.json). 1 when the file says the
+// number of something the mod adds, where and what to write instead in why; 0 when not, and for a file that can't be
+// read as its kind (the merge leaves it out with a line).
 // game gives the game's own copy of a data table file or a placement file, unpacked, kept until this returns (NULL:
 // can't be read now, and what only the game's file can tell is then let through; a size of 0: the game has no such
-// file). Asked only where a number or a label written by hand needs it: never for a mod that writes names alone.
+// file). Asked only where a number, a key or a label written by hand needs it: never for a mod that writes names alone.
 typedef const uint8_t *(*BdatGameFile)(void *ctx, const char *key, size_t *n);
-int bdat_strict_file(const char *key, const uint8_t *data, size_t size, BdatGameFile game, void *ctx, char *why,
-                     size_t cap);
+int bdat_strict_file(const char *key, const uint8_t *data, size_t size, const char *id, BdatGameFile game, void *ctx,
+                     char *why, size_t cap);
 
 // For tests/bdat_merge_check.c: mod's entries of an ids file ({mod: [{kind, name, local, number, table, refs}]}, as
 // the check command line takes it) as one malloc'd block (free it); NULL when it has none or can't be read.
@@ -123,7 +131,7 @@ typedef struct {
 } BdatSummary;
 
 // One line per event: "priority: ...", "left out: <mod>: ...", "caveat: <mod>: ...", "adds nothing: <mod>: ...",
-// "partly alike: <mod>: ...".
+// "partly alike: <mod>: ..."; and "patched: <mod>: ..." for the rows of other mods it changes, which is no event.
 typedef void (*BdatNote)(void *ctx, const char *line);
 
 // Runs fn(ctx, i) for every i in [0, n), in any order and possibly at the same time; returns when all have returned.

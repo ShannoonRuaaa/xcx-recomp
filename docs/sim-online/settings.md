@@ -7,6 +7,9 @@ In the F1 menu, **Game** tab, **Online** group, and in `xcx.ini`, section `[game
 | Online mode | `online_mode` | `off`, `simulated`, `coop`, `hybrid` | `off` | at the next start |
 | Squad activity | `sim_activity` | `quiet`, `steady`, `lively` | `steady` | within a few seconds |
 
+![The Online mode row in the F1 menu's Game tab.](../images/sim-online-mode-row.webp)
+*Online mode row*
+
 ## Online mode
 
 - **Off** (default): online play as the game has it. Connect to Server says it can't connect, no simulated squad exists, and
@@ -20,6 +23,9 @@ In the F1 menu, **Game** tab, **Online** group, and in `xcx.ini`, section `[game
   to Server before the story does.
 - The mode is read once at start: switching mid-session would leave the game's text and its online state half one way
   and half the other.
+
+![The question shown at the first start about the online mode.](../images/sim-online-first-start.webp)
+*The first-start question*
 
 ## Squad activity
 

@@ -289,11 +289,13 @@ int vk_hdr_surface_format(const VkSurfaceFormatKHR *f, uint32_t n, VkSurfaceForm
     if (!vk_hdr_wanted()) return 0;
     static int logged;
     if (!logged) {
-        char b[1024];
+        char b[1536];
         int o = 0;
-        for (uint32_t i = 0; i < n && o < (int)sizeof b - 32; i++)
+        uint32_t i = 0;
+        for (; i < n && o < (int)sizeof b - 48; i++)
             o += snprintf(b + o, sizeof b - (size_t)o, " %d/%d", (int)f[i].format, (int)f[i].colorSpace);
-        rt_log("hdr: surface formats (VkFormat/VkColorSpaceKHR):%s", b);
+        if (i < n) o += snprintf(b + o, sizeof b - (size_t)o, " ...");
+        rt_log("hdr: %u surface formats (VkFormat/VkColorSpaceKHR):%s", (unsigned)n, b);
     }
     for (int pass = 0; pass < 2; pass++)
         for (uint32_t i = 0; i < n; i++)

@@ -452,7 +452,7 @@ int main() {
     strcpy(test_ids[3], "numbered");
     test_n = 4;
     refresh();
-    verify(find('L', "naming it. mod.json: the fix") == find('P', "Numbered mod") + 1,
+    verify(find('L', "name alone. mod.json: the fix") == find('P', "Numbered mod") + 1,
            "a mod left out for its numbers says which and what to write");
 
     ImGui::DestroyContext();

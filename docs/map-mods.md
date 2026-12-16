@@ -15,6 +15,9 @@ its own files and every enabled mod's pieces **while it runs**. Nothing is built
 mod priority. Unlike other game-file mods, turning one on or off, or changing the order, applies at the next start
 (the map is put together once per start; the Mods tab says when a restart is due).
 
+![The example mod's island seen in the game.](images/map-mods-island.webp)
+*The example mod's island*
+
 ## What a map mod ships
 
 A folder in the mod's `romfs/`, so it installs like any game-file mod ([installer.md](installer.md)):

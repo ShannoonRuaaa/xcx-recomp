@@ -7,13 +7,16 @@ whatever picture its row's `UI2` column names. A mod region's page in the By Reg
 "Collectopedia") has a banner of its own the same way: the banners are one sheet of 624x136 cells, the five
 continents'.
 
+![The Collectopedia's By Region page with a mod region's banner and a collectible's own picture.](images/collectopedia-pictures-region.webp)
+*By Region: the mod region's banner and a collectible's own picture*
+
 ## For mod authors
 
 Ship one BC7 DDS file per collectible, 80x80 with its mips, outside the mod's RomFS (the game never reads it itself):
 
     mods/<id>/collectopedia/items/<collectible name>.dds
 
-The name is the row's name in `mod.json`'s `rows` (`{"table": "ITM_CollectList", "name": "ember-melon", ...}` ->
+The name is the row's name in `mod.json`'s `rows` (`{"table": "ITM_CollectList", "name": "ember-melon"}` ->
 `collectopedia/items/ember-melon.dds`), spelled exactly so: on Linux the case of the folders and the file matters.
 A name that can't be a file name on every system (one with `/ \ : * ? " < > |`, or ending in a dot or a space) gets
 no picture, with a line in the log. Any BC7 encoder makes the file, for example `texconv -f BC7_UNORM -m 0 -w 80 -h 80
@@ -91,7 +94,7 @@ window shows the same cell as the grid. Every other item gets the table's answer
   with fewer of those three leaves the smaller sizes blank. Of a banner's the first two are used (624x136 and
   312x68), larger than the Collectopedia draws them.
 - When the banner sheet can't be read, grown or written to the profile (the log says which), or when no `mod.json`
-  names any mod region (mods that write their numbers by hand), a mod region's page shows the last continent's banner:
+  names any mod region (older mods without one), a mod region's page shows the last continent's banner:
   the game draws its last cell for a picture past its five. A region left out of `mod.json` while others are named
   gets the plain banner.
 - The sheet is made once a run, from the mods enabled when the game first opens it: a picture added, or a mod

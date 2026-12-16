@@ -6,6 +6,9 @@ folder. When there are both, the **Show** row at the top switches between the tw
 cheats of both can be on at once. A cheat switched on applies at once and stays on after a restart. Turning **Cheats**
 off stops every cheat and hides the tab; the ones chosen come back when it is turned on again (`cheats` in `xcx.ini`).
 
+![The Cheats tab of the F1 menu listing cheats with their On and Off values.](images/cheats-tab.webp)
+*The Cheats tab*
+
 A cheat can also be on for this run of the game only: the controller button bound to X (left on an Xbox or
 PlayStation pad in the Xbox layout, top on a Switch pad in the Nintendo layout; the cheat's description names it for
 the pad connected) or a right-click on its row marks it **until restart** (shown under its On; on an Off cheat it
@@ -14,6 +17,9 @@ stays on after restarts as before. On a row with several values (Movement Speed,
 value that is on and stays when another value is picked; while the row is Off, the mark switches its first value on,
 marked. Switching a marked cheat off and on again clears the mark. **Turn all off**, at the top of the tab, says how
 many cheats are on in both lists and switches them all off when pressed twice within three seconds.
+
+![A cheat row marked as on until restart.](images/cheats-until-restart.webp)
+*A cheat on until restart*
 
 Cheats change the running game, and the game saves what it finds in memory. Back up your saves first.
 

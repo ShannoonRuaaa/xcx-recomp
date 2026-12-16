@@ -1266,6 +1266,16 @@ class ModState(unittest.TestCase):
                          ['place 24 isle #24 - -', 'place 20 low cove before primordia', 'place 26 low isle after cove',
                           'place 25 low #25 - -', 'place 30 low cape after isle/isle'])
 
+    def test_the_id_a_mods_row_keys_are_made_of(self):
+        # mod.json's, not the folder's; also for a mod that names nothing and for the second of two with one id
+        self.mod('moda', {'id': 'real-id', 'rows': [{'table': 'FLD_Location', 'name': 'x'}]})
+        self.mod('modb', {'id': 'real-id'})
+        self.mod('modc', {})
+        self.enable('moda', 'modb', 'modc')
+        out, _ = self.handed('idof moda', 'idof modb', 'idof modc', 'idof isle')
+        self.assertEqual([x for x in out if x.startswith('idof ')],
+                         ['idof moda 1 "real-id"', 'idof modb 1 "real-id"', 'idof modc 1 "modc"', 'idof isle 0 ""'])
+
     def test_the_labels_of_locations_and_two_with_one_key(self):
         # "modb/loc/6931" and "moda/loc/101481" are two labels with one 32-bit key (found by search), which is all the
         # game finds a location by: the lower mod's is refused, whichever it is, and nothing else is

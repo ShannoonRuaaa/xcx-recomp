@@ -124,6 +124,9 @@ void mod_ids_rows_end(const uint32_t *tables, const uint32_t *ends, int n, uint3
 // Everything the mod in folder mod (its id in romfs-enabled.txt) was given, as the data table merge takes it: one
 // malloc'd block (free it), NULL when none (*n = 0).
 BdatId *mod_ids_of(const char *mod, int *n);
+// The "id" of the mod.json of the enabled mod in mods/<folder>, also when it names nothing or a mod higher in the list
+// has the same one; "" in out and 0 when it has no mod.json, or one that can't be used.
+int mod_ids_id_of(const char *folder, char out[64]);
 // 1 when one of the numbers of the mod in folder mod, of the kinds in the mask kinds (1 << BDAT_ID_*; MOD_IDS_ANY for
 // all), is not the one its own files use: its data tables (any kind) or its world raster (regions) must be rewritten
 // even when it is the only mod that has them.

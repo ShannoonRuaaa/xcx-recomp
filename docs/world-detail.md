@@ -24,6 +24,12 @@ the measurements, are in the Steam Deck guide: [step 4](steam-deck.md#recommende
 Grass pops in close to the character because each grass layer loads only within a fixed range of the camera: 10 to
 90 m depending on the layer, most of them 60 to 80 m (in Primordia's fields). Grass distance multiplies those ranges by 1.5, 2 or 3.
 
+![Grass around the character at the game's own grass distance.](images/world-detail-grass-1.webp)
+*Grass distance Original (1x)*
+
+![The same view with grass loaded much farther out.](images/world-detail-grass-3.webp)
+*Grass distance 3x*
+
 How it works (`runtime/grass.c`, patch sets `grass` and `grasspool` in `recomp/patches-upd.txt`, which lists each
 site and the registers it writes):
 
@@ -37,9 +43,12 @@ site and the registers it writes):
 - **The minimum range:** the shortest layer (10 m, the low grass right around the character) would still end 30 m out
   at 3x. The range loads raise every scaled range to at least page +0x108.
 - The window and the minimum are both 30 m times the setting (45, 60 or 90 m), so 1 keeps the game's 30 m.
-- **Memory:** above 2x the cells no longer fit the grass system's cell heap. Set `grasspool` makes that heap 4 MiB larger
-  (from 0x1c0000 to 0x5c0000 bytes). It is always on, because the heap is made once when the grass system starts and
-  must already be large when the setting is raised later. At 3x about 4 of the 6 MB are used.
+- **Memory:** above 2x the cells no longer fit the grass system's cell heap. Set `grasspool` makes that heap 12 MiB larger
+  (from 0x1c0000 to 0xdc0000 bytes). It is always on, because the heap is made once when the grass system starts and
+  must already be large when the setting is raised later, so it costs 12 MiB of game memory also at 1x (the game keeps
+  far more than that spare). At 3x the cells take about 6.5 MiB in dense grass, and the heap fragments as the player
+  moves on, so it needs room well beyond the cells in use: a heap less than half this size fills along a dense route.
+  Wherever the cells then no longer fit, frames take about three times as long, until the next load clears the heap.
 
 `xcx.ini` takes any value from 1 to 3; under 1, text that isn't a number, and NaN count as 1, more than 3 as 3. The
 setting stops at 3 because at 4x grass stops loading and the game then crashes in its cell list code
@@ -58,6 +67,12 @@ Trees, bushes, rocks and other map objects switch from a low-detail to a detaile
 from under 5 m to about 50 m. Object detail range adds the same number of meters to every one of those distances, so
 the detailed models show from further away. Added meters move every object by the same amount, where a multiplier
 would leave the shortest ones short.
+
+![Talon Rock with objects at the game's own detail range.](images/world-detail-objects-0.webp)
+*Object detail range Original, Talon Rock*
+
+![The same view of Talon Rock with detailed models showing from far away.](images/world-detail-objects-1000.webp)
+*Object detail range +1000 m, same view*
 
 How it works (`runtime/objlod.c`, no code patched):
 
@@ -94,6 +109,12 @@ range as set. Auto takes each frame's busy time (its interval minus the time it 
 
 How far from the player the crowd people (the walkers in New Los Angeles) appear and fade out: 1.5, 2, 3 or 4 times
 the game's distances, which are about 25 m in New Los Angeles.
+
+![A Commercial District street with no walkers on it.](images/world-detail-crowd-1.webp)
+*Crowd distance Original (1x): the Commercial District street, nobody walking*
+
+![The same street with walkers on the sidewalk and down the street.](images/world-detail-crowd-4.webp)
+*Crowd distance 4x: walkers on the sidewalk and down the street*
 
 How it works (`runtime/crowd.c`, patch set `crowd`):
 

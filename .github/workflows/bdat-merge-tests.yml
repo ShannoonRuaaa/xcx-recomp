@@ -3,8 +3,10 @@
 # world raster's paint files of docs/region-paint.md (tests/region_paint_test.py, through the same driver), a zone's
 # placement files combined (tests/gimk_merge_test.py), and the F1 Mods tab's
 # Mod priority section drawn headless (tests/mods_priority_test.py), romfs_mods.c's "what changed since start-up"
-# (tests/romfs_mods_test.py), the numbers handed out to content mods (tests/mod_ids_test.py) and the check that none
-# numbers what it adds itself (tests/mod_strict_test.py), mods' file patches
+# (tests/romfs_mods_test.py), the numbers handed out to content mods (tests/mod_ids_test.py), the keys of the
+# rows they add (tests/row_keys_test.py), the rows of other mods they change (tests/row_of_test.py) and the check that
+# none numbers what it adds itself (tests/mod_strict_test.py), the region mod the guide builds, through that check and
+# the merges (tests/region_guide_test.py), mods' file patches
 # (tests/file_patch_test.py through tests/file_patch_check.c and tests/file_patch_serve_check.c), the threads' minimum
 # stack (tests/thread_stack_test.py), the creator layout edit on made-up files (tests/creator_layout_test.py), the
 # freeze report's platform side (tests/crash_watch_test.py), then a compile of the merge's game side
@@ -64,7 +66,11 @@ jobs:
           python tests/mods_priority_test.py -v
           python tests/romfs_mods_test.py -v
           python tests/mod_ids_test.py -v
+          python tests/row_keys_test.py -v
+          python tests/row_of_test.py -v
           python tests/mod_strict_test.py -v
+          # the mod docs/making-a-region-mod.md builds, taken from the guide, through that check and the merges
+          python tests/region_guide_test.py -v
           python tests/gimk_merge_test.py -v
           python tests/file_patch_test.py -v
           # the creator's layout edit on made-up files (AddressSanitizer on Linux)

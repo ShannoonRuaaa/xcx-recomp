@@ -1252,13 +1252,25 @@ NVN_API(nvnCommandBufferDrawArrays) {
     if (TEST_HOOKS_ON() && g_test_draw_callers) draw_caller(c, (int)arg_x(c, 3), 1);
     *REC(cmd_of(c), OP_DRAW, p_draw) = (p_draw){(int)arg_x(c, 1), (int)arg_x(c, 2), (int)arg_x(c, 3), 0, 1};
 }
+// The game draws its grass from two twin functions of its grass renderer, five instanced draw calls each, the meshes of
+// Noctilum's grass among them. Their return addresses all lie in main+0x992308..0x9928f8 (the first function's at
+// 0x992308, 0x9923b4, 0x99243c, 0x9924e4 and 0x99256c, the second's at 0x992730, 0x9927ec, 0x99282c, 0x9928bc and
+// 0x9928f8), and no other draw call returns into that range (XCX_DRAW_CALLERS=1 in Noctilum, where the nearest others
+// return to main+0x99053c and main+0x9adb04). The replay narrows the RDNA 4 draw barrier to those draws
+// (vk_exec_draw.c draw_barrier_prepare).
+enum { GRASS_DRAW_LO = 0x992308, GRASS_DRAW_HI = 0x9928f8 };
+static uint32_t draw_flags(const Cpu *c) {
+    uint64_t at = c->x[30] - (MOD_MAIN_BASE + GRASS_DRAW_LO);
+    return at <= GRASS_DRAW_HI - GRASS_DRAW_LO ? DRAW_GRASS : 0;
+}
 // void nvnCommandBufferDrawArraysInstanced(NVNcommandBuffer *cmd, NVNdrawPrimitive prim, int first, int count,
 // int base_instance, int instances): zero instances draw nothing
 NVN_API(nvnCommandBufferDrawArraysInstanced) {
     int inst = (int)arg_x(c, 5);
     if (inst <= 0) return;
     if (TEST_HOOKS_ON() && g_test_draw_callers) draw_caller(c, (int)arg_x(c, 3), inst);
-    *REC(cmd_of(c), OP_DRAW, p_draw) = (p_draw){(int)arg_x(c, 1), (int)arg_x(c, 2), (int)arg_x(c, 3), (int)arg_x(c, 4), inst};
+    *REC(cmd_of(c), OP_DRAW, p_draw) = (p_draw){(int)arg_x(c, 1), (int)arg_x(c, 2), (int)arg_x(c, 3), (int)arg_x(c, 4), inst,
+                                                draw_flags(c)};
 }
 // void nvnCommandBufferDrawElements(NVNcommandBuffer *cmd, NVNdrawPrimitive prim, NVNindexType type, int count,
 // NVNbufferAddress indices)
@@ -1283,7 +1295,8 @@ NVN_API(nvnCommandBufferDrawElementsInstanced) {
     if (TEST_HOOKS_ON() && g_test_draw_callers)
         draw_caller(c, (int)arg_x(c, 3), (int)arg_x(c, 7) > 0 ? (int)arg_x(c, 7) : 1);   // replayed as one
     *REC(o, OP_DRAW_IDX, p_draw_idx) = (p_draw_idx){(int)arg_x(c, 1), (int)arg_x(c, 2), (int)arg_x(c, 3),
-                                                    (int)arg_x(c, 5), (int)arg_x(c, 6), (int)arg_x(c, 7), arg_x(c, 4)};
+                                                    (int)arg_x(c, 5), (int)arg_x(c, 6), (int)arg_x(c, 7), arg_x(c, 4),
+                                                    draw_flags(c)};
     hw_fix(o, 44);
 }
 // void nvnCommandBufferDrawElementsIndirect(NVNcommandBuffer *cmd, NVNdrawPrimitive prim, NVNindexType type,
