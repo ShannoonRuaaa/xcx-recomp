@@ -56,6 +56,7 @@ Each page covers one group of settings in the F1 menu: what each option does and
 | [Battle music](battle-music.md) | keeping the field music playing through ordinary fights |
 | [Surround sound](surround-sound.md) | stereo or 5.1 speakers |
 | [Cheats](cheats.md) | the Cheats tab, with the built-in cheats and any your mods add |
+| [Menu style](menu-style.md) | the F1 menu in the look of the game's own menus, or its earlier look |
 | [Simulated online settings](sim-online/settings.md) | every Online mode setting |
 
 ## Playing
@@ -92,7 +93,7 @@ Mods that add new content to the game: regions, enemies, collectibles and more. 
 | Page | What it covers |
 |---|---|
 | [Map regions](regions.md) | adding regions beyond the game's own |
-| [Region paint](region-paint.md) | marking which part of Mira belongs to your region |
+| [Region paint](region-paint.md) | marking which part of Mira, or of land past it, belongs to your region |
 | [Map mods in pieces](map-mods.md) | changing the world map without shipping the whole map |
 | [Placement files](placement-files.md) | letting several mods place things in the same zone |
 | [Custom enemies](mod-enemies.md) | new kinds of enemies, where they spawn and their Enemy Index entries |

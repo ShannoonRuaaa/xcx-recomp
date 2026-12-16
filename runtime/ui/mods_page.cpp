@@ -20,6 +20,7 @@ void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 }
 #include "test_hooks.h"
 #include "imgui_internal.h"   // SetFocusID, NavMoveRequestCancel
+#include "ui/option_rows.h"   // opt_section: the menu's section heading
 #ifdef XCX_MOD_UI_TESTING
 struct ModsWidget {ImGuiID id;ImGuiWindow *window;ImVec2 low,high;char mod[65],field[65];};
 static ModsWidget mods_widgets[128];static int mods_widget_count;
@@ -241,7 +242,7 @@ static void map_pieces() {
     char line[400];
     int out=0;
     if(state!=1&&!stale&&!map_overlay_line(0,line,sizeof line,&out))return;
-    ImGui::Spacing();ImGui::SeparatorText(menu_text(UI_MODS_MAP_PIECES));
+    ImGui::Spacing();opt_section(menu_text(UI_MODS_MAP_PIECES));
     ImGui::PushTextWrapPos(0);
     if(stale){ImGui::PushStyleColor(ImGuiCol_Text,ImVec4(1.0f,0.82f,0.1f,1));ImGui::TextUnformatted(menu_text(UI_MODS_MAP_STALE));ImGui::PopStyleColor();}
     for(int i=0;map_overlay_line(i,line,sizeof line,&out);++i){
@@ -290,7 +291,7 @@ static void mod_priority(const ModLibView &v,bool idle) {
     bool tags_now=!stale||ahead==2;   // tags of the list as it is: this run's, or those merged ahead for it
     char line[320];int kind=0;bool merges=bdat_merge_status(0,line,sizeof line,&kind)!=0;
     if(n<1&&!merges&&!stale)return;   // one mod on stays listed, for its Turn off
-    ImGui::Spacing();ImGui::SeparatorText(menu_text(UI_MODS_PRIORITY));
+    ImGui::Spacing();opt_section(menu_text(UI_MODS_PRIORITY));
     bool autom=romfs_mods_auto_merge()!=0;
     if(ImGui::Checkbox(menu_text(UI_MODS_MERGE_AUTO),&autom)){romfs_mods_set_auto_merge(autom);next=0;}
     PRIO_LINE('A',menu_text(UI_MODS_MERGE_AUTO));
@@ -461,7 +462,7 @@ static bool library(float scale,bool focus_first) {
     static ModLibView v;modlib_snapshot(&v);
     lib_focusable=v.count>0||v.state==MODLIB_IDLE;
     static char picked[65],confirm_remove[65];
-    ImGui::SeparatorText(menu_text(UI_MODS_LIBRARY));
+    opt_section(menu_text(UI_MODS_LIBRARY));
     bool idle=v.state==MODLIB_IDLE;
     if(v.state==MODLIB_LOADING)ImGui::TextDisabled("%s",menu_text(UI_MODS_LOADING));
     else if(v.state==MODLIB_WORKING&&v.total)ImGui::TextDisabled(menu_text(UI_MODS_DOWNLOADING),v.job,v.done/1048576.0,v.total/1048576.0);
@@ -663,7 +664,7 @@ void mods_page(float scale,float bottom,bool focus_first) {
     if(ImGui::BeginChild("##mods_page",ImVec2(0,ImGui::GetContentRegionAvail().y-bottom),ImGuiChildFlags_NavFlattened)) {
         if(focus_first)ImGui::SetScrollY(0);   // the page's top, as the other tabs
         if(library(scale,focus_first))focus_first=false;
-        ImGui::Spacing();ImGui::SeparatorText(menu_text(UI_MODS_LUA));
+        ImGui::Spacing();opt_section(menu_text(UI_MODS_LUA));
         if(!snapshot.count)ImGui::TextWrapped("%s",menu_text(UI_MODS_NO_LUA));
     }
     int index=0;for(int i=0;i<snapshot.count;++i)if(!strcmp(selected,snapshot.mods[i].id))index=i;

@@ -14,6 +14,8 @@
 //   bdat_merge_check ends BASE TABLES MOD...          where tables end (bdat_merge_row_ends): TABLES as hex hashes
 //                                                     joined by ',', MOD as for merge; --declares=NAME:HEX leaves
 //                                                     that mod's copy of that table out; prints "end <hex> <row id>"
+//   bdat_merge_check chart FILE                       a chart manifest (zone/chart.json, bdat_chart_manifest): prints
+//                                                     "chart X0 Z0 CELL W H" or "unmergeable <why>" (exit 2)
 // Exit status: 0 done, 2 the files can't be merged (the reason printed), 1 a usage or I/O error.
 #include <stdio.h>
 #include <stdlib.h>
@@ -357,6 +359,21 @@ int main(int argc, char **argv) {
         printf("done\n");
         return 0;
     }
-    fprintf(stderr, "usage: bdat_merge_check rewrite FILE... | merge BASE OUT MOD... | paint BASE OUT MOD...\n");
+    if (argc == 3 && !strcmp(argv[1], "chart")) {
+        size_t n;
+        uint8_t *data = slurp(argv[2], &n);
+        double o[2];
+        uint32_t cell, w, h;
+        char why[300];
+        if (!data) return 1;
+        if (!bdat_chart_manifest(data, n, o, &cell, &w, &h, why, sizeof why)) {
+            printf("unmergeable %s\n", why);
+            return 2;
+        }
+        printf("chart %g %g %u %u %u\n", o[0], o[1], cell, w, h);
+        return 0;
+    }
+    fprintf(stderr, "usage: bdat_merge_check rewrite FILE... | merge BASE OUT MOD... | paint BASE OUT MOD... | "
+                    "chart FILE\n");
     return 1;
 }

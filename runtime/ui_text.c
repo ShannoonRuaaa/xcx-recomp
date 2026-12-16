@@ -181,6 +181,11 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_TAB_DISPLAY] = "Display", [UI_MENU_TAB_GRAPHICS] = "Graphics", [UI_MENU_TAB_GAME] = "Game",
     [UI_MENU_TAB_SOUND] = "Sound", [UI_MENU_TAB_CONTROLS] = "Controls", [UI_MENU_TAB_ADVANCED] = "Advanced",
     [UI_MENU_CONTINUE] = "Continue", [UI_MENU_QUIT] = "Quit game",
+    [UI_MENU_HINT_CHANGE] = "Change", [UI_MENU_HINT_BACK] = "Back", [UI_MENU_HINT_TABS] = "Switch tabs",
+    [UI_MENU_STYLE] = "Menu style",
+    [UI_MENU_STYLE_DESC] = "The look of this menu. Game: the shapes and colors of the game's own menus. Classic: the "
+                           "menu's earlier look, with rounded corners. Takes effect at once.",
+    [UI_MENU_STYLE_GAME] = "Game", [UI_MENU_STYLE_CLASSIC] = "Classic",
     [UI_QUIT_CONFIRM] = "Quit the game? Progress since the last save is lost.", [UI_QUIT_YES] = "Yes", [UI_QUIT_NO] = "No",
     [UI_MENU_ON] = "On", [UI_MENU_OFF] = "Off", [UI_MENU_AUTO] = "Automatic", [UI_MENU_DEFAULT_MARK] = "default",
     [UI_MENU_AFTER_RESTART] = "after restart", [UI_MENU_SET_BY_ENV] = "set by environment variable",
@@ -297,6 +302,13 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                            "per grass layer); higher values multiply them, so grass appears further away and its denser "
                            "layers fill in sooner. Applies at once.",
     [UI_MENU_GRASS_ORIGINAL] = "Original", [UI_MENU_GRASS_15] = "1.5x", [UI_MENU_GRASS_2] = "2x", [UI_MENU_GRASS_3] = "3x",
+    [UI_MENU_GRASS_FAR] = "Far grass",
+    [UI_MENU_GRASS_FAR_DESC] = "Full keeps grass at full density out to 30 m times Grass distance. Lighter keeps it full "
+                               "only within the game's own 30 m and thins it out further away, as the game does at "
+                               "Original: grass still reaches as far, and at 3x it needs about 40% less grass memory than Full. "
+                               "Applies at once.",
+    [UI_MENU_GRASS_FAR_FULL] = "Full", [UI_MENU_GRASS_FAR_LIGHTER] = "Lighter",
+    [UI_MENU_GRASS_FAR_ORIGINAL] = "Grass distance is Original.",
     [UI_MENU_OBJECT_LOD] = "Object detail range",
     [UI_MENU_OBJECT_LOD_DESC] = "How much further from the camera trees, bushes, rocks and other map objects switch to "
                                 "their detailed models. Original keeps the game's distances (under 5 to about 50 m, "
@@ -601,6 +613,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_MEMORY] = "GPU memory mode", [UI_MENU_MEMORY_DESC] = "How game memory is shared with the GPU.",
     [UI_MENU_MEMORY_AUTO] = "Automatic", [UI_MENU_MEMORY_IMPORT] = "Import", [UI_MENU_MEMORY_MIRROR] = "Mirror",
     [UI_MENU_MEMORY_VERIFY] = "Verify",
+    [UI_MENU_TEX_VRAM_PRESSURE] = "Texture memory threshold",
+    [UI_MENU_TEX_VRAM_PRESSURE_DESC] = "When GPU memory use exceeds this percentage, clear released textures from the cache. Lower values may cause more reloads. Set to 0 to disable this check.",
     [UI_MENU_TEX_ALIAS] = "Texture aliasing", [UI_MENU_TEX_ALIAS_DESC] = "A new texture created over a live texture's memory starts with that content instead of empty.",
     [UI_MENU_LOD_GUARD] = "LOD guard", [UI_MENU_LOD_GUARD_DESC] = "Prevents objects flashing in the wrong place or a flat far field for a frame, by waiting for the game to finish rewriting level-of-detail data before the GPU reads it.",
     [UI_MENU_FIX_C0] = "Constant buffer fix",
@@ -842,6 +856,11 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_TAB_DISPLAY] = "Экран", [UI_MENU_TAB_GRAPHICS] = "Графика", [UI_MENU_TAB_GAME] = "Игра",
     [UI_MENU_TAB_SOUND] = "Звук", [UI_MENU_TAB_CONTROLS] = "Управление", [UI_MENU_TAB_ADVANCED] = "Дополнительно",
     [UI_MENU_CONTINUE] = "Продолжить", [UI_MENU_QUIT] = "Выйти из игры",
+    [UI_MENU_HINT_CHANGE] = "Изменить", [UI_MENU_HINT_BACK] = "Назад", [UI_MENU_HINT_TABS] = "Вкладки",
+    [UI_MENU_STYLE] = "Стиль меню",
+    [UI_MENU_STYLE_DESC] = "Оформление этого меню. Игровой: формы и цвета меню самой игры. Классический: прежний вид "
+                           "меню со скруглёнными углами. Применяется сразу.",
+    [UI_MENU_STYLE_GAME] = "Игровой", [UI_MENU_STYLE_CLASSIC] = "Классический",
     [UI_QUIT_CONFIRM] = "Выйти из игры? Прогресс после последнего сохранения будет потерян.", [UI_QUIT_YES] = "Да",
     [UI_QUIT_NO] = "Нет",
     [UI_MENU_ON] = "Вкл.", [UI_MENU_OFF] = "Выкл.", [UI_MENU_AUTO] = "Автоматически",
@@ -958,6 +977,13 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                            "дальше, а плотные слои заполняются раньше. Применяется сразу.",
     [UI_MENU_GRASS_ORIGINAL] = "Как в игре", [UI_MENU_GRASS_15] = "1.5x", [UI_MENU_GRASS_2] = "2x",
     [UI_MENU_GRASS_3] = "3x",
+    [UI_MENU_GRASS_FAR] = "Дальняя трава",
+    [UI_MENU_GRASS_FAR_DESC] = "«Полная» держит траву полной густоты до 30 м × дальность травы. «Облегчённая» держит её "
+                               "полной только в игровых 30 м и дальше прореживает, как игра делает на «Как в игре»: "
+                               "трава видна так же далеко, а на 3x ей нужно примерно на 40% меньше памяти, чем с «Полной». "
+                               "Применяется сразу.",
+    [UI_MENU_GRASS_FAR_FULL] = "Полная", [UI_MENU_GRASS_FAR_LIGHTER] = "Облегчённая",
+    [UI_MENU_GRASS_FAR_ORIGINAL] = "Дальность травы: «Как в игре».",
     [UI_MENU_OBJECT_LOD] = "Дальность детализации объектов",
     [UI_MENU_OBJECT_LOD_DESC] = "Насколько дальше от камеры деревья, кусты и камни получают детальные модели. «Как в игре» — "
                                 "расстояния игры (до 50 м); шаг добавляет метры ко всем. Чем выше, тем больше нагрузка на процессор. "
@@ -1254,6 +1280,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_MEMORY] = "Режим памяти GPU", [UI_MENU_MEMORY_DESC] = "Как память игры передаётся видеокарте.",
     [UI_MENU_MEMORY_AUTO] = "Автоматически", [UI_MENU_MEMORY_IMPORT] = "Импорт", [UI_MENU_MEMORY_MIRROR] = "Зеркало",
     [UI_MENU_MEMORY_VERIFY] = "Проверка",
+    [UI_MENU_TEX_VRAM_PRESSURE] = "Порог видеопамяти",
+    [UI_MENU_TEX_VRAM_PRESSURE_DESC] = "При превышении этого процента видеопамяти освобождённые текстуры удаляются из кэша. Низкий порог может привести к частым загрузкам. 0 отключает проверку.",
     [UI_MENU_TEX_ALIAS] = "Наследование содержимого текстур", [UI_MENU_TEX_ALIAS_DESC] = "Новая текстура поверх памяти живой текстуры получает её содержимое, а не пустую.",
     [UI_MENU_LOD_GUARD] = "Защита LOD", [UI_MENU_LOD_GUARD_DESC] = "Не даёт объектам мелькать не на своём месте, а дальнему плану — на кадр становиться плоским: ждёт, пока игра допишет данные уровней детализации, и только потом их читает GPU.",
     [UI_MENU_FIX_C0] = "Исправление константного буфера",
@@ -1364,6 +1392,10 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_TAB_CONTROLS] = "控制",
     [UI_MENU_TAB_ADVANCED] = "高级",
     [UI_MENU_CONTINUE] = "继续",
+    [UI_MENU_HINT_CHANGE] = "更改", [UI_MENU_HINT_BACK] = "返回", [UI_MENU_HINT_TABS] = "切换标签",
+    [UI_MENU_STYLE] = "菜单样式",
+    [UI_MENU_STYLE_DESC] = "本菜单的外观。游戏：采用游戏自身菜单的形状和颜色。经典：本菜单以前的圆角外观。立即生效。",
+    [UI_MENU_STYLE_GAME] = "游戏", [UI_MENU_STYLE_CLASSIC] = "经典",
     [UI_MENU_QUIT] = "退出游戏",
     [UI_QUIT_CONFIRM] = "退出游戏？上次保存之后的进度会丢失。",
     [UI_QUIT_YES] = "是",
@@ -1461,6 +1493,10 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_GRASS] = "草地距离",
     [UI_MENU_GRASS_DESC] = "草从多远开始加载并绘制。“原始”沿用游戏原有的范围（每层草 10 到 90 米）；数值越高范围越大，草更早出现在远处，更密的层也更快补全。立即生效。",
     [UI_MENU_GRASS_ORIGINAL] = "原始",
+    [UI_MENU_GRASS_FAR] = "远处草地",
+    [UI_MENU_GRASS_FAR_DESC] = "“完整”在 30 米 × 草地距离以内保持草的完整密度。“较稀”只在游戏原有的 30 米内保持完整密度，更远处逐渐变稀，与“原始”下游戏的做法相同：草依然显示得一样远，3 倍时所需的草地内存比“完整”约少 40%。立即生效。",
+    [UI_MENU_GRASS_FAR_FULL] = "完整", [UI_MENU_GRASS_FAR_LIGHTER] = "较稀",
+    [UI_MENU_GRASS_FAR_ORIGINAL] = "草地距离为“原始”。",
     [UI_MENU_GRASS_15] = "1.5 倍",
     [UI_MENU_GRASS_2] = "2 倍",
     [UI_MENU_GRASS_3] = "3 倍",
@@ -1806,6 +1842,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_MEMORY_IMPORT] = "导入",
     [UI_MENU_MEMORY_MIRROR] = "镜像",
     [UI_MENU_MEMORY_VERIFY] = "校验",
+    [UI_MENU_TEX_VRAM_PRESSURE] = "纹理显存阈值",
+    [UI_MENU_TEX_VRAM_PRESSURE_DESC] = "显存使用率超过此百分比时，从缓存中清除已释放的纹理。值越低，重新加载可能越频繁。设为 0 可关闭此检查。",
     [UI_MENU_TEX_ALIAS] = "纹理别名",
     [UI_MENU_TEX_ALIAS_DESC] = "在活动纹理所占内存上新建的纹理，起始内容为该纹理的内容而非空白。",
     [UI_MENU_LOD_GUARD] = "LOD 保护",

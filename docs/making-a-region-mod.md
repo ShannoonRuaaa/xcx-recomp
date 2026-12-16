@@ -329,7 +329,8 @@ $ python tools/region_paint.py info ashen-shoal/romfs/zone/zone0001/shoal.json
 ```
 
 The file holds runs of `[row, col, len, region]`, the region by its name. How mods combine, the cell rule and the
-report: [region-paint.md](region-paint.md).
+report: [region-paint.md](region-paint.md). Land more than 10 km from Mira's origin is past the region map: paint it
+on a chart of the mod's own ([region-paint.md](region-paint.md#past-the-world-map)).
 
 ## 5. The land
 

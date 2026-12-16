@@ -49,6 +49,7 @@ typedef struct VkCtx {
     uint32_t min_imported_host_alignment;   // VK_EXT_external_memory_host
     int device_index;                       // index in vkEnumeratePhysicalDevices
     VkDeviceSize heap_block;                // preferred block size for heaps over 1 GiB, shared with vk_headroom.c
+    unsigned texture_pressure;              // percent of the device-local budget, zero disables periodic trimming
     uint64_t vram_limit;                    // XCX_VRAM_LIMIT: bytes VMA may allocate from heap vram_limit_heap, 0 none
     uint32_t vram_limit_heap;               //   (vk_device.c vram_limit)
 } VkCtx;

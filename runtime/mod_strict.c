@@ -10,7 +10,7 @@
 // ("game" in mod.json), its zones and enemies. So each rule here looks for a number only a new thing can have, and
 // files that could hold one are read for it rather than refused by name:
 // - mod.json: "id", "index", "refs", a bare number for a region (mod_manifest_read notes them as it reads);
-// - data tables, placement records and paint files: bdat_strict_file;
+// - data tables, placement records and paint files (the world raster's and a chart's): bdat_strict_file;
 // - the region map (zone/zone0001.atr) as a whole copy or a file patch: cells of a region past the game's. Cells moved
 //   between the game's own regions are let through;
 // - the zone table (gimmick/world_info.bin) the same: rows past the game's, or one for a region past the game's;
@@ -179,7 +179,8 @@ static void look(Walk *w) {
     int table = !strncmp(key, "bdat/", 5) && (json || ends(key, ".bdat"));
     int records = json && !strncmp(key, "gimmick/", 8) &&
                   (strstr(key, "/arrangement_enemypopdata/") || strstr(key, "/arrangement_locationdata/"));
-    int paint = json && !strncmp(key, "zone/zone0001/", 14) && !strchr(key + 14, '/');
+    int paint = json && ((!strncmp(key, "zone/zone0001/", 14) && !strchr(key + 14, '/')) ||
+                         (!strncmp(key, "zone/chart/", 11) && !strchr(key + 11, '/')));   // world raster, chart
     int map = !strcmp(key, BDAT_RASTER_KEY) || !strcmp(key, BDAT_RASTER_KEY FILE_PATCH_EXT);
     int zones = !strcmp(key, "gimmick/world_info.bin") || !strcmp(key, "gimmick/world_info.bin" FILE_PATCH_EXT);
     char why[300] = "";

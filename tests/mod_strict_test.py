@@ -525,6 +525,11 @@ class ModStrict(unittest.TestCase):
         self.refused({'zone/zone0001.atr.xpatch': file_patch.make(theirs, mine)}, 'holds region 31 by number')
         self.refused({'zone/zone0001/isle.json': {'runs': [[1, 2, 3, 2], [1, 2, 3, 24]]}},
                      'run 2: region 24 by number; write "@region:<name>"')
+        # a chart's paint files (zone/chart/, runtime/far_zone.c) are paint files too; a folder below is not one
+        self.refused({'zone/chart/ice.json': {'runs': [[1, 2, 3, 30]]}},
+                     'run 1: region 30 by number; write "@region:<name>"')
+        self.loads({'zone/chart/ice.json': {'runs': [[1, 2, 3, '@region:ice']]}})
+        self.loads({'zone/chart/old/ice.json': {'runs': [[1, 2, 3, 30]]}})
         # cells moved between the game's own regions
         moved = raster(*((i, 4) for i in range(40, 60)))
         self.loads({'zone/zone0001.atr': moved})

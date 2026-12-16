@@ -441,7 +441,8 @@ site xcx60 main 1a0f9c 1e20294c @page:x9 bd404d21 1e210800 1e20294c
 site xcx60 main 138a90 1e201828 @page:x9 bd404128 52a84e09 1e270121 1e210908 1e201908
 
 # Grass distance (runtime/grass.c, XCX_GRASS_DISTANCE). runtime/grass.c writes three floats to the patch page: +0x100
-# the scale, +0x104 the fine window (30 m x scale) and +0x108 the minimum range (30 m x scale).
+# the scale, +0x104 the fine window (30 m x scale; 30 m with Far grass Lighter) and +0x108 the minimum range (30 m x
+# scale).
 # - The cell loading range: main+0x9972c0 walks the layer table (12-byte entries, +8 the range) and loads, per layer,
 #   the grass cells within +-range of the camera (main+0x9953a0 or main+0x996150). Both range loads multiply by the
 #   scale and then raise the result to the minimum (fmaxnm), so the short fill-in layer (10 m in Primordia) reaches

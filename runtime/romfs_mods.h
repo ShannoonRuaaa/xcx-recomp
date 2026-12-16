@@ -78,6 +78,19 @@ int romfs_game_in_world(void);
 // times, as last looked at: romfs_mods_check_files), 2 it was turned on since, 0 neither (or it has none). For the mark
 // on its Mod priority row.
 int romfs_mod_changed(const char *id);
+// A chart's files (runtime/far_zone.c) as the file map has them, case folded as every mod file is: per loaded mod with
+// any, highest priority first, its zone/chart.json (NULL: none) and its zone/chart/<any>.json paint files in key order,
+// up to cap mods (ROMFS_MODS_MAX takes them all). The mods are the loaded ones only while romfs-enabled.txt is as it
+// was when the game read its data tables (or before it read one): -2 when it is not, -1 out of memory, else how many.
+// Free with romfs_mods_chart_free.
+typedef struct {
+    char id[65];
+    char *manifest;
+    char **paint;
+    int npaint;
+} RomfsChartMod;
+int romfs_mods_chart(RomfsChartMod *out, int cap);
+void romfs_mods_chart_free(RomfsChartMod *m, int n);
 // Writes romfs-enabled.txt back as it was when the game read its data tables; 1 when written.
 int romfs_mods_restore_list(void);
 // 1 when the mods that data tables the game read at start-up would be made from (which mods, in which order, and

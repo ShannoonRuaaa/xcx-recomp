@@ -87,6 +87,11 @@
 # How far from the camera grass loads and is drawn: 1 (the game's ranges, 10 to 90 m per grass layer), 1.5, 2 or 3.
 # Changes take effect at once.
 # grass_distance = 1
+# Far grass above Grass distance 1: full (grass at full density out to 30 m times grass_distance) or lighter (full
+# density only within the game's own 30 m, thinner further out, as the game does at 1; at 3 about 40% less grass
+# memory than full).
+# Changes take effect at once.
+# grass_far = full
 # How many metres further from the camera trees, bushes, rocks and other map objects switch to their detailed models:
 # 0 (the game's distances, under 5 to about 50 m depending on the object), 10, 20, 30, 50, 75, 100, 150, 200, 300,
 # 500, 750 or 1000. Those are the menu's steps; here any value from 0 to 1000 works, and the menu then shows it in
@@ -118,6 +123,9 @@
 # bokeh_clouds = 0
 
 [game]
+# The look of the F1 menu: game (default; the shapes and colors of the game's own menus) or classic (the menu's earlier
+# look, with rounded corners). Takes effect at once.
+# menu_style = game
 # 1 turns cheats on: the F1 menu gets its Cheats tab, and the cheats switched on there run. 0 (default) keeps every
 # cheat off and hides the tab; the cheats chosen in it are kept for the next time. Takes effect at once.
 # cheats = 0
@@ -258,6 +266,9 @@
 # tiles (docs/regions.md). 0 turns this off: such tables are not looked for, the tiles aren't served, and the game runs
 # its own region code and reads its own map files only. Default: 1. Read once a boot.
 # region_tables = 1
+# Map regions past the world's region map from a mod's chart (zone/chart.json, docs/region-paint.md). 0 turns this off:
+# land past the region map takes the region of its edge, as without the chart. Default: 1. Read once a boot.
+# far_zone = 1
 # Save folder. Default: the profile folder next to xcx.exe, else the one the build was made with. A relative path is
 # relative to the folder of xcx.exe; --profile on the command line overrides this.
 # profile_dir =
@@ -341,6 +352,10 @@
 # 0 selects 16 MiB with low memory on and 256 MiB with it off. A value from 1 to 1024 overrides either default.
 # Smaller blocks can save memory but may cause more hitches.
 # vma_block_mib = 0
+# Drop released textures above this percentage of the GPU memory budget (1 to 100). Restart required.
+# 0 disables periodic budget checks. Cache size limits and allocation failure recovery still apply.
+# tex_vram_pressure = 90
+
 # Use separate Vulkan blocks for small texture images. 0 keeps the standard allocator.
 # Set 1 to 1024 MiB per block and restart. Large images use individual allocations.
 # tex_block_mib = 0

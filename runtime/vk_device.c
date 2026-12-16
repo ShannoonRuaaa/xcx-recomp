@@ -412,6 +412,10 @@ static int create_device(void) {
 
     g_vk.heap_block = vk_large_block(cfg_int("XCX_VMA_BLOCK_MIB"), cfg_low_memory());
     rt_log("vk: preferred large heap block %llu MiB", (unsigned long long)(g_vk.heap_block >> 20));
+    int pressure = cfg_int("XCX_TEX_VRAM_PRESSURE");
+    g_vk.texture_pressure = pressure >= 0 && pressure <= 100 ? (unsigned)pressure : 90;
+    if (g_vk.texture_pressure != 90)
+        rt_log("vk: texture pressure threshold %u%% (0 disables the budget check)", g_vk.texture_pressure);
     int texture_mib = cfg_int("XCX_TEX_BLOCK_MIB");
     if (texture_mib > 0 && texture_mib <= 1024) g_vk.texture_block = (VkDeviceSize)texture_mib << 20;
     VmaAllocatorCreateInfo ai = {.physicalDevice = g_vk.phys, .device = g_vk.device, .instance = g_vk.instance,

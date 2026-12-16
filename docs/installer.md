@@ -126,7 +126,8 @@ what is in `mods/`:
   `map/ma9990.wismhd` is a game file, so they are named as map pieces, not as files the game lacks.
 - A region mod's paint files, `zone/zone0001/<name>.json` ([region-paint.md](region-paint.md)), are installed as they
   come and painted onto the game's region map by the game at start-up. The layout check counts them as the game's
-  when `zone/zone0001.atr` is a game file, so they are named as paint files, not as files the game lacks.
+  when `zone/zone0001.atr` is a game file, so they are named as paint files, not as files the game lacks. A chart
+  past the region map, `zone/chart.json` and its paint files `zone/chart/<name>.json`, is counted the same way.
 - A zone's placement records as JSON, `gimmick/<zone>/arrangement_<x>/<name>.json`
   ([placement-files.md](placement-files.md)), are installed as they come and combined into the game's
   `gimmick/<zone>/arrangement_<x>.gimk` by the game when the zone loads. The layout check counts them as the game's

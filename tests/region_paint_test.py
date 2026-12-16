@@ -282,6 +282,29 @@ class RegionPaint(unittest.TestCase):
         self.bad('{"runs": [], "runs": [[0, 0, 1, 1]]}', 'it has "runs" twice')
         self.bad({'runs': [], 'pad': 'x' * (64 << 20)}, 'bigger than 64 MiB')
 
+    def chart(self, text):
+        r = subprocess.run(self.cmd + ['chart', self.put('chart.json', text)], capture_output=True, text=True)
+        self.assertIn(r.returncode, (0, 2), r.stdout + r.stderr)
+        return r.stdout.strip()
+
+    def test_chart_manifest(self):
+        ok = {'origin': [29600, -10400.5], 'cell': 10, 'size': [2080, 2080]}
+        self.assertEqual(self.chart(json.dumps(ok)), 'chart 29600 -10400.5 10 2080 2080')
+        self.assertEqual(self.chart(json.dumps(dict(ok, cell=1, size=[4096, 4096]))),
+                         'chart 29600 -10400.5 1 4096 4096')
+        for bad in ('not json', '[]', json.dumps(dict(ok, extra=1)), json.dumps({'origin': [0, 0], 'cell': 10}),
+                    '{"origin": [0, 0], "origin": [1, 1], "size": [2, 2]}', json.dumps(dict(ok, origin=[0])),
+                    json.dumps(dict(ok, origin=['0', 0])), json.dumps(dict(ok, cell=0)),
+                    json.dumps(dict(ok, cell=1001)),
+                    json.dumps(dict(ok, cell=2.5)), json.dumps(dict(ok, size=[0, 5])),
+                    json.dumps(dict(ok, size=[16385, 1])), json.dumps(dict(ok, size=[5, -1])), ' ' * 5000):
+            self.assertTrue(self.chart(bad).startswith('unmergeable '), bad[:80])
+        for bad in ('{"origin": [1e400, 0], "cell": 10, "size": [5, 5]}', json.dumps(dict(ok, origin=[0, 2e9])),
+                    json.dumps(dict(ok, origin=[99999999999999999999999, 0]))):
+            self.assertIn('origin is not a finite', self.chart(bad), bad)
+        self.assertIn('more than 16777216', self.chart(json.dumps(dict(ok, size=[16384, 1025]))))
+        self.assertEqual(self.chart(json.dumps(dict(ok, size=[16384, 1024]))), 'chart 29600 -10400.5 10 16384 1024')
+
     def test_a_bad_file_paints_nothing_at_all(self):
         cells, _, _ = self.combine(('m', [('bad', {'runs': [[0, 0, 4, 66], [0, 0, 0, 1]]})]), expect=2)
 
@@ -332,6 +355,80 @@ class AuthorTool(unittest.TestCase):
         paint, _ = self.run_tool('polygon', '--region', '24', '--points', '100,-40 140,-40 140,-10 100,-10')
         self.assertEqual(paint['size'], [2000, 2000])
         self.assertEqual(paint['runs'], [[997, 1010, 4, 24], [998, 1010, 4, 24], [999, 1010, 4, 24]])
+
+    def test_chart_grid(self):
+        # a chart from its manifest: cells of 20 m from (30000, -100), floor rule
+        man = self.dir / 'chart.json'
+        man.write_text('{"origin": [30000, -100], "cell": 20, "size": [50, 10]}')
+        g = self.rp.Grid(None, str(man))
+        self.assertEqual([g.col(x) for x in (29990, 30000, 30019.9, 30020, 30999)], [0, 0, 0, 1, 49])
+        self.assertEqual([g.row(z) for z in (-100, -80.1, -80, 99)], [0, 0, 1, 9])
+        self.assertEqual((g.x_of(0), g.z_of(1)), (30010.0, -70.0))
+        paint, _ = self.run_tool('polygon', '--region', '7', '--chart', str(man), '--points',
+                                 '30040,-100 30100,-100 30100,-60 30040,-60')
+        self.assertEqual(paint['size'], [50, 10])
+        self.assertEqual(paint['runs'], [[0, 2, 3, 7], [1, 2, 3, 7]])
+        # the runtime's rules (bdat_merge_check chart in RegionPaint.test_chart_manifest): each of these is refused
+        for bad in ('"size": [50, 10], "extra": 1', '"size": [50, 10.0]', '"size": [16384, 1025]', '"size": [0, 10]',
+                    '"size": [true, 10]', '"size": [50]'):
+            man.write_text('{"origin": [30000, -100], "cell": 20, %s}' % bad)
+            with self.assertRaises(SystemExit, msg=bad):
+                self.rp.Grid(None, str(man))
+        for bad in ('20, "cell": 20', '20, "pad": "%s"' % ('x' * 5000)):   # a key twice; a long file
+            man.write_text('{"origin": [30000, -100], "size": [50, 10], "cell": %s}' % bad)
+            with self.assertRaises(SystemExit, msg=bad[:40]):
+                self.rp.Grid(None, str(man))
+        for raw in (b'{"origin": [0, 0], "cell": 20, "size": [50, 10]',
+                    b'{"origin": [0, 0], "cell": 20, "size": [50, \xff]}'):
+            man.write_bytes(raw)
+            with self.assertRaises(SystemExit, msg=raw):
+                self.rp.Grid(None, str(man))
+        man.write_text('{"origin": [2e9, -100], "cell": 20, "size": [50, 10]}')
+        with self.assertRaises(SystemExit):
+            self.rp.Grid(None, str(man))
+        for bad in ('2.5', '0', '1001', 'true'):
+            man.write_text('{"origin": [30000, -100], "cell": %s, "size": [50, 10]}' % bad)
+            with self.assertRaises(SystemExit, msg=bad):
+                self.rp.Grid(None, str(man))
+
+    def test_chart_mask_glacier_form(self):
+        # the glacier's path: mask pixel -> bake (7 m pixels from -7168) -> chart (turned 28.8 deg, mirrored, moved to
+        # (40000, 0)), composed into one affine and painted on a chart by its floor rule
+        man = self.dir / 'glacier.json'
+        man.write_text('{"origin": [29600, -10400], "cell": 10, "size": [2080, 2080]}')
+        c, s = math.cos(math.radians(28.8)), math.sin(math.radians(28.8))
+        off = 1024   # this 16 x 16 mask is pixels 1024..1039 of the 2048-pixel bake
+        bx0 = by0 = -7168.0 + 7 * off
+        A, B, C = 7 * c, 7 * s, c * bx0 + s * by0 + 40000
+        D, E, F = 7 * s, -7 * c, s * bx0 - c * by0
+        img = bytearray(16 * 16)
+        for py in range(8, 11):
+            for px in range(5, 8):   # a 3 x 3 block of land: 21 m across, whatever the turn
+                img[py * 16 + px] = 255
+        pgm = self.dir / 'glacier.pgm'
+        pgm.write_bytes(b'P5 16 16 255\n' + bytes(img))
+        paint, _ = self.run_tool('mask', '--region', '9', '--chart', str(man), '--image', str(pgm),
+                                 '--affine', ','.join(repr(v) for v in (A, B, C, D, E, F)))
+        got = {(r, col) for r, col0, n, v in paint['runs'] for col in range(col0, col0 + n)}
+        # expected: the cells whose center maps back (the affine's inverse) onto a land pixel
+        det = A * E - B * D
+        want = set()
+        for r in range(2080):
+            z = -10400 + (r + 0.5) * 10
+            if abs(z - (D * 6.5 + E * 9.5 + F)) > 40:
+                continue
+            for col in range(2080):
+                x = 29600 + (col + 0.5) * 10
+                if abs(x - (A * 6.5 + B * 9.5 + C)) > 40:
+                    continue
+                px = (E * (x - C) - B * (z - F)) / det
+                py = (-D * (x - C) + A * (z - F)) / det
+                if 5 <= px < 8 and 8 <= py < 11:
+                    want.add((r, col))
+        self.assertEqual(got, want)
+        # the block's middle texel lands in the chart cell under it
+        tx, tz = A * 6.5 + B * 9.5 + C, D * 6.5 + E * 9.5 + F
+        self.assertIn((math.floor((tz + 10400) / 10), math.floor((tx - 29600) / 10)), got)
 
     def test_polygon_into_and_names(self):
         _, first = self.run_tool('polygon', '--region', '24', '--points', '0,0 100,0 100,30 0,30')

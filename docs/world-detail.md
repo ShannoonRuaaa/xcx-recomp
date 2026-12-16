@@ -1,19 +1,21 @@
 # World detail
 
-Three settings change how much of the game world is loaded and shown around the player. They are the **World detail**
-group at the bottom of the F1 menu's Game tab, and keys in the `[display]` section of `xcx.ini`. All of them apply at
-once while playing and change no game files. They work only on game version 2.0.0: on another version their patch
-sets or code checks are missing, and the menu leaves their rows out.
+These settings change how much of the game world is loaded and shown around the player. They are the **World detail**
+group of the F1 menu's Graphics tab, and keys in the `[graphics]` section of `xcx.ini`. All of them apply at once
+while playing and change no game files. They work only on game version 2.0.0: on another version their patch sets or
+code checks are missing, and the menu shows their rows greyed out.
 
 | Row | Key | Values | Default |
 |---|---|---|---|
 | Grass distance | `grass_distance` | 1, 1.5, 2, 3 (times the game's ranges) | 1 (*Original*), the game's |
+| Far grass | `grass_far` | `full`, `lighter` (above Grass distance 1) | `full` |
 | Object detail range | `object_lod_range` | 0 to 1000 meters added; the menu steps are +10, +20, +30, +50, +75, +100, +150, +200, +300, +500, +750 and +1000 m | 0 (*Original*), the game's |
 | Adjust range to frame rate | `object_lod_mode` | `auto`, `fixed` | `auto` |
 | Crowd distance | `crowd_distance` | 1, 1.5, 2, 3, 4 (times the game's distances) | 1 (*Original*), the game's |
 
-At the defaults the game runs its own code: the `grass` and `crowd` patch sets are off and Object detail range writes
-nothing. Only `grasspool`, the larger grass heap below, is always on.
+At the defaults the game runs its own code: the `grass` and `crowd` patch sets are off, Object detail range writes
+nothing, and the empty-area hooks below only check the grass scale or their own state. Only `grasspool`, the larger
+grass heap below, is always on.
 
 On a Steam Deck these rows can cost frames, Crowd distance most of all. Values that hold the Deck's 40 fps limit, with
 the measurements, are in the Steam Deck guide: [step 4](steam-deck.md#recommended-setup) and
@@ -42,13 +44,35 @@ site and the registers it writes):
   denser layer would still pop in 30 m away at every setting. Those sites read the window from page +0x104.
 - **The minimum range:** the shortest layer (10 m, the low grass right around the character) would still end 30 m out
   at 3x. The range loads raise every scaled range to at least page +0x108.
-- The window and the minimum are both 30 m times the setting (45, 60 or 90 m), so 1 keeps the game's 30 m.
-- **Memory:** above 2x the cells no longer fit the grass system's cell heap. Set `grasspool` makes that heap 12 MiB larger
-  (from 0x1c0000 to 0xdc0000 bytes). It is always on, because the heap is made once when the grass system starts and
-  must already be large when the setting is raised later, so it costs 12 MiB of game memory also at 1x (the game keeps
-  far more than that spare). At 3x the cells take about 6.5 MiB in dense grass, and the heap fragments as the player
-  moves on, so it needs room well beyond the cells in use: a heap less than half this size fills along a dense route.
-  Wherever the cells then no longer fit, frames take about three times as long, until the next load clears the heap.
+- The window and the minimum are both 30 m times the setting (45, 60 or 90 m), so 1 keeps the game's 30 m. Far grass
+  Lighter keeps the window at 30 m (below).
+- **Memory:** above 2x the cells no longer fit the grass system's cell heap. Set `grasspool` makes that heap 12 MiB
+  larger (from 0x1c0000 to 0xdc0000 bytes). It is always on, because the heap is made once when the grass system starts
+  and must already be large when the setting is raised later, so it costs 12 MiB of game memory also at 1x (the game
+  keeps far more than that spare). At 3x the cells take about 5 MiB at the end of a long dense route (6.5 without the
+  empty areas below), and the heap fragments as the player moves on, so it needs room well beyond the cells in use: a
+  heap less than half this size fills along a dense route. Wherever the cells then no longer fit, frames take about
+  three times as long, until the next load clears the heap.
+
+**Empty areas** cost heap too: the fine loader leaves a 96-byte empty marker cell for every 10 m slot that no grass
+polygon reaches, about two thirds of the cells at 3x. Above Original the runtime first tests a whole 40 m block with the
+game's own polygon test and remembers blocks that no polygon reaches, so the slots of such a block skip their markers,
+and all but the first the test too (`runtime/grass_empty.c`, `recomp/grass_empty.py`). A polygon that reaches no part of
+a block can't reach a slot inside it, so the grass drawn stays the same. The blocks are forgotten when the game adds
+grass polygons, when the ranges change and when a loader is set up. At 3x this takes about a quarter less heap: in the
+busiest of 48 places measured across the map, 3.4 MiB instead of 4.6.
+
+**Far grass** (`grass_far`, the row under Grass distance): Full, the default, scales the fine window with the distance
+as above. Lighter keeps the window at the game's own 30 m, so past it the loader's own distance bands thin the grass
+out as they do at Original, while grass still reaches as far. The far ring then looks sparser, and the denser band's
+edge at 30 m, which the scaled window hides, shows again. At 3x the cells take about 40% less heap than with Full
+(2.1 MiB at that busiest place). The row is greyed at Original, where both are the same.
+
+![A grass field at Grass distance 3x with Far grass Full.](images/world-detail-far-grass-full.webp)
+*Grass distance 3x, Far grass Full*
+
+![The same view with Far grass Lighter: the grass past the near field is sparser.](images/world-detail-far-grass-lighter.webp)
+*Grass distance 3x, Far grass Lighter*
 
 `xcx.ini` takes any value from 1 to 3; under 1, text that isn't a number, and NaN count as 1, more than 3 as 3. The
 setting stops at 3 because at 4x grass stops loading and the game then crashes in its cell list code

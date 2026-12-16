@@ -191,6 +191,10 @@ SEG_INIT = 0x3fd110          # the segment manager's init: stp x29, x30, [sp, #-
 # object manager (main+0x36cf40.., the gimmick set it loads for the current region) and main+0xe2dc0 skip such a region,
 # so no enemies, wrecks or other gimmicks spawn in it. A far region answers 0 (runtime/regions.c region_field_test).
 FIELD_TEST = 0x1823e8
+# main+0x18108c: the world raster's lookup (x0 = the raster: cells at +8, width +16, height +20; x1 = the point, x at
+# +0, z at +8; one byte per 10 m cell, a point outside reads the edge cell). Past the raster's edge a mod's chart raster
+# answers (runtime/far_zone.c region_far_zone).
+FAR_ZONE = 0x18108c
 PROBE_REVEAL = 0x3fe980      # a site's probe install reveals segments (x0 = manager, w1 = site): stp x29, x30, [sp, #-0x60]!
 INIT_VALUES = {0x3fd378: 'c->x[0] = region_loop_value(c->x[0]);',
                0x3fd37c: 'ST32(c->x[13], (uint32_t)region_loop_value(c->x[27]));',
@@ -204,7 +208,7 @@ INIT_VALUES = {0x3fd378: 'c->x[0] = region_loop_value(c->x[0]);',
                0xcb07c: 'c->x[21] = region_flag(c, c->x[19], c->x[21]);',
                0xcbdfc: 'c->x[20] = region_flag(c, c->x[21], c->x[20]);',
                0xcbe90: 'c->x[20] = region_flag(c, c->x[21], c->x[20]);'}
-INIT_WORDS = {SEG_INIT: 0xa9ba7bfd, FIELD_TEST: 0x7100601f, PROBE_REVEAL: 0xa9ba7bfd, 0x3fd378: 0x2a1b03e0, 0x3fd37c: 0xb90001bb, 0x3fd39c: 0x2a1b03e1, 0x3fd658: 0x2930cfbb,
+INIT_WORDS = {SEG_INIT: 0xa9ba7bfd, FIELD_TEST: 0x7100601f, FAR_ZONE: 0xf9400408, PROBE_REVEAL: 0xa9ba7bfd, 0x3fd378: 0x2a1b03e0, 0x3fd37c: 0xb90001bb, 0x3fd39c: 0x2a1b03e1, 0x3fd658: 0x2930cfbb,
               0x3fdc7c: 0xb900055b, 0x3ff0bc: 0x2a1403e0, 0x3ff7e0: 0x2a1703e0, 0x3ff630: 0x2a1703e1,
               0xcb07c: 0x0b080275, 0xcbdfc: 0x0b0802b4, 0xcbe90: 0x0b0802b4}
 SLOT_WORDS = {0x3fe9d0: 0x5284a20a, 0x3ffb14: 0x5284a209, 0x563490: 0x5284a20a,
@@ -323,6 +327,8 @@ def entry(mod, address):
         return 'if (region_probe_reveal(c)) return;'
     if address - mod.base == FIELD_TEST:
         return 'if (region_field_test(c)) return;'
+    if address - mod.base == FAR_ZONE:
+        return 'if (region_far_zone(c)) return;'
     if address - mod.base in SET_ENTRIES:
         return 'region_sets_ready(c); region_set_enter(c);'
     if address - mod.base == SEG_CREATE:

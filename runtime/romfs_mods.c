@@ -173,14 +173,23 @@ static int is_raster(const char *key) { return !strcmp(key, BDAT_RASTER_KEY); }
 static int is_paint(const char *key) {
     return !strncmp(key, "zone/zone0001/", 14) && !strchr(key + 14, '/') && ends(key, ".json");
 }
+// A chart's manifest and paint files (zone/chart.json, zone/chart/<any>.json), for runtime/far_zone.c: the game never
+// reads them.
+#define CHART_KEY "zone/chart.json"
+static int is_chart(const char *key) {
+    return !strcmp(key, CHART_KEY) ||
+           (!strncmp(key, "zone/chart/", 11) && !strchr(key + 11, '/') && ends(key, ".json"));
+}
 
 // Files of which every mod's copy is kept, not only the top one's: a data table (bdat/....bdat) or a table of one as
 // bdat-toolset JSON (bdat/.../<table>.json), which are merged, a placement file or a file of its records
 // (gimmick/<zone>/arrangement_<x>/<any>.json), which are combined, the raster and its paint files, which are painted,
-// and a file patch (<path>.xpatch), of which only the top one is used but the lower ones are counted for the log.
+// a chart's manifest and paint files (each mod's are read by runtime/far_zone.c), and a file patch (<path>.xpatch), of
+// which only the top one is used but the lower ones are counted for the log.
 static int keeps_every_copy(const char *key) {
     return (!strncmp(key, "bdat/", 5) && strlen(key) > 10 && (ends(key, ".bdat") || ends(key, ".json"))) ||
-           is_gimk(key) || in_gimmick(key, ".json") || is_raster(key) || is_paint(key) || ends(key, FILE_PATCH_EXT);
+           is_gimk(key) || in_gimmick(key, ".json") || is_raster(key) || is_paint(key) || is_chart(key) ||
+           ends(key, FILE_PATCH_EXT);
 }
 
 // The mod id of a host path <root>/<id>/romfs/..., into id.
@@ -1503,6 +1512,46 @@ int romfs_mods_list_changed(void) {
     int changed = start_list && strcmp(start_list, cur_list) != 0;
     plat_mutex_unlock_shared(&lock);
     return changed;
+}
+
+_Static_assert(MOD_CAP <= ROMFS_MODS_MAX, "romfs_mods_chart gives every loaded mod");
+int romfs_mods_chart(RomfsChartMod *out, int cap) {
+    if (!mods_root()) return 0;
+    maybe_reload();
+    plat_mutex_lock_shared(&lock);
+    if (start_list && strcmp(start_list, cur_list)) {
+        plat_mutex_unlock_shared(&lock);
+        return -2;
+    }
+    BdatModFiles in[MOD_CAP];
+    int ok = 1, merge = 0, nin = gather(CHART_KEY, in, &ok, &merge), n = 0;
+    plat_mutex_unlock_shared(&lock);
+    for (int i = 0; i < nin && ok; i++) {
+        if (n == cap) break;
+        RomfsChartMod *m = &out[n++];
+        memset(m, 0, sizeof *m);
+        snprintf(m->id, sizeof m->id, "%s", in[i].id);
+        m->manifest = in[i].full ? strdup(in[i].full) : NULL;
+        m->paint = in[i].njson ? calloc((size_t)in[i].njson, sizeof *m->paint) : NULL;
+        if ((in[i].full && !m->manifest) || (in[i].njson && !m->paint)) ok = 0;
+        for (int k = 0; ok && k < in[i].njson; k++)
+            if ((m->paint[m->npaint++] = strdup(in[i].json[k])) == NULL) ok = 0;
+    }
+    free_gathered(in, nin);
+    if (!ok) {
+        romfs_mods_chart_free(out, n);
+        return -1;
+    }
+    return n;
+}
+
+void romfs_mods_chart_free(RomfsChartMod *m, int n) {
+    for (int i = 0; i < n; i++) {
+        for (int k = 0; k < m[i].npaint; k++) free(m[i].paint[k]);
+        free(m[i].paint);
+        free(m[i].manifest);
+        memset(&m[i], 0, sizeof m[i]);
+    }
 }
 
 int romfs_mods_restore_list(void) {

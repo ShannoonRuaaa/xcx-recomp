@@ -331,6 +331,7 @@ void *rt_patch_page(void);                                 // the page the patch
 void rt_grass_init(void);                                  // after rt_patches_init: XCX_GRASS_DISTANCE (grass.c)
 void rt_grass_update(void);                                // at every present: applies a changed grass distance
 int rt_grass_available(void);                              // the grass patch set exists (the 2.0.0 update)
+float rt_grass_scale(void);                                // Grass distance as applied (1 before the first update)
 void rt_objlod_update(void);                               // at every present: XCX_OBJECT_LOD_RANGE (objlod.c)
 int rt_objlod_available(void);                             // the 2.0.0 update's map object settings were found
 // the automatic object detail range (objlod.c): its state for the menu; 0 when Auto is not in effect

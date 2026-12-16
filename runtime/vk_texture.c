@@ -29,6 +29,7 @@
 #include "nvn_hmap.h"
 #include "nvn_tex.h"
 #include "tex.h"
+#include "tex_trim.h"
 #include "vk.h"
 #include "vk_exec.h"
 #include "fence_writeback.h"
@@ -580,6 +581,12 @@ static void own_remove(Tex *e) {
     plat_mutex_unlock(&owned_lock);
 }
 
+// Taking back a released texture by its key must recover the same pixels. A mirror can
+// reload from storage only if it contains the latest render. An unmirrored image returns empty.
+static int tex_reloadable(const Tex *e) {
+    return e->pub.mirrored && !e->pub.gpu_owned && !e->gpu_dirty;
+}
+
 static void rel_append(Tex *e) {
     e->cached_bytes = cfg_low_memory() ? own_bytes(e) : 0;
     released_bytes += e->cached_bytes;
@@ -629,12 +636,10 @@ static void destroy_tex(Tex *e) {
 // VRAM pressure (issue #211, a 2 GB GeForce 920MX): the released entries above keep their own device memory, and
 // nothing weighed them against the VRAM budget. Once device-local memory was spent, new images failed with
 // VK_ERROR_OUT_OF_DEVICE_MEMORY, the driver paged the rest, and a submit ended in VK_ERROR_DEVICE_LOST. So while use
-// passes TRIM_HIGH percent of the budget (vk_mem_vram), released entries with their own memory go, oldest first,
-// until the bytes dropped bring use down to TRIM_LOW percent. Their memory returns once their last submission
+// exceeds the configured percentage of the budget (vk_mem_vram), drop released entries with their own memory,
+// oldest first. Leave ten percentage points of headroom. Their memory returns once their last submission
 // retires (destroy_tex defers it). The check runs at a release at most every TRIM_PERIOD_MS, and at once when an
 // image cannot be created (trim_released with all set drops every released entry with its own memory).
-#define TRIM_HIGH 90
-#define TRIM_LOW 80
 #define TRIM_PERIOD_MS 250
 static uint64_t trim_n, trim_bytes, trim_last_ns;   // tex_lock (trim_last_ns: racy, a throttle only)
 
@@ -647,19 +652,23 @@ static uint64_t own_bytes(const Tex *e) {
 }
 
 static uint64_t trim_released(int all) {
+    VkCtx *ctx = vk_ctx();
     uint64_t used, budget, goal = 0;
     int exact;
     if (!all) {
         uint64_t now = plat_now_ns();
         if (now - trim_last_ns < (uint64_t)TRIM_PERIOD_MS * 1000000u) return 0;
         trim_last_ns = now;
-        if (!vk_mem_vram(&used, &budget, &exact) || used <= budget / 100 * TRIM_HIGH) return 0;
-        goal = used - budget / 100 * TRIM_LOW;
+        if (!ctx || !ctx->texture_pressure || !vk_mem_vram(&used, &budget, &exact)) return 0;
+        goal = vk_texture_trim_goal(used, budget, ctx->texture_pressure);
+        if (!goal) return 0;
     }
     uint64_t dropped = 0, n = 0;
     lock();   // recursive: the callers mostly hold it already
     for (Tex *e = rel_head, *nx; e && (all || dropped < goal); e = nx) {
         nx = e->rel_next;
+        // Preserve the original eviction policy at 90% and on allocation failure.
+        if (!all && ctx->texture_pressure < 90 && !tex_reloadable(e)) continue;
         uint64_t b = own_bytes(e);
         if (!b) continue;   // bound to pool memory: dropping it frees nothing
         destroy_tex(e);

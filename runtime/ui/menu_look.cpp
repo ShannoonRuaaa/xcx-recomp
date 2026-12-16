@@ -1,0 +1,140 @@
+// The F1 menu's look (menu_look.h): the shapes the game's menus are built from, as ImGui polygons.
+#include <float.h>
+#include <math.h>
+
+#include "imgui.h"
+#include "imgui_internal.h"   // NavCursorVisible
+
+#include "ui/menu_look.h"
+
+#include <string.h>
+
+extern "C" {
+#include "cfg.h"
+}
+
+namespace look {
+
+static bool g_game = true;   // the style of this frame (latch)
+
+void latch(void) {
+    static unsigned ver = ~0u;
+    unsigned v = cfg_version();
+    if (v == ver) return;
+    ver = v;
+    g_game = strcmp(cfg_value("XCX_MENU_STYLE"), "classic") != 0;
+}
+
+bool on(void) { return g_game; }
+
+static void cut_rect(ImDrawList *dl, ImVec2 a, ImVec2 b, float c) {
+    c = fminf(c, fminf(b.x - a.x, b.y - a.y) * 0.5f);
+    dl->PathLineTo(ImVec2(a.x + c, a.y));
+    dl->PathLineTo(ImVec2(b.x, a.y));
+    dl->PathLineTo(ImVec2(b.x, b.y - c));
+    dl->PathLineTo(ImVec2(b.x - c, b.y));
+    dl->PathLineTo(ImVec2(a.x, b.y));
+    dl->PathLineTo(ImVec2(a.x, a.y + c));
+}
+
+void plate(ImDrawList *dl, ImVec2 a, ImVec2 b, float cut, ImU32 col) {
+    cut_rect(dl, a, b, cut);
+    dl->PathFillConvex(col);
+}
+
+void rim(ImDrawList *dl, ImVec2 a, ImVec2 b, float cut, ImU32 col, float th) {
+    // the stroke is centred on the path: half a width in, so the outline stays inside the rectangle
+    float h = th * 0.5f;
+    cut_rect(dl, ImVec2(a.x + h, a.y + h), ImVec2(b.x - h, b.y - h), fmaxf(cut - h * 0.6f, 0));
+    dl->PathStroke(col, ImDrawFlags_Closed, th);
+}
+
+void cursor(ImDrawList *dl, ImVec2 a, ImVec2 b, float cut, float scale) {
+    float th = fmaxf(roundf(2 * scale), 1.5f);
+    plate(dl, a, b, cut, kRim);
+    plate(dl, ImVec2(a.x + th, a.y + th), ImVec2(b.x - th, b.y - th), fmaxf(cut - th * 0.6f, 0), kCursor);
+}
+
+void row_plate(ImDrawList *dl, ImVec2 a, ImVec2 b, float cut, float scale, bool selected, bool hovered) {
+    if (selected) cursor(dl, a, b, cut, scale);
+    else plate(dl, a, b, cut, hovered ? kPlateHover : kPlate);
+}
+
+void slant(ImDrawList *dl, ImVec2 a, ImVec2 b, float s, ImU32 col) {
+    dl->PathLineTo(ImVec2(a.x + s, a.y));
+    dl->PathLineTo(ImVec2(b.x, a.y));
+    dl->PathLineTo(ImVec2(b.x - s, b.y));
+    dl->PathLineTo(ImVec2(a.x, b.y));
+    dl->PathFillConvex(col);
+}
+
+void slant_rim(ImDrawList *dl, ImVec2 a, ImVec2 b, float s, ImU32 col, float th) {
+    // the stroke is centred on the path: inset by half a width top and bottom, and along the slant by the slant's share
+    float h = th * 0.5f, k = s / fmaxf(b.y - a.y, 1.0f) * h;
+    dl->PathLineTo(ImVec2(a.x + s - k + h, a.y + h));
+    dl->PathLineTo(ImVec2(b.x - h, a.y + h));
+    dl->PathLineTo(ImVec2(b.x - s + k - h, b.y - h));
+    dl->PathLineTo(ImVec2(a.x + h, b.y - h));
+    dl->PathStroke(col, ImDrawFlags_Closed, th);
+}
+
+void title_tab(ImDrawList *dl, ImVec2 a, ImVec2 b, float s, ImU32 col) {
+    dl->PathLineTo(a);
+    dl->PathLineTo(ImVec2(b.x, a.y));
+    dl->PathLineTo(ImVec2(b.x - s, b.y));
+    dl->PathLineTo(ImVec2(a.x, b.y));
+    dl->PathFillConvex(col);
+}
+
+float group_head(ImDrawList *dl, ImVec2 p, float w, const char *name, float scale) {
+    float fs = ImGui::GetFontSize(), h = roundf(fs * 1.5f), cy = roundf(p.y + h * 0.5f);
+    float pw = roundf(22 * scale), ph = fmaxf(roundf(7 * scale), 3);
+    dl->AddRectFilled(ImVec2(p.x + 2 * scale, cy - ph * 0.5f), ImVec2(p.x + 2 * scale + pw, cy + ph * 0.5f), kPill);
+    float tx = p.x + 2 * scale + pw + roundf(12 * scale);
+    dl->AddText(ImVec2(tx, cy - fs * 0.5f), kLabel, name);
+    float lx = tx + ImGui::CalcTextSize(name).x + roundf(16 * scale);
+    if (lx < p.x + w) dl->AddLine(ImVec2(lx, cy), ImVec2(p.x + w, cy), IM_COL32(126, 219, 229, 70), 1.0f);
+    return h;
+}
+
+// a cap's text size, height and width: a disc as wide as high, a box wide enough for its name
+static void cap_size(const char *t, float scale, bool round, float *fs, float *tw, float *h, float *w) {
+    *fs = ImGui::GetFontSize() * 0.62f;
+    *tw = ImGui::GetFont()->CalcTextSizeA(*fs, FLT_MAX, 0, t).x;
+    *h = roundf(ImGui::GetFontSize() * 1.05f);
+    *w = round ? *h : fmaxf(*h * 1.15f, *tw + roundf(12 * scale));
+}
+
+float cap_width(const char *t, float scale, bool round) {
+    float fs, tw, h, w;
+    cap_size(t, scale, round, &fs, &tw, &h, &w);
+    return w;
+}
+
+float cap(ImDrawList *dl, float x, float cy, const char *t, float scale, bool round) {
+    ImFont *font = ImGui::GetFont();
+    float fs, tw, h, w;
+    cap_size(t, scale, round, &fs, &tw, &h, &w);
+    ImVec2 a(x, roundf(cy - h * 0.5f)), b(x + w, a.y + h);
+    if (round) dl->AddCircleFilled(ImVec2(x + w * 0.5f, cy), h * 0.5f, kCap);
+    else dl->AddRectFilled(a, b, kCap, roundf(4 * scale));
+    dl->AddText(font, fs, ImVec2(x + (w - tw) * 0.5f, cy - fs * 0.55f), kCapText, t);
+    return w;
+}
+
+bool button(const char *label, ImVec2 size, float scale) {
+    ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));   // the plate itself shows the selection
+    ImVec2 a = ImGui::GetCursorScreenPos();
+    bool clicked = ImGui::InvisibleButton(label, size, ImGuiButtonFlags_EnableNav);
+    ImGui::PopStyleColor();
+    bool hov = ImGui::IsItemHovered(), foc = ImGui::IsItemFocused() && ImGui::GetCurrentContext()->NavCursorVisible;
+    ImVec2 b(a.x + size.x, a.y + size.y);
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    row_plate(dl, a, b, roundf(10 * scale), scale, foc, hov || ImGui::IsItemActive());
+    const char *end = ImGui::FindRenderedTextEnd(label);
+    ImVec2 ts = ImGui::CalcTextSize(label, end);
+    dl->AddText(ImVec2(roundf(a.x + (size.x - ts.x) * 0.5f), roundf(a.y + (size.y - ts.y) * 0.5f)), kText, label, end);
+    return clicked;
+}
+
+}   // namespace look

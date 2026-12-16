@@ -100,9 +100,9 @@ static inline int bdat_region_is_new(int64_t v) { return v >= 24 && v <= 255 && 
 // a mod adds"), in one of its files. id is the mod's, which the keys it may write start with ("" or NULL: not known).
 // key is the file's place in its romfs folder, in lower case but for a JSON table's name: a data table
 // (bdat/common.bdat), a JSON table (bdat/common/<table>.json), placement records
-// (gimmick/<zone>/arrangement_<x>/<any>.json) or a paint file (zone/zone0001/<any>.json). 1 when the file says the
-// number of something the mod adds, where and what to write instead in why; 0 when not, and for a file that can't be
-// read as its kind (the merge leaves it out with a line).
+// (gimmick/<zone>/arrangement_<x>/<any>.json) or a paint file (zone/zone0001/<any>.json, or a chart's
+// zone/chart/<any>.json). 1 when the file says the number of something the mod adds, where and what to write instead in
+// why; 0 when not, and for a file that can't be read as its kind (the merge leaves it out with a line).
 // game gives the game's own copy of a data table file or a placement file, unpacked, kept until this returns (NULL:
 // can't be read now, and what only the game's file can tell is then let through; a size of 0: the game has no such
 // file). Asked only where a number, a key or a label written by hand needs it: never for a mod that writes names alone.
@@ -309,6 +309,7 @@ int bdat_merge_next_status(int i, char *out, size_t cap, int *kind);   // of the
 #define BDAT_RASTER_KEY "zone/zone0001.atr"
 #define BDAT_RASTER_HEAD 32
 #define BDAT_PAINT_MAX (64u << 20)   // the largest paint file read, in bytes
+#define BDAT_RASTER_PAINT_MAX 256    // a mod's paint files used per raster, the first in name order
 
 // The region number to paint for mod (its index in the combine's mods), where mods are given numbers (mod ids): for a
 // name ("@region:<name>"), the number it was given: 1, or 0 when it has none; for a number (name NULL, *number the
@@ -333,6 +334,24 @@ typedef struct {
 int bdat_raster_paint(uint8_t *cells, uint32_t width, uint32_t height, const uint8_t *json, size_t size,
                       BdatRegionName names, void *nctx, int mod, uint8_t *owner, uint8_t mark, uint32_t *lost,
                       BdatPaintCount *count, char *why, size_t cap);
+
+// The layers of mods (highest priority first) on a raster's cells (w x h region bytes, row by row), lowest priority
+// first so a higher mod's cell wins: per mod its whole copy's changed cells against base (a world raster's file; NULL:
+// a chart, which has no whole copies), then its paint files (its json) in the order of their names without ".json".
+// Notes (what: "raster" or "chart") say what each mod painted and what was left out, one line each. Returns how many
+// mods' layers were used, or -1 (out of memory, or n past the mods it takes). bdat_raster_combine uses it.
+int bdat_raster_layers(uint8_t *cells, uint32_t w, uint32_t h, const BdatInput *base, const BdatInput *mods, int n,
+                       BdatRegionName names, void *nctx, const char *what, BdatNote note, void *ctx);
+
+// A far raster's manifest (zone/chart.json, runtime/far_zone.c): {"origin": [x0, z0], "cell": c, "size": [w, h]},
+// at most CHART_MANIFEST_MAX bytes, c 1..CHART_CELL_MAX meters, w and h 1..CHART_SIDE_MAX and at most CHART_CELLS_MAX
+// cells (one byte each, so the chart stays under 16 MiB). 1 read, 0 not (the reason in why).
+#define CHART_MANIFEST_MAX 4096u
+#define CHART_CELL_MAX 1000u
+#define CHART_SIDE_MAX 16384u
+#define CHART_CELLS_MAX (16u << 20)
+int bdat_chart_manifest(const uint8_t *json, size_t size, double origin[2], uint32_t *cell, uint32_t *width,
+                        uint32_t *height, char *why, size_t cap);
 
 // The world raster of every mod in mods (highest priority first) put on the game's (base): per mod, lowest priority
 // first, the cells its whole copy changes (if it has one), then its paint files (the json of its BdatInput, in name

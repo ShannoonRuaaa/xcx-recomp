@@ -331,6 +331,7 @@
  "layout.placement_json": "{count} of these are placement records as JSON (gimmick/.../arrangement_.../): the game combines them into its placement files when an area loads, so they apply at the next area load.",
  "layout.map_pieces": "{count} of these are map pieces (map/ma9990.pieces/): the game puts them together with its own map when it starts, so they apply at the next start.",
  "layout.region_paint": "{count} of these are region paint files (zone/zone0001/): the game paints them onto its region map when it starts, so they apply at the next start.",
+ "layout.region_chart": "{count} of these are a region chart past the world map (zone/chart.json, zone/chart/): the game reads it while the world loads, and it applies at the next start.",
  "layout.file_patches": "{count} of these are file patches (.xpatch): the game puts each on its own copy of the file when it opens it.",
  "layout.mod_root": "Kept in the mod's own folder, where the game reads them: {files}.",
  "mods.overlap_note": "{name} and {others} are both on; one contains the other. That is fine: where both set the same value the game takes it once."

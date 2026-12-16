@@ -603,6 +603,37 @@ int main(void) {
     game_reads();
     verify(romfs_mods_generation() == before_mount, "with the list unchanged, nothing is looked at again");
 
+    // a chart's files (runtime/far_zone.c): every mod's copy, case folded as every mod file is, paint files in key
+    // order, a deeper file none of them; and none while the list is not the one the game started with
+    put("a/romfs/Zone/Chart.JSON", "{}");
+    put("a/romfs/zone/Chart/B.json", "{}");
+    put("a/romfs/zone/chart/a.json", "{}");
+    put("a/romfs/zone/chart/deep/x.json", "{}");
+    put("a/romfs/zone/chart/notes.txt", "");
+    put("b/romfs/zone/chart/a.json", "{}");
+    romfs_mods_restore_list();   // the list as the game started with it
+    romfs_mods_reload();
+    game_reads();
+    {
+        RomfsChartMod m[ROMFS_MODS_MAX];
+        int n = romfs_mods_chart(m, ROMFS_MODS_MAX);
+        verify(n == 2 && !strcmp(m[0].id, "a") && !strcmp(m[1].id, "b"), "a chart's files: every mod that has any");
+        verify(n == 2 && m[0].manifest && ends(m[0].manifest, "/Chart.JSON") && !m[1].manifest,
+               "the manifest in any letter case, and none for a mod without one");
+        verify(n == 2 && m[0].npaint == 2 && ends(m[0].paint[0], "/a.json") && ends(m[0].paint[1], "/B.json") &&
+                   m[1].npaint == 1 && strstr(m[1].paint[0], "/b/romfs/") && ends(m[1].paint[0], "/a.json"),
+               "the paint files directly in the folder, in key order, each mod's own copy");
+        romfs_mods_chart_free(m, n > 0 ? n : 0);
+        n = romfs_mods_chart(m, 1);
+        verify(n == 1 && !strcmp(m[0].id, "a"), "a cap of one gives the top mod");
+        romfs_mods_chart_free(m, n > 0 ? n : 0);
+        put("romfs-enabled.txt", "b\na\n");
+        game_reads();
+        verify(romfs_mods_chart(m, ROMFS_MODS_MAX) == -2, "none with the list changed since start-up");
+        romfs_mods_restore_list();
+        game_reads();
+    }
+
     if (!failures) printf("ok %d\n", checks);
     return failures;
 }

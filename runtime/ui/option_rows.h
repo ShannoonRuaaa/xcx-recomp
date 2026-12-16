@@ -32,6 +32,8 @@ void opt_indent_next(void);
 // Page text that is not a row: a group heading in the accent colour, a wrapped paragraph (warn: the warning colour).
 void opt_group(UiTextId title);
 void opt_group_raw(const char *title);   // a group heading not from ui_text (a cheat list's)
+void opt_section(const char *title);     // a section heading on a page of ImGui widgets (Mods): follows the Menu style
+void opt_scale(float scale);             // the menu's scale for this frame: headings drawn outside opt_begin use it
 void opt_text(UiTextId text, bool warn = false);
 
 // The return value of every row: true when it changed the setting this frame.

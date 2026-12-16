@@ -24,10 +24,11 @@ jobs:
       # Battle spoils' setting, hooks and list (runtime/battle_spoils.c through tests/battle_spoils_check.c),
       # Battle music's rule on a simulated battle director and music manager (tests/battle_music_check.c),
       # the Enemy Index filter list grown by mod region checkboxes (runtime/region_book.h through tests/region_book_check.c),
-      # the Collectopedia's pages for mod regions (runtime/collect_regions.c through tests/collect_regions_check.c)
+      # the Collectopedia's pages for mod regions (runtime/collect_regions.c through tests/collect_regions_check.c),
+      # the grass loader's empty blocks (runtime/grass_empty.c through tests/grass_empty_check.c)
       # and every settings description in every menu language fitting the menu's description pane. The runner's clang;
       # a skip for want of it fails (it would be a pass that tested nothing). No game files.
-      - name: Day length, Battle results, Battle spoils, battle music, Enemy Index, Collectopedia pages and menu text tests
+      - name: Day length, Battle results, Battle spoils, battle music, Enemy Index, Collectopedia pages, grass empty blocks and menu text tests
         env:
           XCX_CLANG: clang
           XCX_REQUIRE_CLANG: "1"
@@ -39,6 +40,7 @@ jobs:
           python tests/battle_music_test.py -v
           python tests/region_book_test.py -v
           python tests/collect_regions_test.py -v
+          python tests/grass_empty_test.py -v
           python tests/menu_text_test.py -v
           python tests/cfg_rows_test.py -v
           python tests/release_tools_test.py -v

@@ -298,6 +298,23 @@ class PlanTest(unittest.TestCase):
         p = mod_layout.plan(members('isle/zone/zone0001/isle.json'), g)
         self.assertEqual((p.how, p.top, p.matched, p.new_files), ('matched', 'isle', 1, []))
 
+    def test_region_chart(self):
+        # a chart past the region map: zone/chart.json and its paint files in zone/chart/, any case; deeper is not one
+        g = game('bdat/common.bdat', 'zone/zone0001.atr')
+        p = mod_layout.plan(members('ice/romfs/zone/chart.json', 'ice/romfs/Zone/Chart/Ice.JSON',
+                                    'ice/romfs/zone/chart/old/x.json', 'ice/romfs/zone/chart/notes.txt'), g)
+        self.assertEqual(p.chart_files, ['Zone/Chart/Ice.JSON', 'zone/chart.json'])
+        self.assertEqual(p.paint_files, [])
+        self.assertEqual(p.new_files, ['zone/chart/notes.txt', 'zone/chart/old/x.json'])
+        for lang, text in (('en', '2 of these are a region chart'), ('ru', '2 из них')):
+            cat = json.loads((ROOT / 'installer' / 'text' / (lang + '.json')).read_text(encoding='utf-8'))
+            lines = mod_layout.describe(p, lambda i, **k: cat[i].format(**k))
+            self.assertTrue(any(text in line and 'zone/chart/' in line for line in lines), lines)
+        self.assertTrue(mod_layout.needs_confirm(p))
+        # without a romfs folder the chart alone places the mod
+        p = mod_layout.plan(members('ice/zone/chart.json', 'ice/zone/chart/a.json'), g)
+        self.assertEqual((p.how, p.top, p.matched, p.new_files), ('matched', 'ice', 2, []))
+
     def test_tables_only(self):
         # the Tweaks mod's options: whole tables as JSON in bdat/<file>/, no game file at all; placed by the bdat
         # file each table belongs to, the archive's names kept as they are

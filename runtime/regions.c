@@ -267,6 +267,7 @@ static int tables_off(void) {   // XCX_REGION_TABLES=0: no table lookups at all
 static void far_setup(Cpu *c) {
     if (tables_off()) {   // switched off: decided at once, without a call into the game
         far_ready = 1;
+        far_zone_prepare();
         return;
     }
     if (!names_table) names_table = rt_call(c, TABLE_BY_HASH, 1, (uint64_t)0x97991FA4u);
@@ -282,6 +283,7 @@ static void far_setup(Cpu *c) {
     }
     if (far_count) rt_log("regions: %u far region(s), slots %u..%u", far_count, EXT_FIRST, EXT_FIRST + far_count - 1);
     sets_setup(c);
+    far_zone_prepare();   // under the world load, not at the first step past the world raster
 }
 
 // The game's table lookups clobber guest registers, and these run at a function's entry with its arguments live.
@@ -349,6 +351,10 @@ static void log_rows(volatile int *logged, const char *panel, int64_t layout_row
 uint64_t region_loop_value(uint64_t slot) { return slot < VSLOTS ? region_id((uint32_t)slot) : slot; }
 
 int region_loop_skip(uint64_t counter) { return counter == REGION_SLOTS && ext_room; }
+
+// Read without a lock from the lookup's threads while far_setup writes far_vslot on another: a stale read is a 16-bit
+// value read whole, and gives "not set up", so that one lookup gets the game's edge cell.
+int region_known(uint32_t id) { return id < REGION_SLOTS || (id <= 255 && live(far_vslot[id])); }
 
 uint64_t region_slot_end(void) { return ext_room ? EXT_FIRST + ext_room : REGION_SLOTS; }
 

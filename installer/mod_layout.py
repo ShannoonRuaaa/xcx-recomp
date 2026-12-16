@@ -99,6 +99,13 @@ class Plan:
         return sorted(g for g in self.files.values() if is_paint_file(g))
 
     @property
+    def chart_files(self):
+        """A chart past the region map and its paint files (zone/chart.json, zone/chart/<name>.json): installed as they
+        come, read when the game starts, never game files of their own (docs/region-paint.md, "Past the world
+        raster")."""
+        return sorted(g for g in self.files.values() if is_chart_file(g))
+
+    @property
     def file_patches(self):
         """File patches (<path>.xpatch, as tools/file_patch.py writes them): installed as they come, put on the game's
         own copy of <path> when the game opens it, never game files of their own. One for a file the game's archive
@@ -116,11 +123,11 @@ class Plan:
 
     @property
     def new_files(self):
-        """The added files that are not JSON tables, placement records, map pieces or region paint files, and the
-        patches of placement files the package also has records for (a file patch among them is one the game never
+        """The added files that are not JSON tables, placement records, map pieces, region paint files or a chart, and
+        the patches of placement files the package also has records for (a file patch among them is one the game never
         uses)."""
         added = [g for g in self.added if not is_table_json(g) and not is_placement_json(g) and not is_map_piece(g)
-                 and not is_paint_file(g)]
+                 and not is_paint_file(g) and not is_chart_file(g)]
         listed = set(added)
         return added + [g for g in self.combined_patches if g not in listed]
 
@@ -152,6 +159,16 @@ def is_map_piece(game_path):
     return len(parts) == 3 and parts[0] == 'map' and parts[1] == 'ma9990.pieces' and parts[2] != ''
 
 
+def is_chart_file(game_path):
+    """A mod's chart past the region map, zone/chart.json, or one of its paint files, zone/chart/<name>.json
+    (docs/region-paint.md, "Past the world map"). Matched in any case, as the game finds it; a file deeper in the
+    folder is not one."""
+    parts = game_path.lower().split('/')
+    return (len(parts) == 2 and parts[0] == 'zone' and parts[1] == 'chart.json'
+            or len(parts) == 3 and parts[0] == 'zone' and parts[1] == 'chart' and parts[2].endswith('.json')
+            and len(parts[2]) > 5)
+
+
 def is_paint_file(game_path):
     """A region paint file, zone/zone0001/<name>.json, which the game paints onto its region map zone/zone0001.atr
     (docs/region-paint.md). Matched in any case, as the game finds it; a file deeper in the folder is not one."""
@@ -176,14 +193,14 @@ def table_target(game_path):
 
 def in_game(game_path, game):
     """Whether a path is a game file, a JSON table or placement records of one, a map piece of the game's map, a paint
-    file of its region map, or a patch of a file of the game's archive (the game patches only those: a patch of a loose
-    file of the RomFS is never used)."""
+    file of its region map or a chart past it, or a patch of a file of the game's archive (the game patches only
+    those: a patch of a loose file of the RomFS is never used)."""
     if not game:
         return False
     return (game_path in game or is_table_json(game_path) and table_target(game_path) in game
             or is_placement_json(game_path) and placement_target(game_path) in game
             or is_map_piece(game_path) and MAP_HEADER in game
-            or is_paint_file(game_path) and REGION_RASTER in game
+            or (is_paint_file(game_path) or is_chart_file(game_path)) and REGION_RASTER in game
             or is_file_patch(game_path) and game.in_archive(game_path[:-len(FILE_PATCH_EXT)]))
 
 
@@ -422,6 +439,8 @@ def describe(p, cat):
         lines.append(cat('layout.map_pieces', count=len(p.map_pieces)))
     if p.paint_files:
         lines.append(cat('layout.region_paint', count=len(p.paint_files)))
+    if p.chart_files:
+        lines.append(cat('layout.region_chart', count=len(p.chart_files)))
     if p.file_patches:
         lines.append(cat('layout.file_patches', count=len(p.file_patches)))
     if p.root_files:
@@ -437,5 +456,5 @@ def needs_confirm(p):
     """Whether the player should see the plan before anything is written: anything but a plain romfs archive whose
     files are all the game's."""
     return (p.how not in ('romfs', 'loader') or bool(p.new_files) or bool(p.tables) or bool(p.placements)
-            or bool(p.map_pieces) or bool(p.paint_files) or bool(p.file_patches)
+            or bool(p.map_pieces) or bool(p.paint_files) or bool(p.chart_files) or bool(p.file_patches)
             or any(why == 'outside' for _, why in p.left_out))
