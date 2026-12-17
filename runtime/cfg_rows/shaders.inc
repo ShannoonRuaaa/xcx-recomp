@@ -23,5 +23,6 @@ CFG_KEY("TEST_PREPARE_SHADERS")   // a test key: read from the environment only 
 CFG_KEY("VS_OUTS")
 CFG_KEY("XLATE")
 CFG_KEY("XLATE_ID")
+CFG_KEY("XLATE_INLINE")   // 0: shaders through files, as with a translator that has no inline mode
 CFG_KEY("XLATE_KEEP")
 CFG_KEY("XLATE_PROCS")

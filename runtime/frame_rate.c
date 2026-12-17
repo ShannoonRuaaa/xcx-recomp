@@ -82,6 +82,12 @@ static int xcx_rate = -2;
 static _Atomic uint32_t *xcx_words;
 static int xcx_cut;   // a cutscene runs at 30 fps: the step stays 1/30 s
 
+static void xcx_title_step_store(void) {   // each present and rate change: the title and the rate change on their own
+    uint32_t one = 0x3f800000;   // 1.0f
+    uint32_t v = romfs_game_in_world() ? one : atomic_load_explicit(&xcx_words[3], memory_order_relaxed);
+    atomic_store_explicit(&xcx_words[15], v, memory_order_release);   // +0x7c
+}
+
 static void xcx_rate_store(double hz, double fps) {   // hz: the game's vsync rate; fps: frames per second shown
     static double stored, stored_fps;
     if (hz == stored && fps == stored_fps) return;
@@ -100,12 +106,7 @@ static void xcx_rate_store(double hz, double fps) {   // hz: the game's vsync ra
     uint32_t f;
     memcpy(&f, &frame, 4);
     atomic_store_explicit(&xcx_words[14], f, memory_order_release);   // +0x78: the time one frame shows
-}
-
-static void xcx_title_step_store(void) {   // each present: the title and the rate change on their own
-    uint32_t one = 0x3f800000;   // 1.0f
-    uint32_t v = romfs_game_in_world() ? one : atomic_load_explicit(&xcx_words[3], memory_order_relaxed);
-    atomic_store_explicit(&xcx_words[15], v, memory_order_release);   // +0x7c
+    xcx_title_step_store();   // keep +0x7c aligned with +0x4c on rate changes before the next present
 }
 
 static void xcx_wait_store(double seconds) {
@@ -160,7 +161,6 @@ void frame_step_init(void) {
     if (rt_patch_enabled(xcx_rate)) {
         xcx_words = (_Atomic uint32_t *)((uint8_t *)rt_patch_page() + 0x40);
         xcx_rate_store(60, 60);
-        xcx_title_step_store();
         xcx_wait_store(1.0 / 60);
         frame_limit_live();
         rt_log("frame rate: one vsync per frame, the game steps the measured frame time (5-frame average of display "
@@ -222,7 +222,7 @@ static void frame_limit_live(void) {
     limit_hz = hz;
     if (fps60_set == -2) fps60_set = rt_patch_set("fps60");
     if (fps60_set >= 0) rt_patch_switch(fps60_set, hz != 30);
-    if (xcx_words) {
+    if (xcx_words && !xcx_cut) {
         double r = hz ? hz : gfx_window_refresh_hz();
         r = r < LIMIT_MIN_HZ ? 60 : r > LIMIT_MAX_HZ ? LIMIT_MAX_HZ : r;
         xcx_rate_store(r, r);

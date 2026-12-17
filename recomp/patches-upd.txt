@@ -230,6 +230,23 @@ set uifit XCX_UI_FIT 1
 site uifit main 56094c 1e323a23 @page:x9 bd406925 1e250a52 1e323a23
 site uifit main a17580 1e213801 @page:x9 bd406925 1e250821 1e213801
 
+# Four of the pieces placed that way stop at the canvas's sides instead of leaving the frame: the target marker
+# (main+0x6164e0, its center 24 to width - 24) and three label windows (main+0x57ee88, +0x646014, +0x669318: 70 from each
+# side). Their projected x now runs past the canvas to the frame's edge, so the marker of a part near the 16:9 border
+# stopped there (#526). Each limit moves out by the room beside the canvas: the patch page's +0x80 and +0x84 are the
+# marker's left limit and what is added to the width for its right one (the code then takes the marker's 48 off), +0x88
+# and +0x8c the label windows' two (resolution.c ui_fit_init). The registers used are written again before any read.
+site uifit main 616534 1e271001 @page:x8 bd408101
+site uifit main 6165e8 1e271001 @page:x8 bd408101
+site uifit main 616544 1e212921 @page:x9 bd408521 1e212921
+site uifit main 57ef74 52b85188 @page:x8 b9408d08
+site uifit main 57ef78 52a85189 @page:x9 b9408929
+site uifit main 57ef8c 52a85188 @page:x8 b9408908
+site uifit main 646100 52a85188 @page:x8 b9408908
+site uifit main 646130 52b85188 @page:x8 b9408d08
+site uifit main 669404 52a85188 @page:x8 b9408908
+site uifit main 669434 52b85188 @page:x8 b9408d08
+
 # The narrowed canvas leaves room at both sides, but the interface draws only what overlaps the canvas, so the map (#90)
 # and the Affinity Chart (#91) stopped at its 16:9 edges. Two tests decide that:
 # - The map (main+0x7a7c60) and the chart (main+0x87f0d0) give their tile and portrait object a visible rect, the canvas

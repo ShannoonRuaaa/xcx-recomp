@@ -61,6 +61,7 @@ import battle_music  # noqa: E402
 import dev_warp  # noqa: E402
 import grass_empty  # noqa: E402
 import render_lists  # noqa: E402
+import enemy_index  # noqa: E402
 import layout_files  # noqa: E402
 import file_cancel  # noqa: E402
 import load_menu  # noqa: E402
@@ -269,6 +270,7 @@ class Emitter:
         self.grass_empty = grass_empty.verified(mod)
         self.render_lists = render_lists.verified(mod)
         self.layout_files = layout_files.verified(mod)
+        self.enemy_index = enemy_index.verified(mod)
         self.romfs_mods = romfs_mods.verified(mod)
         self.mod_state = mod_state.verified(mod)
         self.regions = regions.verified(mod)
@@ -692,6 +694,8 @@ class Emitter:
                     emit(i, '    ' + hook)
                 if self.regions and (hook := regions.after(mod, a)):
                     emit(i, '    ' + hook)
+                if self.enemy_index and (hook := enemy_index.after(mod, a)):
+                    emit(i, '    ' + hook)
                 if self.avatar_beard and (hook := avatar_beard.after(mod, a)):
                     emit(i, '    ' + hook)
                 if self.grass_empty and (hook := grass_empty.after(mod, a)):
@@ -770,6 +774,8 @@ def chunk_text(name, number, emitter, fns):
         hook_header += '#include "mod_state.h"\n'
     if any(re.search(r'\bregion_\w+\(', s) for s in body):
         hook_header += '#include "regions.h"\n'
+    if any('enemy_index_page(' in s for s in body):
+        hook_header += '#include "enemy_index.h"\n'
     if any('creator_ui_' in s for s in body):
         hook_header += '#include "creator_ui.h"\n'
     if any('avatar_hair_' in s for s in body):
@@ -1069,6 +1075,7 @@ def main():
     romfs_mods.validate_patches(table)
     render_lists.validate_patches(table)
     layout_files.validate_patches(table)
+    enemy_index.validate_patches(table)
     regions.validate_patches(table)
     session_test.validate_patches(table)
     native_ui.validate_patches(table)

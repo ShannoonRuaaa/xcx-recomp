@@ -342,6 +342,10 @@ int plat_file_replace(const char *from, const char *to);  // rename, replacing t
 // Writes path.<pid>.<tid>.tmp, flushes it to the disk and renames it over path: a crash leaves the old file or the new
 // one, never a torn or zero-filled one. 1 on success.
 int plat_file_write_atomic(const char *path, const void *data, size_t n);
+// A file other processes may write at the same time, readers seeing the old content or the new, never a mix; nothing is
+// flushed (a crash may leave it torn: for files checked when read, such as the shader cache's). Linux: path.<pid>.<tid>
+// .tmp renamed over path. Windows: plat_file_write, whose handle shares nothing while it writes. 1 on success.
+int plat_file_write_shared(const char *path, const void *data, size_t n);
 int plat_file_flush(const char *path);                   // flushes a written file's data to the disk; 1 on success
 int plat_file_sync(FILE *f);                              // fflush, then the file's data to the disk; 1 on success
 // fseek and ftell with 64-bit offsets (a long is 32 bits on Windows).
@@ -426,6 +430,13 @@ PlatFile *plat_fs_create(const char *path, int *err);     // a new file for writ
 int64_t plat_file_pwrite(PlatFile *f, const void *buf, uint32_t n, uint64_t off);   // bytes written, -1 on error
 int plat_file_set_size(PlatFile *f, uint64_t size);       // PLAT_FS_*
 int plat_file_fsync(PlatFile *f);                         // the file's data to the disk; 1 on success
+// An advisory lock across processes on a file opened with plat_fs_open. Threads of one process share it, so they need
+// a lock of their own as well. It covers no bytes of the file: other handles still read them. Waits up to timeout_ms:
+// PLAT_LOCK_OK, PLAT_LOCK_TIMEOUT (another process holds it, or an error), PLAT_LOCK_NONE (the file system has no
+// locks: nothing is held, and plat_file_unlock must not be called).
+enum { PLAT_LOCK_NONE = -1, PLAT_LOCK_TIMEOUT = 0, PLAT_LOCK_OK = 1 };
+int plat_file_lock(PlatFile *f, uint32_t timeout_ms);
+void plat_file_unlock(PlatFile *f);
 int plat_temp_dir(char *out, size_t cap);                 // the user's temporary directory, no trailing separator
 int plat_exe_path(char *out, size_t cap);                 // path of the running executable; 0 on failure
 uintptr_t plat_exe_base(void);                            // where the executable is loaded
@@ -499,6 +510,9 @@ void plat_cpu_load(PlatLoad *l, float *total_pct, float *proc_pct, float *temp_c
 // the desktop compositor's included), the same for this process's use alone (-1 where the system gives no share per
 // process), and the adapter's dedicated memory in use in MB. Any GPU vendor.
 void plat_gpu_load(PlatLoad *l, float *load_pct, float *game_pct, float *vram_used_mb);
+// Physical bytes available for optional allocations and remaining commit. Linux uses MemAvailable
+// for both. A failed reading gives zero for both so the worker releases its spares.
+uint64_t plat_memory_available(uint64_t *commit);
 // Physical memory in MB: in use and installed on the machine, and this process's working set.
 void plat_mem_info(float *used_mb, float *total_mb, float *proc_mb);
 // This process's memory in bytes: resident (the working set) and private (Windows: committed private bytes; Linux: the

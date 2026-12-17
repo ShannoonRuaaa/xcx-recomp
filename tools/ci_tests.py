@@ -62,6 +62,7 @@ TESTS = [
     (['tests/cheats_groups_test.py', '-v'], BOTH, [], "the Cheats tab's group rows against the built-in cheat list"),
     (['tests/cheats_pace_test.py', '-v'], BOTH, [], "tools/cheats.py's frame-rate step for caves that add a constant each run"),
     (['tests/build_game_quoting_test.py', '-v'], LINUX, [], "tools/build_game.py's arguments through Ninja and /bin/sh"),
+    (['tests/build_game_lifted_ld_test.py', '-v'], LINUX, [], "tools/build_game.py's lifted.ld section isolation under ld.lld"),
     # By module name: tests/release has no __init__.py, so unittest discover refuses it as a start directory.
     (['-m', 'unittest', '-v', 'tests.release.test_mod_packaging'], BOTH, [],
      'the mod packaging of the release and the installer steps that use it'),
@@ -85,6 +86,7 @@ TESTS = [
     (['tests/menu/load_menu_check.py'], LINUX, [], "the Load menu hooks on synthetic memory (it maps memory at the "
      "game's addresses: POSIX only)"),
     (['tests/file_cancel_test.py', '-v'], BOTH, [], 'a file holder that may only cancel its own read'),
+    (['tests/enemy_index_test.py', '-v'], BOTH, [], 'the Enemy Index fields a number of defeats shows'),
     (['tests/layout_files_test.py', '-v'], BOTH, [], 'a layout file kept loaded while live layout nodes use it'),
     (['tests/online_route_test.py', '-v'], BOTH, [], "the Online routing table and the co-op add-on registration"),
     (['tests/credits_test.py', '-v'], BOTH, [], "the credit lines beside the settings rows and the README's People section"),
@@ -95,6 +97,8 @@ TESTS = [
     (['tests/coop_hub_test.py', '-v'], BOTH, [], "the co-op hub: a room's members and the forwarding between them"),
     (['tests/coop_transport_test.py', '-v'], BOTH, [],
      'the co-op transport on loopback: four games join, send, split, leave; the budget; the hub on its own thread'),
+    (['tests/coop_link_test.py', '-v'], BOTH, [],
+     'the encrypted link between two co-op members: secrets, altered and repeated datagrams, bad networks'),
     (['tests/coop_session_test.py', '-v'], BOTH, [],
      'the co-op session and roster on a fake transport, then on loopback: join late, drop, a second generation'),
     (['tests/coop_addon_test.py', '-v'], BOTH, [],
@@ -107,10 +111,13 @@ TESTS = [
     (['tests/sim_online_saves_test.py', '-v'], BOTH, [], 'simulated online writes its own files only, none in saves'),
     (['tests/vk_commit_probe_test.py', '-v'], BOTH, [r'^Vulkan headers unavailable$'],
      'Host commit readings around a Vulkan allocation'),
+    (['tests/headroom_reserve_test.py', '-v'], BOTH, [], 'System memory reserve for spare Vulkan blocks'),
     (['tests/mem_readable_test.py', '-v'], BOTH, [], "plat_mem_readable on the real platform file: owned memory, the null "
      "page, ranges that wrap past the top"),
     (['tests/collectopedia_pictures_test.py', '-v'], BOTH, [],
      "tools/collectopedia_pictures.py's BC7 encoder, DDS files and banner grading, on pictures made in the test"),
+    (['tests/grass_bend_test.py', '-v'], BOTH, [],
+     "the trail bent grass keeps, on paths made in the test, and that the grass shaders read it where it is written"),
 ]
 
 # (test, the OSes it is left out on, why)
@@ -127,8 +134,10 @@ LEFT_OUT = [
      'row_keys_test.py, row_of_test.py, mod_strict_test.py, region_guide_test.py, gimk_merge_test.py, '
      'file_patch_test.py', BOTH,
      'run by Data table merge tests'),
+    ('tests/mod_whole_test.py', BOTH, 'run by Data table merge tests'),
     ('tests/far_zone_test.py', BOTH, 'run by Data table merge tests'),
     ('tests/mods_archive_test.py, mods_library_test.py, mods_manager_test.py', BOTH, 'run by Mod manager tests'),
+    ('tests/mod_status_test.py', BOTH, 'run by Mod manager tests'),
     ('tests/day_length_test.py, battle_results_test.py, battle_spoils_test.py, battle_music_test.py, '
      'region_book_test.py, collect_regions_test.py, grass_empty_test.py, menu_text_test.py, ini_sections_test.py',
      BOTH, 'run by Content guard'),
@@ -136,13 +145,18 @@ LEFT_OUT = [
      'run_game_test.py, run_suite_test.py, test_hooks_gate_test.py', BOTH, 'run by Content guard'),
     ('tests/hook_sites_test.py, mod_state_test.py, cheats_state_test.py, cheats_registers_test.py, '
      'region_layout_test.py, region_sets_test.py, region_order_test.py, minimap_tiles_test.py, '
-     'mod_zip_test.py', BOTH,
+     'mod_zip_test.py, builtin_mods_test.py', BOTH,
      'run by Mod manager tests'),
     ('tests/shader_census_test.py', BOTH, 'run by Shader census tests (it needs lz4)'),
     ('tests/map_overlay_test.py', BOTH, 'run by Map pieces tests'),
     ('tests/map_place_test.py', BOTH, 'run by Map pieces tests'),
     ('tests/map_place_coli_test.py', BOTH, 'run by Map pieces tests'),
     ('tests/havok_writer_test.py', BOTH, 'run by Map pieces tests'),
+    ('tests/ground_builder_test.py', BOTH, 'run by Map pieces tests'),
+    ('tests/map_ground_test.py', BOTH, 'run by Map pieces tests'),
+    ('tests/thread_stack_test.py, creator_layout_test.py, crash_watch_test.py', BOTH, 'run by Data table merge tests'),
+    ('tests/state_log_test.py', BOTH, 'run by Content guard'),
+    ('tests/ap_stub_test.py', BOTH, 'run by Mod manager tests'),
     ('tests/appendage_glyph_test.py', WINDOWS, 'its fixtures are POSIX only'),
     # Fail on the runners with master as it is; each goes back in with its fix.
     ('tests/excl_mt.py', BOTH, "fails on master: its ABA cases expect stx to fail after another thread wrote X->Y->X; "

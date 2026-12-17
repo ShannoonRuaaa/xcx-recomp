@@ -5,8 +5,15 @@
 // Protocol (stdout carries replies only; diagnostics go to stderr):
 //   xcx_xlate --serve              one request per stdin line: {"job": {...}, "out": "<dir>"}; one reply line per request:
 //                                   "ok <key>" or "fail <key> <message>"; a malformed line gets "fail ? <message>" and the loop continues.
+//                                   {"job": {...}, "reply": "inline1"} (no "out"): nothing is written to disk; the reply is
+//                                   "ok <key> <spv bytes> <res bytes>\n" followed by exactly that many bytes, the SPIR-V
+//                                   then the res.json text (UTF-8), or a "fail" line as above (runtime/gfx_shader.c).
+//                                   Another "reply" value gets "fail <key> unsupported reply <value>": the client then
+//                                   uses "out" (a later inline version bumps the number).
+//                                   Replies end in "\n"; stdout carries nothing else (Console.Out goes to stderr).
 //   xcx_xlate <jobs.json> <outdir> batch mode: a JSON array of jobs, prints a summary, exit 1 if any failed.
-//   job: { "key", "stage": "vs|ps|cs", "code": path (graphics = 0x50-byte SPH + instructions, compute = instructions), "c1": hex,
+//   job: { "key", "stage": "vs|ps|cs", "code": path (graphics = 0x50-byte SPH + instructions, compute = instructions)
+//          or "code_b64": the same bytes in base64, "c1": hex,
 //          "tex": {slot: type}, "img": {slot: {type, fmt}}, "attr": {loc: float|sint|uint}, "fout": {idx: float|sint|uint},
 //          "local": [x, y, z], "shared": bytes, "debug": bool, "reduced": bool, "softfloat64": bool,
 //          "sbuf_align": int, "subgroup": int }
@@ -128,17 +135,33 @@ static class SwshXlate
 
     internal static string Translate(JsonObject job, string outDir)   // also called by the --service mode (Service.cs)
     {
+        string err = Translate(job, out byte[] spv, out string resJson);
+        if (err != null) return err;
         string key = (string)job["key"];
+        try
+        {
+            File.WriteAllBytes(Path.Combine(outDir, key + ".spv"), spv);
+            File.WriteAllText(Path.Combine(outDir, key + ".res.json"), resJson);
+            return null;
+        }
+        catch (Exception e) { return $"{e.GetType().Name}: {e.Message.Split('\n')[0]}"; }
+    }
+
+    // The SPIR-V and the res.json text of one job in memory; null, or the failure message.
+    internal static string Translate(JsonObject job, out byte[] spv, out string resJson)
+    {
+        string key = (string)job["key"];
+        spv = null; resJson = null;
             try
             {
-                byte[] code = File.ReadAllBytes((string)job["code"]);
+                byte[] code = job["code_b64"] is JsonNode b64 ? Convert.FromBase64String((string)b64) : File.ReadAllBytes((string)job["code"]);
                 var acc = new Accessor(code, job);
                 // 作业 debug = false：关 DebugMode（DebugMode 会跳过 AST 优化器，产物满是临时变量；不改语义）
                 // Job debug = false: turn off DebugMode (DebugMode skips the AST optimizer and the output is full of temporaries; semantics unchanged)
                 var flags = (job["debug"] is JsonNode dbg && !(bool)dbg ? 0 : TranslationFlags.DebugMode) | ((string)job["stage"] == "cs" ? TranslationFlags.Compute : 0);
                 var ctx = Translator.CreateContext(0, acc, new TranslationOptions(TargetLanguage.Spirv, TargetApi.Vulkan, flags));
                 ShaderProgram p = ctx.Translate();
-                File.WriteAllBytes(Path.Combine(outDir, key + ".spv"), p.BinaryCode);
+                spv = p.BinaryCode;
                 var res = new JsonObject
                 {
                     ["key"] = key, ["stage"] = (string)job["stage"], ["notes"] = new JsonArray(acc.Notes.ConvertAll(n => (JsonNode)n).ToArray()),
@@ -151,7 +174,7 @@ static class SwshXlate
                 foreach (var b in p.Info.SBuffers) res["sbufs"].AsArray().Add((JsonNode)new JsonObject { ["binding"] = b.Binding, ["slot"] = b.Slot, ["cb_slot"] = b.SbCbSlot, ["cb_offset"] = b.SbCbOffset, ["flags"] = (int)b.Flags });
                 foreach (var (list, name) in new[] { (p.Info.Textures, "textures"), (p.Info.Images, "images") })
                     foreach (var t in list) res[name].AsArray().Add((JsonNode)new JsonObject { ["binding"] = t.Binding, ["type"] = (int)t.Type, ["format"] = t.Format.ToString(), ["cbuf_slot"] = t.CbufSlot, ["handle"] = t.HandleIndex, ["array"] = t.ArrayLength, ["separate"] = t.Separate, ["flags"] = (int)t.Flags });
-                File.WriteAllText(Path.Combine(outDir, key + ".res.json"), res.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+                resJson = res.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
                 return null;
             }
             catch (Exception e) { if (Environment.GetEnvironmentVariable("DMSH_STACK") != null) Console.Error.WriteLine(e.StackTrace); return $"{e.GetType().Name}: {e.Message.Split('\n')[0]}"; }
@@ -162,21 +185,44 @@ static class SwshXlate
         if (args.Length == 1 && args[0] == "--serve")
         {
             // One request per line: {"job": {...}, "out": "<dir>"}; one reply line "ok <key>" / "fail <key> <message>".
+            // Inline ({"reply": "inline1"}): the reply line, then the SPIR-V and res.json bytes it counts. Replies go to the
+            // raw stdout stream; anything else that prints to Console.Out lands on stderr, so it cannot break the framing.
+            var reply = new BufferedStream(Console.OpenStandardOutput(), 1 << 16);
+            Console.SetOut(Console.Error);
+            var utf8 = new System.Text.UTF8Encoding(false);
             string line;
             while ((line = Console.ReadLine()) != null)
             {
                 if (line.Length == 0) continue;
                 string key = "?", err;
+                byte[] spv = null, res = null;
                 try
                 {
-                    var req = JsonNode.Parse(line).AsObject(); var job = req["job"].AsObject(); string o = (string)req["out"];
+                    var req = JsonNode.Parse(line).AsObject(); var job = req["job"].AsObject();
                     key = (string)job["key"];
-                    Directory.CreateDirectory(o);
-                    err = Translate(job, o);
+                    if (req["reply"] is JsonNode r)
+                    {
+                        if ((string)r != "inline1") err = $"unsupported reply {(string)r}";
+                        else
+                        {
+                            err = Translate(job, out spv, out string resJson);
+                            if (err == null) res = utf8.GetBytes(resJson);
+                        }
+                    }
+                    else
+                    {
+                        string o = (string)req["out"];
+                        Directory.CreateDirectory(o);
+                        err = Translate(job, o);
+                    }
                 }
                 catch (Exception e) { err = $"{e.GetType().Name}: {e.Message.Split((char)10)[0]}"; }
-                Console.WriteLine(err == null ? $"ok {key}" : $"fail {key} {err}");
-                Console.Out.Flush();
+                if (err != null && err.Length > 500) err = err.Substring(0, 500);
+                string head = err != null ? $"fail {key} {err}\n" : spv != null ? $"ok {key} {spv.Length} {res.Length}\n" : $"ok {key}\n";
+                byte[] hb = utf8.GetBytes(head);
+                reply.Write(hb, 0, hb.Length);
+                if (err == null && spv != null) { reply.Write(spv, 0, spv.Length); reply.Write(res, 0, res.Length); }
+                reply.Flush();
             }
             return 0;
         }

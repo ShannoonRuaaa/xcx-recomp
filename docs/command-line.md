@@ -18,7 +18,9 @@ xcx.exe [--set KEY=VALUE]... [--fullscreen | --windowed] [--exefs DIR] [--romfs 
 | `--help` | The list of options and modes, exit code 0. |
 
 With no mode the game starts. The modes (`--seconds S [--shot PNG]`, `--boot`, `--selftest`, the `--probe-*` checks,
-`--prepare-shaders`, `--warm-shaders`) are for tests and the setup; `--help` lists them.
+`--prepare-shaders`, `--warm-shaders`) are for tests and the setup; `--help` lists them. `--check-mods` checks the
+mods that are on and ask to be all or nothing against the game's files, for mod authors and before a release
+([mod-all-or-nothing.md](mod-all-or-nothing.md)).
 
 ### Which value wins
 

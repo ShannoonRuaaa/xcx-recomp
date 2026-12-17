@@ -73,6 +73,24 @@ int mod_strict_refused(const char *folder, char *why, size_t cap, int *later) {
     if (why && cap) snprintf(why, cap, "%s", bad ? "mod.json: region \"isle\": leave \"id\" out" : "");
     return bad;
 }
+// All or nothing (runtime/mod_whole.c's mod_whole_refused) stands in: mod oldgame names another game version; mod
+// unfit is all or nothing with a file that doesn't fit, which only a look at its files (the rebuild's) tells.
+static int whole_files_asked;
+const char *mod_whole_game_version(void) { return "2.0.0"; }
+int mod_whole_reason(int unmet, const char *why, char *out, size_t cap) {   // as runtime/mod_whole.c says it
+    if (unmet == ROMFS_MOD_VERSION) snprintf(out, cap, "made for game version %s; this game is 2.0.0", why);
+    else if (unmet == ROMFS_MOD_UNFIT) snprintf(out, cap, "all or nothing, and not all of it fits: %s", why);
+    else return 0;
+    return 1;
+}
+int mod_whole_refused(const char *folder, char *why, size_t cap, int *later, int files) {
+    if (later) *later = 0;
+    whole_files_asked += files && !strcmp(folder, "unfit");
+    int v = !strcmp(folder, "oldgame") ? MOD_WHOLE_VERSION : files && !strcmp(folder, "unfit") ? MOD_WHOLE_FILES : 0;
+    if (why && cap) snprintf(why, cap, "%s", v == MOD_WHOLE_VERSION ? "9.9.9"
+                                             : v ? "romfs/a/b.dat.xpatch: made from another copy of the file" : "");
+    return v;
+}
 // Placement files: combined (a made-up path) only for the location file, as if the others could not be; what the
 // combine was given is kept for the checks.
 static int whole_calls, whole_n, whole_full, whole_json;
@@ -571,6 +589,27 @@ int main(void) {
            "the verdict with the fix");
     verify(strstr(logged, "romfs mods: numbered left out: what a mod adds must go by name alone: "
                           "mod.json: region \"isle\": leave \"id\" out") != NULL, "and the log says it");
+    // all or nothing: a mod made for another game version, and one with a file that doesn't fit, are left out whole
+    // with the reason; the file look happens at the rebuild, and a reader asking about a mod no rebuild judged only
+    // reads its mod.json
+    put("romfs-enabled.txt", "oldgame\nunfit\na\n");
+    logged[0] = 0;
+    whole_files_asked = 0;
+    game_reads();
+    verify(!romfs_mod_file("rom:/f/unfit_only.bin", out, sizeof out), "an unfit mod's file is not served");
+    verify(!romfs_mod_file("rom:/f/oldgame_only.bin", out, sizeof out), "nor one for another game version");
+    verify(romfs_mods_enabled(ids, ROMFS_MODS_MAX) == 1 && !strcmp(ids[0], "a"), "neither is loaded");
+    verify(romfs_mods_priority(ids, ROMFS_MODS_MAX) == 3, "the list still holds both");
+    verify(romfs_mods_unmet("unfit", why, sizeof why) == ROMFS_MOD_UNFIT && strstr(why, "b.dat.xpatch"),
+           "the unfit verdict with its file");
+    verify(romfs_mods_unmet("oldgame", why, sizeof why) == ROMFS_MOD_VERSION && strstr(why, "9.9.9"),
+           "the version verdict");
+    verify(whole_files_asked >= 1, "the rebuild looked at the unfit mod's files");
+    verify(strstr(logged, "romfs mods: unfit not applied: all or nothing, and not all of it fits: romfs/a/b.dat.xpatch") != NULL &&
+           strstr(logged, "romfs mods: oldgame not applied: made for game version 9.9.9; this game is ") != NULL, "and the log says both");
+    whole_files_asked = 0;
+    verify(!romfs_mods_unmet("unfit-later", why, sizeof why) && !whole_files_asked,
+           "a mod no rebuild judged: no file look from a reader");
     // a mod that needs something and has a number: what it needs is said, its files aren't looked at
     globe_on = 0;
     strict_asked = 0;

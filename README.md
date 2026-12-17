@@ -29,6 +29,16 @@ Report problems as issues, following [CONTRIBUTING.md](CONTRIBUTING.md). Ideas a
 
 XCX Recomp is more than a port. It fills in what a PC version would otherwise lose, and adds things you won't find in any other version of the game. **[See everything it adds](docs/README.md)**.
 
+## Menu languages
+
+**F1 → Game → Menu language** changes the settings and performance overlay immediately.
+Automatic follows the system language. The game text, keyboard and voices remain independent.
+Missing entries use English. Chinese, Japanese and Korean need a system font. On Ubuntu install
+`fonts-noto-cjk`. If a font is missing, the menu uses English without changing your preference.
+
+Additional menu translations are machine-assisted. Corrections are welcome, especially from native speakers.
+Please include the language, the setting and the wording you suggest.
+
 ## Experimental source mods
 
 This feature branch supports explicitly enabled Lua source packages, settings/actions in F1/Esc → Mods, optional trusted native providers and one checked Online-menu shortcut to the existing Mods page. Start with the [mod-author guide](docs/mods/README.md). Linux candidate tests are recorded in the [reviewer guide](docs/review/lua-mod-support.md); native Windows acceptance for these additions is pending. This is separate from emulator asset mods and does not expose gameplay APIs or game-native content windows.

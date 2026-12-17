@@ -115,6 +115,8 @@ int mod_state_current(void);
 // file (data tables and map pieces are read at start-up: a later switch reaches them at the next start), or from a
 // thread that may wait that long. A name that breaks the mod id rule, or past 32 names, is logged and not registered.
 void mod_capability_set(const char *name, int on);
+// The capabilities of the build itself (row-keys), registered at boot (runtime/boot.c) and by xcx.exe --check-mods.
+void mod_capabilities_builtin(void);
 int mod_capability_on(const char *name);
 // Writes mods/capabilities.txt (each name registered, "on" or "off", a line each) for XCX Setup's Mods window, and
 // again at each later registration or switch. Called once at boot, after the boot's own mod_capability_set calls

@@ -46,7 +46,8 @@ Code, comments, docs and commit messages are in English. Commit messages are pla
 The rules for size and order are in [CONTRIBUTING.md](CONTRIBUTING.md), "Pull requests".
 
 - When the work is more than one pull request, propose the split before writing code: the pieces, their order, and how
-  each one is tried or tested without the later ones. For a large feature, draft the issue or Discussion for that.
+  each one is tried or tested without the later ones. For a big feature, draft a design issue for that
+  ([docs/ideas-and-designs.md](docs/ideas-and-designs.md)), and keep its table and status line current as pieces land.
 - Build the first piece and offer to open it before you start the next.
 - A change you can see in the game gets screenshots in the pull request description (CONTRIBUTING.md, "Pull
   requests"). Take them yourself with `XCX_SHOTS` and `XCX_SHOTS_FULL=1`, with `hdr = 0` (in HDR the pictures clip

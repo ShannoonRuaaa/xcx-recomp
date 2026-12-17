@@ -24,7 +24,14 @@ STAGES = {'.comp': 'compute', '.vert': 'vertex', '.frag': 'fragment'}
 
 
 def source_hash(src):
-    return hashlib.sha256(src.read_bytes().replace(b'\r\n', b'\n')).hexdigest()   # the same on a CRLF checkout
+    """The source's SHA-256, the same on a CRLF checkout. A shader that includes a file next to it (#include "x.glsl")
+    hashes it after its own text, so a change to the shared file makes every header that uses it stale; files in a
+    folder below (the vendored ffx/) don't change here."""
+    data = src.read_bytes().replace(b'\r\n', b'\n')
+    for line in data.decode('utf-8').splitlines():
+        if line.startswith('#include "') and '/' not in line:
+            data += (src.parent / line.split('"')[1]).read_bytes().replace(b'\r\n', b'\n')
+    return hashlib.sha256(data).hexdigest()
 
 
 def header_of(src, words):

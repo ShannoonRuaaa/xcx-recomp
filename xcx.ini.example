@@ -92,6 +92,9 @@
 # memory than full).
 # Changes take effect at once.
 # grass_far = full
+# 1: grass leans away from the party, Skells and enemies as they move through it and rises again behind them over a few
+# seconds. 0: the game's grass, which nothing bends. Takes effect after a restart.
+# grass_bend = 0
 # How many metres further from the camera trees, bushes, rocks and other map objects switch to their detailed models:
 # 0 (the game's distances, under 5 to about 50 m depending on the object), 10, 20, 30, 50, 75, 100, 150, 200, 300,
 # 500, 750 or 1000. Those are the menu's steps; here any value from 0 to 1000 works, and the menu then shows it in
@@ -134,9 +137,10 @@
 # Chinese is zh-Hans or zh-Hant; the older zh-CN and zh-TW, in which the game cannot start either, play as those.
 # locale = en-US
 # lang = en-US
-# Language of the settings menu and the overlay: en, ru or zh-Hans. Automatic (the default) uses English, Russian or
-# Simplified Chinese when the Windows display language is one of those, and English otherwise. Simplified Chinese
-# needs a system font; without one the menu stays English.
+# Settings and overlay language (live). Leave unset to follow the system UI language.
+# en, ru, zh-Hans. Regional variants use the same menu text.
+# Chinese, Japanese and Korean require a matching system font. Without one the menu uses English.
+# This setting does not change the game's text or voices.
 # menu_lang = en
 # Real minutes a game day lasts on the in-game clock (the F1 menu's Game tab, Day length). 24 (default) is the game's
 # own, a game minute each second; 12 runs the clock twice as fast, 48 half as fast, 0 stops it (a time change in the
@@ -262,6 +266,9 @@
 # in the game's save (docs/mod-state.md). 0 turns this off: mods' flag ids then reach the game's own flag storage.
 # Default: 1. Read once at start.
 # mod_state = 1
+# The mods that come with XCX Recomp (docs/builtin-mods.md), put in the mods folder as the build has them at every
+# start. 0 leaves the mods folder alone: none is installed, put back or deleted. Default: 1. Read once at start.
+# builtin_mods = 1
 # Map regions a game-file mod adds by shipping a SEG_TerminalZone<id> table, and a mod's own minimap and map screen
 # tiles (docs/regions.md). 0 turns this off: such tables are not looked for, the tiles aren't served, and the game runs
 # its own region code and reads its own map files only. Default: 1. Read once a boot.
@@ -359,6 +366,12 @@
 # Use separate Vulkan blocks for small texture images. 0 keeps the standard allocator.
 # Set 1 to 1024 MiB per block and restart. Large images use individual allocations.
 # tex_block_mib = 0
+# System memory to leave available when preparing spare Vulkan blocks, in MiB (1 to 1048576).
+# On Windows, device-only blocks on discrete GPUs check commit. Other blocks also check free RAM.
+# A failed system reading or a balance below the reserve releases spare allocations.
+# This can cause more hitches. It has no effect with vram_headroom off and does not cap game memory.
+# 0 disables the system check. Restart required.
+# mem_reserve_mib = 0
 # A new texture created over a live texture's memory starts with that content instead of empty.
 # tex_alias = 1
 # Host zstd decoder in place of the game's (0 = the game's), and a check that decodes every call both ways and logs
@@ -398,8 +411,8 @@
 # which applies alpha to coverage while the dynamic state says off.
 # vk_dyn_a2c = 1
 # Barrier between draws, 0 or 1: in the scene's G-buffer pass, where a grass draw meets a draw with other shaders, a new
-# pass starts and waits for the draws before it. Default: on for AMD RDNA 4 (RX 9000), where grass flickered black without
-# it; off elsewhere.
+# pass starts and waits for the draws before it. Default: on for AMD cards, where grass flickered black without it; off
+# elsewhere.
 # vk_draw_barrier = 0
 # Pin the shader subgroup size to 32 when the GPU allows it.
 # vk_subgroup_pin = 1

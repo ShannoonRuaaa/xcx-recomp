@@ -33,6 +33,10 @@
 //                                                          its collision, copied from the game's collision file
 //                                                          map/mapcoli/<name>.wihkar (a made-from line names it;
 //                                                          place_coli)
+//   ground wismhd group <entry> <material> <file> <x> <y> <z>
+//                                                          the mod's own ground, the meshes of ground file <file>
+//                                                          (runtime/map_ground.h) at a spot, drawn with a material of
+//                                                          the group's chunk (docs/map-mods.md, "Drawn ground")
 // <hd> is wismhd or winvhe; <entry> is a number (the game's entries) or +<name> (the mod's added ones). Numbers are
 // decimal; files are plain paths inside the pieces folder, found case-insensitively like every mod file.
 //
@@ -116,6 +120,7 @@
 #include "file_patch.h"
 #include "fs.h"
 #include "host.h"
+#include "map_ground.h"
 #include "map_place.h"
 #include "map_place_coli.h"
 #include "mod_zip.h"
@@ -134,8 +139,8 @@
 #define COLI_NAME 33                // a collision file's name: 1 to 32 of [a-z0-9_]
 #define COLI_HEAD 36                // a bodies file's header
 #define MAX_PLACES 4096             // placements, all mods together
-#define MAX_SITES 16                // sites, all mods together: each holds its built chunk in memory
-#define MAX_SITE_BYTES (512u << 20) // the sites' built chunks, all together (a game group's chunk is at most ~10 MB)
+#define MAX_SITES 16                // sites and grounds, all mods together: each holds its built chunks in memory
+#define MAX_SITE_BYTES (512u << 20) // their built chunks, all together (a game group's chunk is at most ~10 MB)
 #define SITE_REACH 3000.0           // placements of one group within this of a site's first one (x and z) share its clone
 #define MAX_CHUNK (256u << 20)      // a group chunk read to place models in it (unpacked)
 #define MAX_PACKED (MAX_CHUNK + (MAX_CHUNK >> 12))   // ... and packed (stored blocks add 5 bytes in 65535)
@@ -355,6 +360,8 @@ typedef struct { int16_t table; char name[48]; uint32_t index; } Added;
 // A place line: a prop of a group entry (the game's or an added one of the mod) set down at a spot; coli: 1 + the
 // mod's use (Mod.coli) of the collision file its collision is copied from, 0 for none.
 typedef struct { int64_t entry; MapPlace p; uint32_t line; int coli; } Place;
+// A ground line: ground file path at pos, drawn with a material of a group entry (as Place's).
+typedef struct { int64_t entry; uint32_t material, line; int path; float pos[3]; } Ground;
 // A file a mod's lines name: where it is, what check_files found, and how it is served.
 typedef struct {
     char name[200];                   // as pieces.txt names it
@@ -362,7 +369,7 @@ typedef struct {
     PlatFile *f;                      // open (plat_file_open_shared) while the mod's pieces are used: at start when
                                       // its bytes are looked at then (eager), else after the build (piece_file)
     int state;                        // PIECE_*: f's state, for the loader threads' first reads (piece_file)
-    uint8_t eager;                    // a map chunk, a fix target or a bodies file: opened and checked at start
+    uint8_t eager;                    // a map chunk, a fix target, a bodies or ground file: opened and checked at start
     uint8_t tries;                    // opens that failed (piece_file gives up after PIECE_TRIES)
     uint64_t retry_ns;                // after a failed open: no new try before this time (plat_now_ns)
     uint64_t listed_size;             // its size and date in the folder's listing, for map_overlay_changed
@@ -370,6 +377,8 @@ typedef struct {
     uint64_t len, un;                 // its length; an xbc1 chunk's unpacked size (0: not an xbc1 chunk)
     int64_t time;                     // its last write, for map_overlay_changed
     uint8_t xbc1, zlib, need_fix;     // an xbc1 chunk; of type 1 (zlib); its fix lines change it
+    uint32_t ground_chunks;           // a ground file: the vertex data chunks it is built into, and their size at 32
+    uint64_t ground_size;             // bytes a vertex (check_files)
     uint8_t missing;                  // not found (host: where it was looked for)
     uint8_t *mem;                     // the file with its fix lines applied (need_fix), served from memory
     uint64_t mem_n;
@@ -407,6 +416,8 @@ typedef struct {
     int npaths, paths_cap;
     Place *places;
     int nplaces, places_cap;
+    Ground *grounds;
+    int ngrounds, grounds_cap;
     int64_t pieces_size, pieces_time; // of pieces.txt, for map_overlay_changed
     uint8_t uses[NFILE];              // its lines change header f (and so its data file)
     int kept, lost;                   // entries
@@ -447,7 +458,9 @@ typedef struct {
 
 // The placements of one group around one spot, from every used mod (top first): built into an added group entry of
 // their own (dst), whose chunk is the source group's chunk (src, as the header has it after the mods' changes) with
-// only these instances (runtime/map_place.c). Places never clash: each mod's are kept.
+// only these instances (runtime/map_place.c). Places never clash: each mod's are kept. A ground line is a site of its
+// own: its group entry's chunk is built from the source group's and the ground file (runtime/map_ground.c), with its
+// vertex data in added propvd entries of its own (vdi and the nvd - 1 after it).
 typedef struct { MapPlace p; int mod; uint32_t line; int coli; } SitePlace;   // a placement, its mod, line, Place.coli
 #define SITE_MODS 4                   // mods a site's log line names (then "and N more")
 typedef struct {
@@ -458,6 +471,9 @@ typedef struct {
     int mods[SITE_MODS], nmods_in, last;   // mods placing here (the first few, and how many), for the log; the latest
     uint8_t *mem;                     // the built chunk (xbc1), served from memory
     uint64_t mem_n;
+    int ground;                       // 1 + the ground line (mods[last].grounds) this is, 0 for placements
+    uint32_t vdi, nvd;                // a ground's vertex data entries
+    MapGroundData *vmem;              // and their built chunks (xbc1), nvd of them
 } Site;
 static Site *sites;
 static int nsites, sites_cap;
@@ -831,6 +847,27 @@ static int parse(Mod *m, char *text, const uint64_t *gn, const uint64_t *gh_hash
             uses[F_MAP] = 1;
             continue;
         }
+        if (!strcmp(tok[0], "ground")) {
+            // ground wismhd group <entry> <material> <file> <x> <y> <z>
+            Ground q = {0};
+            uint64_t mat;
+            int ok = nt == 9 && file_of(tok[1]) == F_MAP && !strcmp(tok[2], "group") &&
+                     entry_ref(m, table_named("group", F_MAP), tok[3], &q.entry) && number(tok[4], &mat) &&
+                     mat <= 0xffff;
+            for (int k = 0; ok && k < 3; k++) ok = real(tok[6 + k], &q.pos[k]);
+            if (!ok) BAD("ground wismhd group <entry> <material> <file> <x> <y> <z> (numbers like -5200.5)");
+            if (!safe_path(tok[5])) BAD("file %.60s: not a plain path in the pieces folder", tok[5]);
+            if (m->ngrounds == MAX_SITES) BAD("more than %d ground lines", MAX_SITES);   // (before any file is read)
+            if ((q.path = path_of(m, tok[5])) < 0) BAD("out of memory");
+            q.material = (uint32_t)mat;
+            q.line = (uint32_t)lineno;
+            void *g = grow(m->grounds, &m->grounds_cap, m->ngrounds, sizeof *m->grounds);
+            if (!g) BAD("out of memory");
+            m->grounds = g;
+            m->grounds[m->ngrounds++] = q;
+            uses[F_MAP] = 1;
+            continue;
+        }
         Op o = {0};
         o.line = (uint32_t)lineno;
         uint64_t v;
@@ -1107,9 +1144,29 @@ static const Listed *listed(const Listing *l, const char *name) {
     return any;
 }
 
+// Ground file x, read whole, not checked yet (map_ground_check); NULL with why when it can't be.
+static uint8_t *ground_read(const Piece *x, char *why, size_t cap) {
+    if (x->len > MAP_GROUND_MAX_DATA) {
+        snprintf(why, cap, "%s: over %u MB", x->name, (unsigned)(MAP_GROUND_MAX_DATA >> 20));
+        return NULL;
+    }
+    uint8_t *b = malloc((size_t)x->len);
+    for (uint64_t got = 0; b && got < x->len;) {
+        int64_t r = plat_file_pread(x->f, b + got, (uint32_t)(x->len - got), got);
+        if (r <= 0) {
+            free(b);
+            b = NULL;
+        } else {
+            got += (uint64_t)r;
+        }
+    }
+    if (!b) snprintf(why, cap, "%s can't be read", x->name);
+    return b;
+}
+
 // Finds every file the mod's lines name, before anything of the mod is used; 0 with m->why set. Each is found in the
 // folder's listing, and its size and last write come from plat_file_stat (the file's own record: a listing's entry can
-// lag on Windows). A file whose bytes are looked at now (a map chunk's xbc1 header, a fix target, a bodies file) is
+// lag on Windows). A file whose bytes are looked at now (a map chunk's xbc1 header, a fix target, a bodies or ground file) is
 // opened and checked here; a navmesh tile is not opened here but after the build, in the background (piece_file): an
 // open can take ~100 ms on a PC whose file filter has gone cold, and a mod can have well over a thousand tiles. Every
 // piece of a used mod may be held open for the run, so the mods' pieces together stay within the process's open-file
@@ -1130,6 +1187,7 @@ static int check_files(Mod *m) {
             m->paths[m->ops[k].path].eager = 1;
     for (int c = 0; c < m->ncoli; c++)
         if (m->coli[c].has) m->paths[m->coli[c].path].eager = 1;
+    for (int k = 0; k < m->ngrounds; k++) m->paths[m->grounds[k].path].eager = 1;
     int ok = 1;
     for (int p = 0; p < m->npaths && ok; p++) {
         Piece *x = &m->paths[p];
@@ -1209,6 +1267,19 @@ static int check_files(Mod *m) {
             return 0;
         }
         if (!coli_bodies(m, u, x)) return 0;
+    }
+    for (int k = 0; k < m->ngrounds; k++) {
+        Piece *x = &m->paths[m->grounds[k].path];
+        if (x->ground_chunks) continue;   // an earlier line's file too
+        char why[160];
+        uint8_t *b = ground_read(x, m->why, sizeof m->why);
+        if (!b) return 0;
+        if (map_ground_check(b, (size_t)x->len, why, sizeof why))
+            x->ground_chunks = map_ground_chunks(b), x->ground_size = map_ground_size(b);
+        else
+            snprintf(m->why, sizeof m->why, "%s: %s", x->name, why);
+        free(b);
+        if (!x->ground_chunks) return 0;
     }
     return 1;
 }
@@ -1531,6 +1602,8 @@ static void sites_free(void) {
     for (int k = 0; k < nsites; k++) {
         free(sites[k].p);
         free(sites[k].mem);
+        for (uint32_t c = 0; sites[k].vmem && c < sites[k].nvd; c++) free(sites[k].vmem[c].d);
+        free(sites[k].vmem);
     }
     free(sites);
     free(site_empty);
@@ -1543,13 +1616,36 @@ static void sites_free(void) {
     creqs_cap = 0;
 }
 
+// A new site, with the next added group entry. NULL: out of memory, or with *full 1, over MAX_SITES (mod's why set;
+// left alone otherwise: it may hold coli_check's reason).
+static Site *site_new(Plan *pl, int mod, uint32_t src, int *full) {
+    Mod *m = &mods[mod];
+    const int TG = table_named("group", F_MAP);
+    *full = nsites == MAX_SITES;
+    if (*full) {
+        snprintf(m->why, sizeof m->why, "its placements and grounds would make more than %d sites with the mods above it",
+                 MAX_SITES);
+        return NULL;
+    }
+    void *g = grow(sites, &sites_cap, nsites, sizeof *sites);
+    if (!g) return NULL;
+    sites = g;
+    Site *t = &sites[nsites++];
+    memset(t, 0, sizeof *t);
+    t->src = src;
+    t->dst = pl->count[TG] + pl->extra[TG]++;
+    t->last = -1;
+    return t;
+}
+
 // The used mods' placements, top mod first, gathered into sites (see Site): a placement joins the first site of its
 // source group whose first spot is within SITE_REACH in x and z, else starts one, which gets the next added group
-// entry (after every mod's own added entries). PLAN_OK, PLAN_NOMEM, or the index of a mod to leave out (why set).
+// entry (after every mod's own added entries). After a mod's placements, each of its ground lines is a site of its
+// own, which gets the next added propvd entries too. PLAN_OK, PLAN_NOMEM, or the index of a mod to leave out (why set).
 static int plan_sites(const uint64_t *gn, Plan *pl) {
     sites_free();
-    const int TG = table_named("group", F_MAP);
-    int total = 0;
+    const int TG = table_named("group", F_MAP), TV = table_named("propvd", F_MAP);
+    int total = 0, full;
     for (int i = 0; i < nmods; i++) {
         Mod *m = &mods[i];
         if (!m->used) continue;
@@ -1566,25 +1662,13 @@ static int plan_sites(const uint64_t *gn, Plan *pl) {
             uint32_t src = index_of(m, q->entry);
             Site *t = NULL;
             for (int j = 0; j < nsites && !t; j++)
-                if (sites[j].src == src && fabs((double)sites[j].x - q->p.pos[0]) <= SITE_REACH &&
+                if (!sites[j].ground && sites[j].src == src && fabs((double)sites[j].x - q->p.pos[0]) <= SITE_REACH &&
                     fabs((double)sites[j].z - q->p.pos[2]) <= SITE_REACH)   // in double, as map_pieces.py
                     t = &sites[j];
             if (!t) {
-                if (nsites == MAX_SITES) {
-                    snprintf(m->why, sizeof m->why, "its placements would make more than %d sites with the mods above it",
-                             MAX_SITES);
-                    return i;
-                }
-                void *g = grow(sites, &sites_cap, nsites, sizeof *sites);
-                if (!g) return PLAN_NOMEM;
-                sites = g;
-                t = &sites[nsites++];
-                memset(t, 0, sizeof *t);
-                t->src = src;
-                t->dst = pl->count[TG] + pl->extra[TG]++;
+                if (!(t = site_new(pl, i, src, &full))) return full ? i : PLAN_NOMEM;
                 t->x = q->p.pos[0];
                 t->z = q->p.pos[2];
-                t->last = -1;
             }
             void *g = grow(t->p, &t->cap, t->np, sizeof *t->p);
             if (!g) return PLAN_NOMEM;
@@ -1596,6 +1680,27 @@ static int plan_sites(const uint64_t *gn, Plan *pl) {
                 t->last = i;
             }
         }
+        for (int k = 0; k < m->ngrounds; k++) {
+            const Ground *q = &m->grounds[k];
+            if (pl->count[TG] == UINT32_MAX || (q->entry >= 0 && (uint64_t)q->entry >= pl->count[TG])) {
+                snprintf(m->why, sizeof m->why, "pieces.txt line %u: no such entry in this game's group", q->line);
+                return i;
+            }
+            if (pl->count[TV] == UINT32_MAX) {
+                snprintf(m->why, sizeof m->why, "pieces.txt line %u: this game's header has no propvd table", q->line);
+                return i;
+            }
+            Site *t = site_new(pl, i, index_of(m, q->entry), &full);
+            if (!t) return full ? i : PLAN_NOMEM;
+            t->x = q->pos[0];
+            t->z = q->pos[2];
+            t->mods[0] = t->last = i;
+            t->nmods_in = 1;
+            t->ground = k + 1;
+            t->vdi = pl->count[TV] + pl->extra[TV];
+            t->nvd = m->paths[q->path].ground_chunks;
+            pl->extra[TV] += t->nvd;
+        }
     }
     if (nsites) {   // the map header grows by the sites' entries too
         uint64_t n = gn[F_MAP];
@@ -1605,7 +1710,7 @@ static int plan_sites(const uint64_t *gn, Plan *pl) {
         }
         if (n > MAX_HEADER) {
             int i = sites[nsites - 1].mods[0];
-            snprintf(mods[i].why, sizeof mods[i].why, "its placements would make the wismhd header too big");
+            snprintf(mods[i].why, sizeof mods[i].why, "its placements and grounds would make the wismhd header too big");
             return i;
         }
         pl->hd_n[F_MAP] = n;
@@ -1840,27 +1945,27 @@ static int data_read(const Served *s, uint64_t pos, uint8_t *b, uint64_t n) {
     return 0;
 }
 
-// The unpacked chunk of group entry e of the served map header; NULL (why set) if it can't be read.
-static uint8_t *group_chunk(uint32_t e, uint64_t *n, char *why, size_t cap) {
+// The unpacked chunk that entry e of a map table (by name) of the served header points at, its (offset, size) pair at
+// byte `pair` of the entry; NULL (why set) if it can't be read.
+static uint8_t *entry_chunk(const char *table, uint32_t pair, uint32_t e, uint64_t *n, char *why, size_t cap) {
     const Served *s = &served[F_MAP];
     uint32_t count, off;
-    const int TG = table_named("group", F_MAP);
-    if (!table_at(s->hd, s->hd_n, TG, &count, &off) || e >= count) {
-        snprintf(why, cap, "group %u is not in the header", e);
+    const int t = table_named(table, F_MAP);
+    if (!table_at(s->hd, s->hd_n, t, &count, &off) || e >= count) {
+        snprintf(why, cap, "%s %u is not in the header", table, e);
         return NULL;
     }
-    const uint8_t *ent = s->hd + off + 64ull * e;
-    uint64_t at = rd32(ent + 52);
+    uint64_t at = rd32(s->hd + off + (uint64_t)tables[t].esize * e + pair);
     uint8_t head[48];
     if (!data_read(s, at, head, 48) || memcmp(head, "xbc1", 4) || rd32(head + 4) != 1 || rd32(head + 8) > MAX_CHUNK ||
         rd32(head + 12) < 6 || rd32(head + 12) > MAX_PACKED) {
-        snprintf(why, cap, "group %u's chunk is not a zlib xbc1 chunk", e);
+        snprintf(why, cap, "%s %u's chunk is not a zlib xbc1 chunk", table, e);
         return NULL;
     }
     uint32_t un = rd32(head + 8), packed = rd32(head + 12);
     uint8_t *raw = malloc(packed), *body = malloc(un ? un : 1);
     if (!raw || !body || !data_read(s, at + 48, raw, packed) || !mod_inflate(raw + 2, packed - 6, body, un)) {
-        snprintf(why, cap, "group %u's chunk can't be read or unpacked", e);
+        snprintf(why, cap, "%s %u's chunk can't be read or unpacked", table, e);
         free(raw);
         free(body);
         return NULL;
@@ -1868,6 +1973,9 @@ static uint8_t *group_chunk(uint32_t e, uint64_t *n, char *why, size_t cap) {
     free(raw);
     *n = un;
     return body;
+}
+static uint8_t *group_chunk(uint32_t e, uint64_t *n, char *why, size_t cap) {
+    return entry_chunk("group", 52, e, n, why, cap);
 }
 
 // A site's built chunk (xbc1 with stored zlib blocks, which the game unpacks as any chunk) in memory; NULL when out
@@ -1901,14 +2009,164 @@ static int64_t serve_site(Served *s, uint8_t *mem, uint64_t len) {
     return (int64_t)at;
 }
 
+// An added group entry's bytes: the source's entry with the box lo to hi, its chunk pointer at (at, n), and the distance
+// from its box the game loads the group at (f32 +48) raised to reach: most of the game's groups load 500 to 1500 m away,
+// whatever their chunk asks for. reach 0: as the source.
+static void site_entry(uint8_t *e, const uint8_t *from, const float lo[3], const float hi[3], float reach, uint32_t at,
+                       uint32_t n) {
+    float c[3];
+    for (int i = 0; i < 3; i++) c[i] = (lo[i] + hi[i]) / 2;
+    memcpy(e, from, 64);
+    memcpy(e, hi, 12);
+    memcpy(e + 12, lo, 12);
+    memcpy(e + 24, c, 12);
+    float from_reach;
+    memcpy(&from_reach, e + 48, 4);
+    if (reach > from_reach) memcpy(e + 48, &reach, 4);
+    wr32(e + 52, at);
+    wr32(e + 56, n);
+}
+
+// Builds ground site t (runtime/map_ground.c) from its source group's chunk src (n bytes) and its ground file: its
+// group chunk and its vertex data chunks, served from memory after the data, and their entries. bytes: the sites' built
+// bytes so far. 1 made, 0 not (why set; nothing of it is served), -1 out of memory.
+static int ground_site(Served *s, Site *t, const uint8_t *src, uint64_t n, uint64_t *bytes, char *why, size_t cap) {
+    const Mod *m = &mods[t->last];
+    const Ground *q = &m->grounds[t->ground - 1];
+    const Piece *x = &m->paths[q->path];
+    uint32_t svd, count, off, voff;
+    uint64_t svd_n = 0;
+    float lo[3], hi[3];
+    size_t out_n = 0;
+    if (!table_at(s->hd, s->hd_n, table_named("group", F_MAP), &count, &off) ||
+        !table_at(s->hd, s->hd_n, table_named("propvd", F_MAP), &count, &voff) ||   // (plan checked both)
+        !map_ground_template(src, (size_t)n, q->material, &svd, why, cap))
+        return 0;
+    if (*bytes + x->ground_size > MAX_SITE_BYTES) {   // (said before the file is read and built)
+        snprintf(why, cap, "the sites would hold more than %u MB", MAX_SITE_BYTES >> 20);
+        return 0;
+    }
+    uint8_t *sv = entry_chunk("propvd", 0, svd, &svd_n, why, cap), *g = sv ? ground_read(x, why, cap) : NULL, *out = NULL;
+    MapGroundData *vd = calloc(t->nvd, sizeof *vd);
+    t->vmem = calloc(t->nvd, sizeof *t->vmem);
+    int ret = !vd || !t->vmem ? -1 : 0;
+    if (ret || !g) goto done;
+    ret = map_ground_group(src, (size_t)n, sv, (size_t)svd_n, g, (size_t)x->len, q->material, q->pos, t->vdi, t->nvd, &out,
+                           &out_n, vd, lo, hi, why, cap);
+    if (ret != 1) goto done;
+    ret = -1;
+    if (!(t->mem = site_chunk(out, out_n, &t->mem_n))) goto done;
+    uint64_t total = t->mem_n, end = align_up(s->da_n, DATA_ALIGN) + t->mem_n;
+    for (uint32_t c = 0; c < t->nvd; c++) {
+        uint64_t len = 0;
+        if (!(t->vmem[c].d = site_chunk(vd[c].d, vd[c].n, &len))) goto done;
+        t->vmem[c].n = (size_t)len;
+        free(vd[c].d);
+        vd[c].d = NULL;
+        total += len;
+        end = align_up(end, DATA_ALIGN) + len;
+    }
+    ret = 0;
+    if (*bytes + total > MAX_SITE_BYTES) {
+        snprintf(why, cap, "the sites would hold more than %u MB", MAX_SITE_BYTES >> 20);
+        goto done;
+    }
+    if (end > 0xffffffffull) {
+        snprintf(why, cap, "the map data would pass 4 GB");
+        goto done;
+    }
+    int64_t at = serve_site(s, t->mem, t->mem_n);   // (fits: only memory can run out)
+    if (at < 0) ret = -1;
+    float reach;   // the ground file's draw distance
+    memcpy(&reach, g + 12, 4);
+    if (!ret)
+        site_entry(s->hd + off + 64ull * t->dst, s->hd + off + 64ull * t->src, lo, hi, reach, (uint32_t)at,
+                   (uint32_t)out_n);
+    for (uint32_t c = 0; !ret && c < t->nvd; c++) {
+        if ((at = serve_site(s, t->vmem[c].d, t->vmem[c].n)) < 0) ret = -1;
+        uint8_t *e = s->hd + voff + 8ull * (t->vdi + c);
+        wr32(e, (uint32_t)at);
+        wr32(e + 4, (uint32_t)vd[c].n);
+    }
+    if (ret) goto done;
+    *bytes += total;
+    say(0, "%s: ground %s (%u tiles) drawn at (%.0f, %.0f) with material %u of group %u as group %u", m->id, x->name,
+        rd32(g + 8), t->x, t->z, q->material, t->src, t->dst);
+    rt_log("map pieces: group %u built (%llu bytes, xxh64 %016llx), with vertex data %u to %u (%llu bytes)", t->dst,
+           (unsigned long long)out_n, (unsigned long long)xxh64(t->mem, (size_t)t->mem_n), t->vdi, t->vdi + t->nvd - 1,
+           (unsigned long long)(total - t->mem_n));
+    ret = 1;
+done:
+    free(sv);
+    free(g);
+    free(out);
+    for (uint32_t c = 0; vd && c < t->nvd; c++) free(vd[c].d);
+    free(vd);
+    if (!ret) {   // nothing of it is served
+        free(t->mem);
+        for (uint32_t c = 0; c < t->nvd; c++) free(t->vmem[c].d);
+        free(t->vmem);
+        t->mem = NULL;
+        t->vmem = NULL;
+    }
+    return ret;
+}
+
+// The group every site left out points at: a group with no instances (site_empty), built once from the first source
+// that reads and shared: its offset in the data (-1: not built yet), its unpacked size and the group it was made from.
+typedef struct { int64_t at; uint32_t n, from; } EmptyGroup;
+
+// Makes t's entry one that draws nothing. src: its source's chunk (n bytes), NULL when that can't be read. 1 done, 0
+// out of memory, -1 when no source reads (the line said).
+static int site_nothing(Served *s, const Site *t, const int *order, const uint8_t *src, uint64_t n, EmptyGroup *eg) {
+    uint32_t count, off, voff;
+    table_at(s->hd, s->hd_n, table_named("group", F_MAP), &count, &off);   // (plan checked it)
+    for (int c = -1; eg->at < 0 && c < nsites; c++) {   // site_empty: from this source, else the others in turn
+        uint32_t g = c < 0 ? t->src : sites[order[c]].src;
+        if (c < 0 ? !src : g == t->src || (c > 0 && g == sites[order[c - 1]].src)) continue;
+        uint64_t gn = n, len = 0;
+        char gwhy[200];
+        const uint8_t *gc = c < 0 ? src : group_chunk(g, &gn, gwhy, sizeof gwhy);
+        uint8_t *eo = NULL;
+        size_t eo_n = 0;
+        float elo[3], ehi[3];
+        int r2 = gc ? map_place_group(gc, (size_t)gn, NULL, 0, NULL, &eo, &eo_n, elo, ehi, gwhy, sizeof gwhy) : 0;
+        if (gc != src) free((void *)gc);
+        if (r2 < 0) return 0;
+        if (r2 != 1) continue;
+        site_empty = site_chunk(eo, eo_n, &len);
+        free(eo);
+        if (!site_empty) return 0;
+        eg->at = serve_site(s, site_empty, len);
+        if (eg->at == -2) return 0;
+        if (eg->at == -1) break;
+        eg->n = (uint32_t)eo_n;
+        eg->from = g;
+        rt_log("map pieces: the empty group built from group %u (%llu bytes)", g, (unsigned long long)eo_n);
+    }
+    if (eg->at < 0) {
+        say(1, "group %u can't be made one that draws nothing; map pieces off", t->dst);
+        return -1;
+    }
+    uint8_t *e = s->hd + off + 64ull * t->dst;
+    memcpy(e, s->hd + off + 64ull * eg->from, 64);
+    memset(e, 0, 36);   // its box: a point at the origin
+    wr32(e + 52, (uint32_t)eg->at);
+    wr32(e + 56, eg->n);
+    // a ground's vertex data entries: nothing names them, and each is a copy of the first, which the game can load
+    if (t->ground && t->vdi && table_at(s->hd, s->hd_n, table_named("propvd", F_MAP), &count, &voff))
+        for (uint32_t c = 0; c < t->nvd; c++) memcpy(s->hd + voff + 8ull * (t->vdi + c), s->hd + voff, 8);
+    return 1;
+}
+
 // Builds each site's chunk (runtime/map_place.c, from the source group's chunk as served) and its added group entry:
 // the source's entry with the box over the placements and the chunk pointer at the built chunk, served from memory
 // after the data. Sites are built in source group order, so a source chunk is unpacked once however many sites
 // use it (their entries keep their numbers). A placement that can't be made is left out with a line naming its mod
 // and line. A site none of whose placements can be made, whose source chunk can't be read, or whose chunk would take
 // the sites past MAX_SITE_BYTES or the data past 4 GB is left out with a line, and its entry draws nothing: it points
-// at a group with no instances (site_empty), built once from the first source that reads and shared. 1 when built;
-// 0 out of memory; -1 when no source reads to build that from (the line said).
+// at a group with no instances (site_nothing). A ground line's site is made by ground_site. 1 when built; 0 out of
+// memory; -1 when no source reads to build the empty group from (the line said).
 static int place_sites(void) {
     Served *s = &served[F_MAP];
     const int TG = table_named("group", F_MAP);
@@ -1917,8 +2175,7 @@ static int place_sites(void) {
     int *order = malloc(sizeof *order * (size_t)nsites), ret = 0;
     uint8_t *src = NULL;   // the source chunk, kept while the next site has the same source group
     uint64_t n = 0, bytes = 0;
-    int64_t empty_at = -1;        // site_empty's offset in the data, its unpacked size and the group it was made from
-    uint32_t empty_n = 0, empty_from = 0;
+    EmptyGroup eg = {-1, 0, 0};
     char src_why[200] = "";
     if (!order) return 0;
     for (int k = 0; k < nsites; k++) {   // by source group, the plan's order among equals
@@ -1936,6 +2193,16 @@ static int place_sites(void) {
         if (!oi || t->src != sites[order[oi - 1]].src) {
             free(src);
             src = group_chunk(t->src, &n, src_why, sizeof src_why);
+        }
+        if (t->ground) {
+            int made = src ? ground_site(s, t, src, n, &bytes, why, sizeof why) : 0;
+            if (made < 0) goto done;
+            if (made) continue;
+            say(1, "%s: pieces.txt line %u left out: %s; group %u draws nothing", who,
+                mods[t->last].grounds[t->ground - 1].line, src ? why : src_why, t->dst);
+            if ((ret = site_nothing(s, t, order, src, n, &eg)) < 1) goto done;
+            ret = 0;
+            continue;
         }
         MapPlace *mp = malloc(sizeof *mp * (size_t)t->np);
         uint8_t *left = calloc((size_t)t->np, 1), *out = NULL;
@@ -2004,15 +2271,8 @@ static int place_sites(void) {
             if (at >= 0) {
                 t->mem_n = len;
                 bytes += len;
-                uint8_t *e = s->hd + off + 64ull * t->dst;
-                memcpy(e, s->hd + off + 64ull * t->src, 64);
-                float c[3];
-                for (int i = 0; i < 3; i++) c[i] = (lo[i] + hi[i]) / 2;
-                memcpy(e, hi, 12);
-                memcpy(e + 12, lo, 12);
-                memcpy(e + 24, c, 12);
-                wr32(e + 52, (uint32_t)at);
-                wr32(e + 56, (uint32_t)out_n);
+                site_entry(s->hd + off + 64ull * t->dst, s->hd + off + 64ull * t->src, lo, hi, 0, (uint32_t)at,
+                           (uint32_t)out_n);
                 say(0, "%s: %d model%s placed from group %u at (%.0f, %.0f) as group %u", who, made, made == 1 ? "" : "s",
                     t->src, t->x, t->z, t->dst);
                 rt_log("map pieces: group %u built (%llu bytes, xxh64 %016llx)", t->dst, (unsigned long long)out_n,
@@ -2029,38 +2289,8 @@ static int place_sites(void) {
         creqs_to(mark);   // a site that draws nothing has no collision either
         say(1, "%s: %d placement%s from group %u left out: %s; group %u draws nothing", who, t->np,
             t->np == 1 ? "" : "s", t->src, why, t->dst);
-        for (int c = -1; empty_at < 0 && c < nsites; c++) {   // site_empty: from this source, else the others in turn
-            uint32_t g = c < 0 ? t->src : sites[order[c]].src;
-            if (c < 0 ? !src : g == t->src || (c > 0 && g == sites[order[c - 1]].src)) continue;
-            uint64_t gn = n, len = 0;
-            char gwhy[200];
-            uint8_t *gc = c < 0 ? src : group_chunk(g, &gn, gwhy, sizeof gwhy), *eo = NULL;
-            size_t eo_n = 0;
-            float elo[3], ehi[3];
-            int r2 = gc ? map_place_group(gc, (size_t)gn, NULL, 0, NULL, &eo, &eo_n, elo, ehi, gwhy, sizeof gwhy) : 0;
-            if (gc != src) free(gc);
-            if (r2 < 0) goto done;
-            if (r2 != 1) continue;
-            site_empty = site_chunk(eo, eo_n, &len);
-            free(eo);
-            if (!site_empty) goto done;
-            empty_at = serve_site(s, site_empty, len);
-            if (empty_at == -2) goto done;
-            if (empty_at == -1) break;
-            empty_n = (uint32_t)eo_n;
-            empty_from = g;
-            rt_log("map pieces: the empty group built from group %u (%llu bytes)", g, (unsigned long long)eo_n);
-        }
-        if (empty_at < 0) {
-            say(1, "group %u can't be made one that draws nothing; map pieces off", t->dst);
-            ret = -1;
-            goto done;
-        }
-        uint8_t *e = s->hd + off + 64ull * t->dst;
-        memcpy(e, s->hd + off + 64ull * empty_from, 64);
-        memset(e, 0, 36);   // its box: a point at the origin
-        wr32(e + 52, (uint32_t)empty_at);
-        wr32(e + 56, empty_n);
+        if ((ret = site_nothing(s, t, order, src, n, &eg)) < 1) goto done;
+        ret = 0;
     }
     ret = 1;
 done:
@@ -3053,10 +3283,12 @@ static int build(void) {   // 1 when the overlay is on
         free(mods[i].ops);
         free(mods[i].adds);
         free(mods[i].places);
+        free(mods[i].grounds);
         mods[i].ops = NULL;
         mods[i].adds = NULL;
         mods[i].places = NULL;
-        mods[i].ops_cap = mods[i].adds_cap = mods[i].places_cap = 0;
+        mods[i].grounds = NULL;
+        mods[i].ops_cap = mods[i].adds_cap = mods[i].places_cap = mods[i].grounds_cap = 0;
     }
     return on;
 }
@@ -3065,9 +3297,11 @@ static int build(void) {   // 1 when the overlay is on
 // lock throughout: it reads the game's archive and puts each file together. Its time grows with the pieces' line
 // count, the collision files built and the place lines' sites: 4 to 9 ms measured for a test area's map pieces alone,
 // about 30 ms with collision files, 35 ms with one 30-model site (its source chunk, 10 MB, unpacked and copied), 6 ms
-// more for that site's collision (its source collision file, 7.5 MB, read once and scanned per prop and body kind), up
+// more for that site's collision (its source collision file, 7.5 MB, read once and scanned per prop and body kind), about
+// 8 ms to check and convert a ground of 196 tiles (a 13 MB file; its reads and packing come on top), up
 // to 315 ms while four games started at once. The limits bound the worst: at most 16 sites, each source chunk at most
-// 256 MB unpacked, the sites' chunks at most 512 MB together. Only threads asking for a map or
+// 256 MB unpacked, the sites' chunks at most 512 MB together, and at most 16 ground files of 192 MB a mod, each read at
+// the check and, for the grounds that fit the 512 MB, at the build. Only threads asking for a map or
 // collision file wait for it, and they need the result; no served file has a handle yet (handles are made after state
 // is 1), so no read waits, and every other file's open passes without the lock.
 // After the build, one thread opens the navmesh tiles the build left shut, so a cold PC's slow opens (up to ~100 ms

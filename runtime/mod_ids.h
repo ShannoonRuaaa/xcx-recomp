@@ -64,6 +64,7 @@ typedef struct {
 
 #define MOD_MANIFEST_FEATURES 8   // features a mod.json may name (mod_state_feature)
 #define MOD_MANIFEST_REGIONS 16   // regions a mod.json may name
+#define MOD_MANIFEST_VERSIONS 8   // game versions a mod.json may name
 
 typedef struct {
     char id[64], version[32];
@@ -80,6 +81,13 @@ typedef struct {
     // the first number the file gives something the mod adds, and what to write instead ("" none): such a mod is left
     // out whole (runtime/mod_strict.c)
     char numbered[200];
+    // "all_or_nothing": true: every file of the mod fits the game's or none of it is used (runtime/mod_whole.c); -1
+    // when it is neither true nor false: the mod is then left out
+    int all_or_nothing;
+    // "game_versions": the game versions the mod is made for ("1.0.1", "2.0.0"); none listed: any. -1 when it is there
+    // but not a list of such strings: the mod is then left out, as for a requires that is not a list of names
+    char game_versions[MOD_MANIFEST_VERSIONS][12];
+    int ngame_versions;
     int quiet;   // mod_manifest_look: no log lines
 } ModManifest;
 

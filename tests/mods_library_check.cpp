@@ -22,7 +22,14 @@ __attribute__((weak)) void modlib_install(const char *) {}
 __attribute__((weak)) void modlib_remove(const char *) {}
 static char switched[65];   // the last modlib_set_enabled, as "<id> <on>"
 __attribute__((weak)) void modlib_set_enabled(const char *id, int on) { snprintf(switched, sizeof switched, "%s %d", id, on); }
-__attribute__((weak)) void mod_ui_snapshot(ModSnapshot *out) { memset(out, 0, sizeof *out); }
+static int lua_status = -1;   // a Lua mod "lua" on the page, with this status (MOD_LOADED, MOD_DISABLED); -1: none
+__attribute__((weak)) void mod_ui_snapshot(ModSnapshot *out) {
+    memset(out, 0, sizeof *out);
+    if (lua_status < 0) return;
+    out->count = 1;
+    snprintf(out->mods[0].id, sizeof out->mods[0].id, "lua");
+    out->mods[0].status = lua_status;
+}
 __attribute__((weak)) void mod_ui_interaction(int) {}
 __attribute__((weak)) int rt_mods_ui_submit(const ModAction *) { return 0; }
 __attribute__((weak)) int rt_mods_ui_intent(const struct ModIntent *) { return 0; }
@@ -35,6 +42,17 @@ __attribute__((weak)) int romfs_mods_unmet(const char *, char *why, size_t cap) 
 __attribute__((weak)) uint32_t romfs_mods_generation(void) { return 1; }
 __attribute__((weak)) int romfs_mods_tables_changed(void) { return 0; }
 __attribute__((weak)) int bdat_merge_status(int, char *, size_t, int *) { return 0; }
+// runtime/mod_status.c's lines: one for alpha and one for beta (which is off) while status_shown
+static bool status_shown;
+int mod_status_line(const char *id, char *out, size_t cap) {
+    const char *line = !status_shown ? "" : !strcmp(id, "alpha") ? "Level 3, 120 points to the next"
+                                          : !strcmp(id, "beta") ? "a line for a mod that is off"
+                                          : !strcmp(id, "gamma") ? "No save loaded"
+                                          : !strncmp(id, "tweaks.p", 8) ? "a part's line"
+                                          : !strcmp(id, "lua") ? "a Lua mod's line" : "";
+    snprintf(out, cap, "%s", line);
+    return line[0] != 0;
+}
 __attribute__((weak)) int bdat_merge_mod_tag(const char *, char *out, size_t, int *flags) {
     out[0] = 0;
     if (flags) *flags = 0;
@@ -50,6 +68,8 @@ __attribute__((weak)) int romfs_mod_changed(const char *) { return 0; }
 __attribute__((weak)) int romfs_mods_restore_list(void) { return 0; }
 __attribute__((weak)) int romfs_mods_premerge(void) { return 0; }
 __attribute__((weak)) int romfs_mods_premerge_state(void) { return 0; }
+// The game version a mod made for other versions is compared with (runtime/mod_whole.c)
+__attribute__((weak)) const char *mod_whole_game_version(void) { return "2.0.0"; }
 __attribute__((weak)) int romfs_mods_auto_merge(void) { return 0; }
 __attribute__((weak)) void romfs_mods_set_auto_merge(int) {}
 __attribute__((weak)) int romfs_game_in_world(void) { return 0; }
@@ -170,6 +190,30 @@ int main() {
     verify(lib_group_count && !strcmp(lib_group_state[0], "2 of 6 parts on"), "the entry row counts the parts on");
     verify(lib_row_count == 3, "the entry starts shut: only the mods of their own are rows");
     verify(!has_row("Probe tweak") && has_row("Alpha") && has_row("Gamma"), "shut, the parts are not drawn");
+
+    // a feature's status line (mod_status.h): under its row and at the top of its pane, only while the mod is on
+    verify(lib_status_count == 0 && !lib_pane_status[0], "no status line before a feature sets one");
+    status_shown = true;
+    frame();
+    verify(lib_status_count == 2 && !strcmp(lib_status_row[0], "alpha") &&
+           !strcmp(lib_status[0], "Level 3, 120 points to the next") && !strcmp(lib_status_row[1], "gamma"),
+           "the status lines show under their mods' rows, not under beta's (off)");
+    verify(!strcmp(lib_pane_mod, "alpha") && !strcmp(lib_pane_status, "Level 3, 120 points to the next"),
+           "the picked mod's pane shows its status line too");
+    click(lib_group_low[0], lib_group_high[0]);
+    verify(lib_status_count == 4 && !strcmp(lib_status_row[1], "tweaks.p0") && !strcmp(lib_status_row[2], "tweaks.p1"),
+           "opened, the two parts that are on show their lines too (four rows with a line)");
+    click(lib_group_low[0], lib_group_high[0]);
+    lua_status = MOD_LOADED;
+    frame();
+    verify(!strcmp(lua_page_status, "a Lua mod's line"), "a Lua mod's settings page shows its line while it runs");
+    lua_status = MOD_DISABLED;
+    frame();
+    verify(!lua_page_status[0], "a disabled Lua mod's page shows none");
+    lua_status = -1;
+    status_shown = false;
+    frame();
+    verify(lib_status_count == 0 && !lib_pane_status[0], "a line taken away leaves the row");
 
     click(lib_group_low[0], lib_group_high[0]);
     verify(lib_row_count == 9, "a click opens the entry on its six parts");

@@ -1,12 +1,13 @@
 # The mod manager's tests on Linux and Windows: zip layouts, the layout planner, manual library entries, RAR
 # through xcx-unpack (built from deps/libarchive by tools/build_unpack.py), the F1 Mods tab's library list (headless
 # ImGui) and its zip unpacker (runtime/mod_zip.c on zips built by the test, against Setup's planner), the mod state
-# (runtime/mod_state.c with stubbed game memory) and the item box's room for mods' collectibles (runtime/collect_box.c),
+# (runtime/mod_state.c with stubbed game memory), the mods' status lines (runtime/mod_status.c) and the item box's
+# room for mods' collectibles (runtime/collect_box.c),
 # the checked hook sites of recomp/mod_state.py
 # and recomp/render_lists.py, reading cheats-enabled.txt (runtime/cheats.c), the built-in cheats' registers
 # (tools/cheats.py register_leaks), the mod regions' own field objects (runtime/region_sets.c), where mod regions go
 # in the map's lists (runtime/region_order.c) and the minimap's and map screen's grids and tiles for mods
-# (runtime/minimap_tiles.c).
+# (runtime/minimap_tiles.c), and the built-in mods' installer, sources and Setup rows (runtime/builtin_mods.c).
 # Windows builds with MSYS2 UCRT64 clang, the mingw target the release's llvm-mingw has; Linux with the
 # runner's clang. No game files.
 name: Mod manager tests
@@ -65,11 +66,22 @@ jobs:
           for t in tests/mods_archive_test.py tests/mods_library_test.py tests/mods_manager_test.py \
                    tests/mod_state_test.py tests/hook_sites_test.py tests/cheats_state_test.py \
                    tests/region_layout_test.py tests/region_sets_test.py tests/region_order_test.py \
-                   tests/minimap_tiles_test.py tests/mod_zip_test.py; do
+                   tests/minimap_tiles_test.py tests/mod_zip_test.py tests/builtin_mods_test.py; do
             python "$t" -v 2>&1 | tee test.log
             test "${PIPESTATUS[0]}" -eq 0
             if grep -E "\.\.\. skipped|skipped=" test.log; then echo "::error::$t skipped tests"; exit 1; fi
           done
+      # runtime/mod_status.c: the status lines under the mods' rows (their drawing is in mods_library_test.py above).
+      # A skip fails, as above.
+      - name: Mod status lines
+        shell: bash
+        env:
+          XCX_CLANG: ${{ matrix.clang }}
+        run: |
+          export PATH="/c/msys64/ucrt64/bin:$PATH"
+          python tests/mod_status_test.py -v 2>&1 | tee test.log
+          test "${PIPESTATUS[0]}" -eq 0
+          if grep -E "\.\.\. skipped|skipped=" test.log; then echo "::error::mod_status_test.py skipped tests"; exit 1; fi
       # tools/cheats.py on the built-in cheat list: no cheat leaves a register set for the cheats after it. It imports
       # recomp/nso.py, which needs lz4 (tools/requirements-installer.txt).
       - name: Built-in cheats' registers
@@ -91,3 +103,7 @@ jobs:
       - name: libarchive pins
         if: runner.os == 'Linux'
         run: python tools/check_libarchive_pins.py
+      # deps/mbedtls against Mbed TLS's own release archive, file by file
+      - name: Mbed TLS pins
+        if: runner.os == 'Linux'
+        run: python tools/mbedtls_units.py

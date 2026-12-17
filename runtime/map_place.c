@@ -30,43 +30,20 @@
 #include <stdlib.h>
 #include <string.h>
 
-// The numbers are worked out in double and rounded to float only where stored, without fused multiply-adds, so
-// tools/map_pieces.py place_group gets the same bytes.
-#pragma STDC FP_CONTRACT OFF
+#include "map_chunk.h"
 
-#define REC 108
-#define NODE 32
-#define BOX 44
-#define TOP_NODES 4    // the render tree's top level: at most this many nodes
-#define FAN 8          // children of a parent node
-#define MAX_LEVELS 16  // render tree levels (0xffff nodes make at most 6)
+// Limits on the source chunk, each well past the game's own groups (the biggest: 45,038 instances, each listed by one
+// render node, 2,050 stream boxes, 4 LODs a prop, 114 meshes a model, 15 texture references a material). They keep a
+// broken or hostile chunk from making the build take minutes.
+#define MAX_INSTANCES (1u << 20)   // instances, and instance numbers the render nodes list in all
+#define MAX_BOXES 65536u           // stream boxes
+#define MAX_LODS 64u               // a prop's LODs, a model's meshes, a material's texture references: past these,
+                                   // MAX_MESHES or MAX_REFS (map_chunk.h), the twins keep the source's lists whole
+#define SRC_LIMIT 1e12             // a source float this reads (matrix, position, center, radius, box, draw value)
+                                   // is at most this in size, so nothing worked out from it (the render tree's
+                                   // parents included) overflows a float
 
-static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
-static void wr32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
-static float rdf(const uint8_t *p) { float v; memcpy(&v, p, 4); return v; }
-static void wrf(uint8_t *p, float v) { memcpy(p, &v, 4); }
-
-// A growing copy of the chunk.
-typedef struct { uint8_t *d; size_t n, cap; } Buf;
-static int put(Buf *b, const void *src, size_t len, size_t align, size_t *at) {
-    size_t a = (b->n + align - 1) & ~(align - 1);
-    if (a + len > b->cap) {
-        size_t c = b->cap ? b->cap : 4096;
-        while (c < a + len) c *= 2;
-        uint8_t *q = realloc(b->d, c);
-        if (!q) return 0;
-        b->d = q;
-        b->cap = c;
-    }
-    memset(b->d + b->n, 0, a - b->n);
-    if (src) memcpy(b->d + a, src, len);
-    else memset(b->d + a, 0, len);
-    b->n = a + len;
-    if (at) *at = a;
-    return 1;
-}
-
-static int in(size_t n, uint64_t at, uint64_t len) { return at <= n && len <= n - at; }
+static inline int fine(double v) { return isfinite(v) && fabs(v) <= SRC_LIMIT; }
 
 // A source instance record's position (+64) is inside stream box x (center, half-extents): the box streams what the
 // instance's models need, so the box gets a twin and the instance's placements count in its lists.
@@ -76,25 +53,9 @@ static int in_box(const uint8_t *rec, const uint8_t *x) {
     return inside;
 }
 
-// Limits on the source chunk, each well past the game's own groups (the biggest: 45,038 instances, each listed by one
-// render node, 2,050 stream boxes, 4 LODs a prop, 114 meshes a model, 15 texture references a material). They keep a
-// broken or hostile chunk from making the build take minutes.
-#define MAX_INSTANCES (1u << 20)   // instances, and instance numbers the render nodes list in all
-#define MAX_BOXES 65536u           // stream boxes
-#define MAX_LODS 64u               // a prop's LODs, a model's meshes, a material's texture references: past these,
-#define MAX_MESHES 4096u           // the twins keep the source's lists whole
-#define MAX_REFS 256u
-#define LIST_STEPS (1u << 24)      // LODs, meshes and references used_sets reads for one chunk; past it, the rest of
-                                   // the twins keep their lists whole
-#define SRC_LIMIT 1e12             // a source float this reads (matrix, position, center, radius, box, draw value)
-                                   // is at most this in size, so nothing worked out from it (the render tree's
-                                   // parents included) overflows a float
-
 #define SET_BITS 65536   // vertex data and texture numbers in the stream lists are u16
 static void set_bit(uint8_t *set, uint32_t v) { set[v >> 3] |= (uint8_t)(1u << (v & 7)); }
 static int has_bit(const uint8_t *set, uint32_t v) { return v < SET_BITS && set[v >> 3] >> (v & 7) & 1; }
-
-static int fine(double v) { return isfinite(v) && fabs(v) <= SRC_LIMIT; }
 
 const char *map_place_left_why(int code) {
     switch (code) {
@@ -105,6 +66,28 @@ const char *map_place_left_why(int code) {
     case MAP_PLACE_SOURCE_NUMBERS: return "prop %u: its instance holds numbers this build doesn't read";
     }
     return "prop %u";
+}
+
+// u16 +102 of an instance picks (from 1) an entry of the group's condition table (base word 22: u32 entry list
+// offset and count; an entry is a u32 list offset and count, the list key/value words, whose keys are not
+// traced). The game draws the instance only while the entry's conditions hold, which hides many props at a given
+// point of the story (and value 0 crashes it). A placed copy takes the entry with the fewest conditions, the
+// likeliest to hold where the group's other props show (every one of the game's 68 groups with the table has at
+// least one condition in each entry, and what the keys test is not traced); a group without the table keeps the
+// source's value.
+static uint16_t chunk_condition(const uint8_t *src, size_t n, uint32_t B) {
+    uint16_t cond = 0;
+    uint32_t ct = in(n, (uint64_t)B + 88, 4) ? rd32(src + B + 88) : 0;
+    if (ct && in(n, (uint64_t)B + ct, 8)) {
+        uint32_t eo = rd32(src + B + ct), en = rd32(src + B + ct + 4), best = UINT32_MAX;
+        if (en && en < 0x10000 && in(n, (uint64_t)B + eo, (uint64_t)en * 8))
+            for (uint32_t e = 0; e < en; e++)
+                if (rd32(src + B + eo + 8 * (size_t)e + 4) < best) {
+                    best = rd32(src + B + eo + 8 * (size_t)e + 4);
+                    cond = (uint16_t)(e + 1);
+                }
+    }
+    return cond;
 }
 
 // The models' part of the chunk (see the top comment), for used_sets; ok 0 when it is outside the chunk (the twins
@@ -230,7 +213,7 @@ int map_place_group(const uint8_t *src, size_t n, const MapPlace *pl, int np, ui
     float *leaf_dv = NULL;     // per kept placement: its leaf's draw value
     double *twins = NULL;      // per source stream box: the low and high corners its twin covers, and 1 once used
     uint8_t *sets = NULL;      // a twin's placed models' vertex data and textures (used_sets)
-    size_t *kids_at = NULL;    // each render node's child list
+    float *sph = NULL;         // per kept placement: its leaf's center and radius
     Models M = {0};
     size_t ntw = 0;
     int nk = 0, nd = 0;
@@ -250,24 +233,7 @@ int map_place_group(const uint8_t *src, size_t n, const MapPlace *pl, int np, ui
     for (uint32_t j = 0; j < cnt; j++) listed += rd32(src + B + noff + (size_t)NODE * j + 28) >> 16;
     if (listed > MAX_INSTANCES) FAIL("a prop group chunk this build doesn't read");
     if (np > 0x7fffffff / REC) FAIL("too many instances");
-    // u16 +102 of an instance picks (from 1) an entry of the group's condition table (base word 22: u32 entry list
-    // offset and count; an entry is a u32 list offset and count, the list key/value words, whose keys are not
-    // traced). The game draws the instance only while the entry's conditions hold, which hides many props at a given
-    // point of the story (and value 0 crashes it). A placed copy takes the entry with the fewest conditions, the
-    // likeliest to hold where the group's other props show (every one of the game's 68 groups with the table has at
-    // least one condition in each entry, and what the keys test is not traced); a group without the table keeps the
-    // source's value.
-    uint16_t cond = 0;
-    uint32_t ct = in(n, (uint64_t)B + 88, 4) ? rd32(w + 88) : 0;
-    if (ct && in(n, (uint64_t)B + ct, 8)) {
-        uint32_t eo = rd32(src + B + ct), en = rd32(src + B + ct + 4), best = UINT32_MAX;
-        if (en && en < 0x10000 && in(n, (uint64_t)B + eo, (uint64_t)en * 8))
-            for (uint32_t e = 0; e < en; e++)
-                if (rd32(src + B + eo + 8 * (size_t)e + 4) < best) {
-                    best = rd32(src + B + eo + 8 * (size_t)e + 4);
-                    cond = (uint16_t)(e + 1);
-                }
-    }
+    uint16_t cond = chunk_condition(src, n, B);
     const uint8_t *T = src + B + st;
     uint32_t a_off = rd32(T), a_n = rd32(T + 4), b_off = rd32(T + 8), b_n = rd32(T + 12), c_off = rd32(T + 16),
              c_n = rd32(T + 20);
@@ -308,10 +274,11 @@ int map_place_group(const uint8_t *src, size_t n, const MapPlace *pl, int np, ui
     pk_to = malloc(sizeof *pk_to * np1);
     spot = malloc(sizeof *spot * 5 * np1);
     leaf_dv = malloc(sizeof *leaf_dv * np1);
+    sph = malloc(sizeof *sph * 4 * np1);
     twins = calloc(7 * (size_t)(c_n ? c_n : 1), sizeof *twins);
     sets = malloc(2 * SET_BITS / 8);
     if (!first_si || !dof || !kept || !need || !leaf || !dprops || !sub || !pk || !pk_at || !pk_to || !spot ||
-        !leaf_dv || !twins || !sets)
+        !leaf_dv || !sph || !twins || !sets)
         NOMEM();
     for (uint32_t i = 0; i < 65536; i++) first_si[i] = dof[i] = UINT32_MAX;
     for (uint32_t i = ic; i-- > 0;) {   // backwards, so each prop's first instance is the one that stays
@@ -441,71 +408,11 @@ int map_place_group(const uint8_t *src, size_t n, const MapPlace *pl, int np, ui
             }
         }
     }
-    // render nodes: one leaf per placement, gathered 8 to a parent level by level until at most TOP_NODES are left
-    // for the top level, as the game's groups have a few top-level nodes over a tree (many top-level leaves crashed
-    // the game's tree walk at load). Nodes are numbered from the top level down, the leaves last. The node count is
-    // at most 0xffff (u16 child numbers), so there are at most 6 levels.
-    int levels = 1, total = nk, at_level[MAX_LEVELS] = {nk};
-    while (at_level[levels - 1] > TOP_NODES && levels < MAX_LEVELS) {
-        at_level[levels] = (at_level[levels - 1] + FAN - 1) / FAN;
-        total += at_level[levels++];
-    }
-    if ((uint64_t)total > 0xffff) FAIL("too many render nodes");
-    int first[MAX_LEVELS];   // the node number of each level's first node; level levels-1 is the top
-    for (int l = levels - 1, at = 0; l >= 0; at += at_level[l--]) first[l] = at;
-    size_t ids_at, nodes_at;
-    if (!put(&b, NULL, (size_t)nk * 4, 4, &ids_at)) NOMEM();
-    for (int k = 0; k < nk; k++) wr32(b.d + ids_at + 4 * (size_t)k, (uint32_t)k);
-    kids_at = calloc((size_t)(total ? total : 1), sizeof *kids_at);
-    if (!kids_at) NOMEM();
-    for (int l = 1; l < levels; l++)   // each parent's child list: the next FAN (or fewer) nodes of the level below
-        for (int q = 0; q < at_level[l]; q++) {
-            int nc = at_level[l - 1] - FAN * q < FAN ? at_level[l - 1] - FAN * q : FAN;
-            uint8_t kids[2 * FAN];
-            for (int c = 0; c < nc; c++) {
-                kids[2 * c] = (uint8_t)(first[l - 1] + FAN * q + c);
-                kids[2 * c + 1] = (uint8_t)((first[l - 1] + FAN * q + c) >> 8);
-            }
-            if (!put(&b, kids, (size_t)nc * 2, 4, &kids_at[first[l] + q])) NOMEM();
-        }
-    if (!put(&b, NULL, (size_t)total * NODE, 16, &nodes_at)) NOMEM();
-    for (int k = 0; k < nk; k++) {
-        uint8_t *nd = b.d + nodes_at + (size_t)NODE * (uint32_t)(first[0] + k);
-        memcpy(nd, b.d + new_io + (size_t)REC * (uint32_t)k + 76, 16);   // the record's center and radius
-        wrf(nd + 16, leaf_dv[k]);
-        wr32(nd + 24, (uint32_t)(ids_at + 4 * (size_t)k - B));
-        wr32(nd + 28, 1u << 16);
-    }
-    // a parent: the sphere holding its children's; its draw distance reaches as far as any child's does from the
-    // parent's center (the game's own nodes: sqrt(draw value) = max over children of sqrt(theirs) + their distance),
-    // so a parent over a spread-out site is not culled while a child near the camera should be drawn
-    for (int l = 1; l < levels; l++)
-        for (int q = 0; q < at_level[l]; q++) {
-            int nc = at_level[l - 1] - FAN * q < FAN ? at_level[l - 1] - FAN * q : FAN;
-            const uint8_t *ch = b.d + nodes_at + (size_t)NODE * (uint32_t)(first[l - 1] + FAN * q);
-            double lo2[3] = {INFINITY, INFINITY, INFINITY}, hi2[3] = {-INFINITY, -INFINITY, -INFINITY}, c[3], r = 0;
-            double dv = 0;
-            for (int e = 0; e < nc; e++)
-                for (int a = 0; a < 3; a++) {
-                    double v = rdf(ch + NODE * e + 4 * a), rr = rdf(ch + NODE * e + 12);
-                    if (v - rr < lo2[a]) lo2[a] = v - rr;
-                    if (v + rr > hi2[a]) hi2[a] = v + rr;
-                }
-            for (int a = 0; a < 3; a++) c[a] = (lo2[a] + hi2[a]) / 2;
-            for (int e = 0; e < nc; e++) {
-                double dx = rdf(ch + NODE * e) - c[0], dy = rdf(ch + NODE * e + 4) - c[1], dz = rdf(ch + NODE * e + 8) - c[2];
-                double dist = sqrt(dx * dx + dy * dy + dz * dz), reach = dist + rdf(ch + NODE * e + 12);
-                double far = sqrt((double)rdf(ch + NODE * e + 16)) + dist;
-                if (reach > r) r = reach;
-                if (far * far > dv) dv = far * far;
-            }
-            uint8_t *nd = b.d + nodes_at + (size_t)NODE * (uint32_t)(first[l] + q);
-            for (int a = 0; a < 3; a++) wrf(nd + 4 * a, (float)c[a]);
-            wrf(nd + 12, (float)r);
-            wrf(nd + 16, (float)dv);
-            wr32(nd + 20, (uint32_t)(kids_at[first[l] + q] - B));
-            wr32(nd + 28, (uint32_t)nc);
-        }
+    for (int k = 0; k < nk; k++) memcpy(sph + 4 * (size_t)k, b.d + new_io + (size_t)REC * (uint32_t)k + 76, 16);
+    size_t nodes_at;
+    int total, top_n, tr = render_tree(&b, B, sph, leaf_dv, nk, &nodes_at, &total, &top_n);
+    if (!tr) NOMEM();
+    if (tr < 0) FAIL("too many render nodes");
     // stream table: the twins only, in the source's box order, each with its own copy of the source box's two lists,
     // cut to the entries the placed props' models use (a source box lists a whole district's data)
     size_t boxes_at, table_at;
@@ -566,7 +473,7 @@ int map_place_group(const uint8_t *src, size_t n, const MapPlace *pl, int np, ui
     wr32(W + 24, (uint32_t)(new_io - B));
     wr32(W + 36, (uint32_t)total);
     wr32(W + 40, (uint32_t)(nodes_at - B));
-    wr32(W + 44, (uint32_t)at_level[levels - 1]);
+    wr32(W + 44, (uint32_t)top_n);
     static const int words[] = {7, 8, 15, 16, 17, 18};   // the group's other lists name its own instances: none here
     for (size_t i = 0; i < sizeof words / sizeof words[0]; i++) wr32(W + 4 * words[i], 0);
     // word 20: a list of the group's instances (by number, the ones with a u16 at +98) and a kind each; a copy's
@@ -598,7 +505,7 @@ done:
     free(leaf_dv);
     free(twins);
     free(sets);
-    free(kids_at);
+    free(sph);
     free(M.model_seen);
     free(M.mat_seen);
     return ret;

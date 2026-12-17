@@ -467,7 +467,7 @@ static int ids_hand_out(void) {
     ids_gen = g;
     ids_forget();
     static char ids[ROMFS_MODS_MAX][65];
-    int n = romfs_mods_enabled(ids, ROMFS_MODS_MAX);
+    int n = romfs_mods_numbered(ids, ROMFS_MODS_MAX);
     ids_man = calloc((size_t)(n ? n : 1), sizeof *ids_man);
     ids_nums = calloc((size_t)(n ? n : 1), sizeof *ids_nums);
     ids_taken = calloc((size_t)(n ? n : 1), sizeof *ids_taken);

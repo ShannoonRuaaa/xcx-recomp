@@ -1,7 +1,9 @@
 # Map mods as pieces on Linux and Windows: runtime/map_overlay.c serving a small made-up map from its game copy and
 # two mods' pieces, checked byte for byte against tools/map_pieces.py (tests/map_overlay_test.py through
-# tests/map_overlay_check.c), then a compile of the overlay with the real zstd header and of the files that call it.
-# No game files: the test makes its own map. Windows builds with MSYS2 UCRT64 clang, Linux with the runner's clang.
+# tests/map_overlay_check.c), a mod's drawn ground built from made-up files (tests/map_ground_test.py), the ground
+# builder's collision, navmesh tiles and drawn ground on a made-up heightfield
+# (tests/ground_builder_test.py), then a compile of the overlay with the real zstd header and of the files that call
+# it. No game files: the tests make their own map and field. Windows builds with MSYS2 UCRT64 clang, Linux with the runner's clang.
 name: Map pieces tests
 
 on:
@@ -27,6 +29,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      - run: python -m pip install numpy==2.5.4   # tests/ground_builder_test.py
       # A core update (pacman, bash, msys2-runtime) makes the first -Syu close MSYS2 before it installs anything, so
       # update twice, then install.
       - if: runner.os == 'Windows'
@@ -47,7 +50,11 @@ jobs:
           python tests/map_overlay_test.py -v
           python tests/map_place_test.py -v
           python tests/map_place_coli_test.py -v
+          python tests/map_ground_test.py -v
           python tests/havok_writer_test.py -v
+      # Pure Python with numpy, so with setup-python's interpreter: MSYS2 is not on PATH here.
+      - name: Ground builder test
+        run: python tests/ground_builder_test.py -v
       - name: Compile the overlay and its callers
         shell: bash
         env:
@@ -56,9 +63,9 @@ jobs:
           export PATH="/c/msys64/ucrt64/bin:$PATH"
           # -Wall -Wextra with no warning in the overlay's own files (headers it includes from elsewhere may warn on
           # some compilers; they are not this workflow's to judge)
-          out=$("$CLANG" -std=gnu11 -fsyntax-only -Wall -Wextra -Iruntime runtime/map_overlay.c runtime/map_place_coli.c 2>&1) || { echo "$out"; exit 1; }
+          out=$("$CLANG" -std=gnu11 -fsyntax-only -Wall -Wextra -Iruntime runtime/map_overlay.c runtime/map_place_coli.c runtime/map_ground.c 2>&1) || { echo "$out"; exit 1; }
           echo "$out"
-          if grep -q "map_overlay\.[ch]:[0-9]*:[0-9]*: warning\|map_place_coli\.[ch]:[0-9]*:[0-9]*: warning" <<< "$out"; then exit 1; fi
+          if grep -q "map_overlay\.[ch]:[0-9]*:[0-9]*: warning\|map_place_coli\.[ch]:[0-9]*:[0-9]*: warning\|map_ground\.[ch]:[0-9]*:[0-9]*: warning\|map_chunk\.h:[0-9]*:[0-9]*: warning" <<< "$out"; then exit 1; fi
           for f in runtime/romfs_mods.c runtime/fs_host.c; do
             "$CLANG" -std=gnu11 -fsyntax-only -Wall -Werror=implicit-function-declaration -Iruntime "$f"
           done

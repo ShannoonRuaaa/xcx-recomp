@@ -91,7 +91,8 @@ static void scene_scale(void) {
 
 // World positions projected for the narrowed interface (patches-upd.txt, uifit) spread by the inverse of res_ui_fit. The
 // interface's own test of what lies on screen takes the canvas x range that the narrowed canvas shows across the whole
-// frame, from +0x70 to +0x74.
+// frame, from +0x70 to +0x74. The limits that stop a target marker (24 canvas pixels from each side) and the label windows
+// (70) at the canvas's sides move out by the room beside it: +0x80 to +0x8c.
 static void ui_fit_init(void) {
     int set = rt_patch_set("uifit");
     uint8_t *page = rt_patch_page();
@@ -100,6 +101,8 @@ static void ui_fit_init(void) {
     memcpy(page + 0x68, &f, sizeof f);
     memcpy(page + 0x70, &lo, sizeof lo);
     memcpy(page + 0x74, &hi, sizeof hi);
+    float room = (f - 1) / 2 * BASE_W, limit[4] = {24 - room, 24 + room, 70 - room, room - 70};
+    memcpy(page + 0x80, limit, sizeof limit);
     rt_patch_switch(set, k < 1);
     rt_log("resolution: interface fit %.3f", k);
 }

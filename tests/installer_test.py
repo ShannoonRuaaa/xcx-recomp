@@ -1020,6 +1020,64 @@ class RecentTest(unittest.TestCase):
         self.assertIsNone(prepared_missing(dest))   # another version: unreadable, so not intact
         self.assertFalse(prepared_intact(dest))
 
+    def test_prepared_missing_counts_the_inputs_pack(self):   # gfx_shader.c in_store's pack and its index
+        from installer.shaders import prepared_missing, prepared_intact, _fnv32
+        from installer.steps import PREPARED
+        dest = self.tmp / 'packed'
+        dest.mkdir()
+        ids = [bytes([i]) * 32 for i in (1, 2, 3, 4)]
+        recs = b''.join(bytes([1, 1, 0, 0]) + i for i in ids)
+        (dest / PREPARED[0]).write_bytes(b'XCXSPRP\0' + (1).to_bytes(4, 'little') + (36).to_bytes(4, 'little') + recs)
+        cache_in = dest / 'shader-cache' / 'in'
+        cache_in.mkdir(parents=True)
+        head = lambda magic, size: magic + (1).to_bytes(4, 'little') + size.to_bytes(4, 'little')
+        data, idx = bytearray(head(b'XCXSINP\0', 0)), bytearray(head(b'XCXSIDX\0', 48))
+
+        def store(iid, payload, check=None):
+            off = len(data)
+            data.extend(b'TKSR' + len(payload).to_bytes(4, 'little') + iid + bytes(4) + payload)
+            r = iid + off.to_bytes(8, 'little') + len(payload).to_bytes(4, 'little')
+            idx.extend(r + (_fnv32(r) if check is None else check).to_bytes(4, 'little'))
+
+        store(ids[0], b'p' * 100)
+        store(ids[1], b'q' * 100, check=0)   # a damaged index record: not counted
+        store(ids[3], b'r' * 100)
+        (cache_in / 'shader-inputs.bin').write_bytes(bytes(data))
+        (cache_in / 'shader-inputs.idx').write_bytes(bytes(idx) + bytes(20))   # a torn tail: ignored
+        self.assertEqual(prepared_missing(dest), (4, 2))
+        self.assertFalse(prepared_intact(dest))
+        (cache_in / (ids[2].hex() + '.in')).write_bytes(b'x')   # an older cache's file counts beside the pack
+        self.assertEqual(prepared_missing(dest), (4, 1))
+        self.assertTrue(prepared_intact(dest))
+        (cache_in / 'shader-inputs.bin').write_bytes(bytes(data[:-50]))   # the data cut short: its last record is gone
+        self.assertEqual(prepared_missing(dest), (4, 2))
+        (cache_in / 'shader-inputs.idx').write_bytes(b'XCXSIDX\0' + (2).to_bytes(4, 'little') + bytes(idx[12:]))
+        self.assertEqual(prepared_missing(dest), (4, 3))   # another index version: none of it
+
+    def test_prepared_missing_with_tiny_inputs_packs(self):   # a pack just created, one record, a header cut short
+        from installer.shaders import prepared_missing, _fnv32
+        from installer.steps import PREPARED
+        dest = self.tmp / 'tiny'
+        dest.mkdir()
+        ids = [bytes([i]) * 32 for i in (1, 2)]
+        recs = b''.join(bytes([1, 1, 0, 0]) + i for i in ids)
+        (dest / PREPARED[0]).write_bytes(b'XCXSPRP\0' + (1).to_bytes(4, 'little') + (36).to_bytes(4, 'little') + recs)
+        cache_in = dest / 'shader-cache' / 'in'
+        cache_in.mkdir(parents=True)
+        head = lambda magic, size: magic + (1).to_bytes(4, 'little') + size.to_bytes(4, 'little')
+        data, idx = head(b'XCXSINP\0', 0), head(b'XCXSIDX\0', 48)
+        (cache_in / 'shader-inputs.bin').write_bytes(data)
+        (cache_in / 'shader-inputs.idx').write_bytes(idx)
+        self.assertEqual(prepared_missing(dest), (2, 2))   # headers only: nothing stored yet
+        payload = b'p' * 10
+        r = ids[0] + len(data).to_bytes(8, 'little') + len(payload).to_bytes(4, 'little')
+        (cache_in / 'shader-inputs.bin').write_bytes(data + b'TKSR' + len(payload).to_bytes(4, 'little') + ids[0]
+                                                     + bytes(4) + payload)
+        (cache_in / 'shader-inputs.idx').write_bytes(idx + r + _fnv32(r).to_bytes(4, 'little'))
+        self.assertEqual(prepared_missing(dest), (2, 1))   # one record
+        (cache_in / 'shader-inputs.idx').write_bytes(idx[:10])
+        self.assertEqual(prepared_missing(dest), (2, 2))   # an index cut inside its header: none of it
+
     def test_clear_cache_keeps_what_is_not_the_cache(self):   # Rebuild / a new translator (installer/shaders.py)
         from installer import shaders
         h = 'ab' * 32
@@ -1031,9 +1089,12 @@ class RecentTest(unittest.TestCase):
         shared = dest / 'shared'
         (shared / 'in').mkdir(parents=True)
         own = [shared / f'{h}.spv', shared / f'{h}.res.json', shared / f'{h}.use', shared / f'{h}.spv.12.34.tmp',
-               shared / 'in' / f'{h}.in']
+               shared / 'in' / f'{h}.in', shared / 'shader-masks.bin', shared / 'in' / 'shader-inputs.bin',
+               shared / 'in' / 'shader-inputs.idx', shared / 'shader-cache.id', shared / 'shader-cache.sweep',
+               shared / 'shader-cache.sweep.5.6.tmp']
         foreign = [shared / 'notes.txt', shared / 'other.tmp', shared / 'short.spv', shared / 'in' / 'x.in',
-                   shared / f'{h}.spv.tmp']
+                   shared / f'{h}.spv.tmp', shared / 'shader-inputs.bin', shared / 'in' / 'shader-masks.bin',
+                   shared / 'in' / 'shader-cache.id', shared / 'shader-cache.ids']
         for f in own + foreign:
             f.write_bytes(b'x')
         (dest / 'xcx.ini').write_text('[performance]\nshader_cache = shared\n', encoding='utf-8')

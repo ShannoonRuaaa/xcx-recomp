@@ -276,11 +276,18 @@ static void cpu_placement(void) {
 }
 
 void perf_present(uint64_t frame) {
-    static uint64_t last, sum, max, n, win_start, ab_b;
+    static uint64_t last, sum, max, n, win_start, ab_b, last_susp;
     static int64_t win_prev[PERF_CNT_N];
     prof_render_tid = plat_thread_id();
     if (rt_trace & RT_TRACE_SCHED) kern_sched_report(frame);
     uint64_t now = kern_now_ns(), d = last ? now - last : 0;
+    uint64_t susp = oe_suspended_ns(), dsusp = susp - last_susp;
+    last_susp = susp;
+    if (dsusp) {
+        d = d > dsusp ? d - dsusp : 0;
+        if (summary_t0) summary_t0 += dsusp, ft.t0 += dsusp;
+        if (win_start) win_start += dsusp;
+    }
     prof_sampler_frame(frame, now, last ? d : 0);
     uint64_t rep = ft_frame(frame, now, d);   // d is 0 on the first present: it only starts the period
     ab_b += rt_ab();

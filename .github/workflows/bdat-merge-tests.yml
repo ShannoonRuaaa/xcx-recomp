@@ -6,7 +6,8 @@
 # Mod priority section drawn headless (tests/mods_priority_test.py), romfs_mods.c's "what changed since start-up"
 # (tests/romfs_mods_test.py), the numbers handed out to content mods (tests/mod_ids_test.py), the keys of the
 # rows they add (tests/row_keys_test.py), the rows of other mods they change (tests/row_of_test.py) and the check that
-# none numbers what it adds itself (tests/mod_strict_test.py), the region mod the guide builds, through that check and
+# none numbers what it adds itself (tests/mod_strict_test.py), all or nothing and game versions
+# (tests/mod_whole_test.py), the region mod the guide builds, through that check and
 # the merges (tests/region_guide_test.py), mods' file patches
 # (tests/file_patch_test.py through tests/file_patch_check.c and tests/file_patch_serve_check.c), the threads' minimum
 # stack (tests/thread_stack_test.py), the creator layout edit on made-up files (tests/creator_layout_test.py), the
@@ -71,6 +72,7 @@ jobs:
           python tests/row_keys_test.py -v
           python tests/row_of_test.py -v
           python tests/mod_strict_test.py -v
+          python tests/mod_whole_test.py -v
           # the mod docs/making-a-region-mod.md builds, taken from the guide, through that check and the merges
           python tests/region_guide_test.py -v
           python tests/gimk_merge_test.py -v
@@ -98,7 +100,7 @@ jobs:
           printf '#include <stdbool.h>\nbool SDL_SetClipboardText(const char *text);\n' > "$stub/SDL3/SDL_clipboard.h"
           plat=runtime/platform/linux.c
           if [ "$RUNNER_OS" = Windows ]; then plat=runtime/platform/win32.c; fi
-          for f in runtime/bdat_merge_serve.c runtime/gimk_merge.c runtime/mod_ids.c runtime/mod_strict.c runtime/romfs_mods.c runtime/creator_layout.c runtime/mod_library.c runtime/main.c \
+          for f in runtime/bdat_merge_serve.c runtime/gimk_merge.c runtime/mod_ids.c runtime/mod_strict.c runtime/mod_whole.c runtime/romfs_mods.c runtime/creator_layout.c runtime/mod_library.c runtime/main.c \
                    runtime/fs_host.c "$plat"; do
             "$CLANG" -std=gnu11 -fsyntax-only -Wall -Werror=implicit-function-declaration -Iruntime -I"$stub" "$f"
           done

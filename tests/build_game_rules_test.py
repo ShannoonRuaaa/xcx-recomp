@@ -71,5 +71,78 @@ class ManyFilesGoThroughAResponseFile(unittest.TestCase):
         self.check('link_lib', runtime_lib=self.out / build_game.LIB_NAME)
 
 
+class LiftedLdScript(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix='xcx lifted ')
+        self.addCleanup(tmp.cleanup)
+        self.out = Path(tmp.name)
+        deps, build_game.DEPS = build_game.DEPS, self.out / 'deps'
+        self.addCleanup(setattr, build_game, 'DEPS', deps)
+
+    def test_lifted_ld_text_structure_and_escaping(self):
+        path = self.out / 'SD, 1TB #1' / 'café|日本語' / '[a]&b@c%d<e>`f'
+        text = build_game.lifted_ld_text({'main': ['a'], 'subsdk0': ['b']}, path)
+        self.assertIn('.text.lifted : ALIGN(64)', text)
+        self.assertIn('} INSERT AFTER .text;', text)
+        self.assertIn('.text.hot : ALIGN(64)', text)
+        self.assertIn('} INSERT BEFORE .text;', text)
+        self.assertLess(text.index('.text.lifted'), text.index('.text.hot'))
+        # Globs must stay unquoted; unsafe ASCII and multi-byte UTF-8 are replaced 1:1 per raw byte with '?'.
+        self.assertNotIn('"', text)
+        self.assertNotIn('#', text)
+        self.assertNotIn('|', text)
+        self.assertNotIn('runtime', text)
+        expected_glob = ''.join(
+            chr(b) if b in build_game.LD_GLOB_SAFE else '?'
+            for b in __import__('os').fsencode(build_game.flag_path(path / 'obj'))
+        )
+        self.assertIn(f'    {expected_glob}/main/*.o(.text.hot .text.hot.*)', text)
+        self.assertIn(f'    {expected_glob}/subsdk0/*.o(.text.*)', text)
+        # Band order: hot -> warm -> unlikely -> catch-all, and main + subsdk0 in every band.
+        lines = [l for l in text.splitlines() if f'{expected_glob}/main/*.o(' in l]
+        self.assertEqual(len(lines), 4)
+        self.assertIn('.text.hot', lines[0])
+        self.assertIn('.text.unknown', lines[1])
+        self.assertIn('.text.unlikely', lines[2])
+        self.assertIn('(.text.*)', lines[3])
+
+    def test_ninja_file_emits_lifted_ld_only_for_linux_module_links(self):
+        win_orig = build_game.WIN
+        self.addCleanup(setattr, build_game, 'WIN', win_orig)
+        mods = {'main': [self.out / 'gen' / 'main' / 'main_0000.c']}
+        build_game.WIN = False
+        out_dir = self.out / 'with, comma'
+        text, _, _ = build_game.ninja_file(self.out / 'gen', out_dir, mods, 1)
+        ld = out_dir / 'lifted.ld'
+        self.assertTrue(ld.is_file())
+        self.assertIn(f'-T {build_game.cmd_path(ld)}', text)
+        self.assertNotIn('-Wl,-T,', text)
+        self.assertIn(f' | {build_game.ninja_path(ld)}', text)
+        # write_if_changed leaves mtime alone when inputs match.
+        mtime = ld.stat().st_mtime_ns
+        build_game.ninja_file(self.out / 'gen', out_dir, mods, 1)
+        self.assertEqual(ld.stat().st_mtime_ns, mtime)
+        # runtime_lib (link_lib) keeps both runtime_lib and lifted.ld as implicit deps.
+        rlib = self.out / build_game.LIB_NAME
+        text_lib, _, _ = build_game.ninja_file(self.out / 'gen', out_dir, mods, 1, runtime_lib=rlib)
+        self.assertIn(f' | {build_game.ninja_path(rlib)} {build_game.ninja_path(ld)}', text_lib)
+        # Empty modules or make_lib omit lifted.ld.
+        for label, kw in (('empty_dict', {'mods': {}}),
+                          ('empty_lists', {'mods': {'main': []}}),
+                          ('make_lib', {'mods': mods, 'make_lib': True})):
+            with self.subTest(case=label):
+                sub = self.out / label
+                t, _, _ = build_game.ninja_file(self.out / 'gen', sub, kw['mods'], 1,
+                                                make_lib=kw.get('make_lib', False))
+                self.assertFalse((sub / 'lifted.ld').exists())
+                self.assertNotIn('lifted.ld', t)
+        # Windows never emits lifted.ld.
+        build_game.WIN = True
+        w_out = self.out / 'win'
+        wt, _, _ = build_game.ninja_file(self.out / 'gen', w_out, mods, 1)
+        self.assertFalse((w_out / 'lifted.ld').exists())
+        self.assertNotIn('lifted.ld', wt)
+
+
 if __name__ == '__main__':
     unittest.main()

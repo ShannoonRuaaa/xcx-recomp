@@ -484,6 +484,37 @@ static int manifest_read(const char *folder, ModManifest *m, int quiet) {
                 else say(m, "mods: %s/mod.json: a feature left out (%d features at most)", folder, MOD_MANIFEST_FEATURES);
             } while (!j.bad && jlit(&j, ','));
             if (!j.bad && !jlit(&j, ']')) j.bad = 1;
+        } else if (jeq(k, kn, "all_or_nothing")) {
+            jws(&j);
+            if (j.end - j.p >= 4 && !memcmp(j.p, "true", 4)) m->all_or_nothing = 1, j.p += 4;
+            else if (j.end - j.p >= 5 && !memcmp(j.p, "false", 5)) m->all_or_nothing = 0, j.p += 5;
+            else m->all_or_nothing = -1, jskip(&j);   // neither: runtime/mod_whole.c leaves the mod out, and the
+                                                      // file's other keys are still read
+        } else if (jeq(k, kn, "game_versions")) {
+            // a list of "<major>.<minor>.<patch>" strings; anything else is kept as -1 (runtime/mod_whole.c then
+            // leaves the mod out), never read as "any version"
+            jws(&j);
+            const char *at = j.p;
+            int ok = jlit(&j, '[');
+            m->ngame_versions = 0;
+            if (ok && !jlit(&j, ']')) {
+                do {
+                    if (!jstr(&j, &s, &n) || n < 5 || n >= (int)sizeof m->game_versions[0] ||
+                        m->ngame_versions >= MOD_MANIFEST_VERSIONS) {
+                        ok = 0;
+                        break;
+                    }
+                    for (int i = 0; i < n && ok; i++) ok = (s[i] >= '0' && s[i] <= '9') || s[i] == '.';
+                    if (ok) jcopy(m->game_versions[m->ngame_versions++], sizeof m->game_versions[0], s, n);
+                } while (ok && jlit(&j, ','));
+                if (ok && !jlit(&j, ']')) ok = 0;
+            }
+            if (!ok) {
+                m->ngame_versions = -1;
+                j.bad = 0;
+                j.p = at;
+                jskip(&j);   // the value as a whole, so the file's other keys are still read
+            }
         } else if (kind >= 0 && jlit(&j, '[')) {
             if (jlit(&j, ']')) continue;
             do {
@@ -1882,6 +1913,10 @@ void mod_capabilities_publish(void) {
     caps_published = 1;
     plat_mutex_unlock(&caps_lock);
     caps_write();
+}
+
+void mod_capabilities_builtin(void) {
+    mod_capability_set("row-keys", 1);   // the keys of added rows made of names (docs/mod-ids.md, "Row keys")
 }
 
 void mod_capability_set(const char *name, int on) {

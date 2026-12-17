@@ -57,9 +57,14 @@ test hooks: on (XCX_FAKE_PAD XCX_MENU_TEST_CAL)
 
 The menu's older test switches (`XCX_MENU_TEST`, `XCX_MENU_TEST_SET`, `XCX_BUG_REPORT_TEST`, `XCX_SWKBD_TEST`) and the
 input script (`XCX_INPUT_SCRIPT`, [controls.md](controls.md#scripted-input)) work as before and do not turn the test
-hooks on. With `XCX_FAKE_PAD`, an input script's stick lines move the virtual gamepad's raw sticks, so they pass
-through the stick deadzone and calibration like a controller's. `tools/input/load_save_fast.txt` gets from the title
-into the first save as fast as the title allows (a press `every` few ticks `until world`).
+hooks on. With `XCX_FAKE_PAD`, an input script drives the virtual gamepad instead of being merged into the input the
+game reads, from the next poll on: stick lines move its raw sticks, so they pass through the stick deadzone and
+calibration like a controller's, and button lines press its buttons: the first physical button the gamepad layout and
+the binds map to the named Switch button (as a plan's `button` line does). Like a controller's, those presses also
+reach the F1 menu and its text entry when they are open. A button with nothing bound to it does nothing (logged once),
+a press while the fake pad is unplugged reaches it only if still held when it is back, and the button prompts follow
+it as they would a controller press. `tools/input/load_save_fast.txt` gets from the title into the first save as
+fast as the title allows (a press `every` few ticks `until world`).
 
 `XCX_HIDE_UI` (and a plan's `hideui on`) skips the draws into the presented window image, the game's interface (and the
 [Target lines](target-lines.md), which go in with its first draw), except

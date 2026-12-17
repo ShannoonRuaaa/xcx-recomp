@@ -52,7 +52,7 @@ same `"$name"` in each. A language folder the mod leaves out gets the English ro
   same row.
 
 Its columns `8368E084`, `AC2B1CC4`, `4AB6CD19`, `136E9B3A`, `1F2ABD52` and `3368613A` are the materials the entry
-lists under "Materials Dropped" (0: none). An entry appears in the Enemy Index once the player has defeated its enemy.
+lists under "Materials Dropped" (0: none). An entry appears in the Enemy Index once the player has fought its enemy.
 
 **`BTL_EnBookZone`**: the region's own row, which gives it its checkbox in the filter ([regions.md](regions.md)).
 

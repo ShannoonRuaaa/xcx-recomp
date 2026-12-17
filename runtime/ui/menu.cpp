@@ -49,6 +49,7 @@ extern "C" {
 #include "perfmon.h"
 #include "platform/platform.h"
 #include "romfs_mods.h"
+#include "mod_whole.h"
 #include "swkbd.h"
 #include "sysinfo.h"
 #include "target_lines.h"
@@ -242,7 +243,7 @@ static int g_vk_ok;               // back end initialised for g_vk_fmt
 static VkFormat g_vk_fmt;
 static float g_font_scale;        // the scale of the uploaded font atlas; 0 when none is uploaded
 static const char *g_font_lang;   // the menu language the font atlas was built for
-static int g_font_game_zh;        // the atlas includes the text entry's Chinese labels (game language)
+static const char *g_font_game_lang;   // keyboard labels follow game text independently
 static float g_style_scale;       // the scale the two styles below were last sized for
 static ImGuiStyle g_base_style;   // the menu's style at 1080 lines: Menu style Classic, and every other window
 static ImGuiStyle g_game_style;   // the same for Menu style Game: the menu and its quit prompt only
@@ -378,10 +379,9 @@ static int vk_up(const MenuTarget *t) {
     return 1;
 }
 
-// Roboto Medium (Latin, Cyrillic, dashes and quotes) at 26 px per 1080 lines, with the glyphs of the Japanese, Korean
-// and Chinese language names merged in from a system font when there is one (each language is named in its own script).
+// Roboto Medium at 26 px per 1080 lines. Merge system glyphs for the active menu, keyboard and native language names.
 // Made again when the window height changes; the old texture goes after the queue is idle (CreateFontsTexture).
-static const ImWchar kRanges[] = {0x0020, 0x00FF, 0x0400, 0x052F, 0x2010, 0x2027, 0};
+static const ImWchar kRanges[] = {0x0020, 0x017F, 0x0400, 0x052F, 0x2010, 0x2027, 0};
 static const struct { const char *lang; UiTextId name; } kCjk[] = {
     {"ja", UI_MENU_LANGNAME_JA}, {"ko", UI_MENU_LANGNAME_KO}, {"zh-Hans", UI_MENU_LANGNAME_ZH_HANS},
     {"zh-Hant", UI_MENU_LANGNAME_ZH_HANT},
@@ -390,7 +390,7 @@ static const struct { const char *lang; UiTextId name; } kCjk[] = {
 static int fonts_up(float scale) {
     enum { N = sizeof kCjk / sizeof *kCjk };
     const char *lang = menu_lang();
-    bool game_zh = !strcmp(ui_text_lang(ov_language()), "zh-Hans");
+    const char *game_lang = ui_text_lang(ov_language());
     ImFontAtlas *fa = ImGui::GetIO().Fonts;
     fa->Clear();
     ImFontConfig fc;
@@ -399,59 +399,40 @@ static int fonts_up(float scale) {
     uint8_t *data[N] = {};
     ImVector<ImWchar> ranges[N];
     int merged = 0;
-    for (int i = 0; i < N; i++) {
+    // Merge the menu font first so shared Han characters use the selected script. A keyboard
+    // in a different language still gets its labels, without loading another full catalog.
+    int first = 0;
+    for (int i = 0; i < N; i++)
+        if (!strcmp(lang, kCjk[i].lang)) first = i;
+    for (int step = 0; step < N; step++) {
+        int i = (first + step) % N;
+        const char *code = kCjk[i].lang;
         char path[512];
         uint64_t size = 0;
-        if (!plat_font_path(kCjk[i].lang, path, sizeof path) || !(data[i] = plat_file_read(path, &size))) continue;
-        if (size <= 100) { free(data[i]); data[i] = NULL; continue; }   // ImGui rejects font data this small
+        if (!plat_font_path(code, path, sizeof path) || !(data[i] = plat_file_read(path, &size))) continue;
+        if (size <= 100) { free(data[i]); data[i] = NULL; continue; }
         merged++;
         ImFontGlyphRangesBuilder b;
         b.AddText(ui_text_in("en", kCjk[i].name));
+        if (!strcmp(code, lang))
+            for (int id = 0; id < UI_TEXT_COUNT; id++) b.AddText(ui_text_in(code, (UiTextId)id));
+        if (!strcmp(code, game_lang)) {
+            static const UiTextId entry[] = {UI_SWKBD_TITLE, UI_SWKBD_PROMPT, UI_SWKBD_OK, UI_SWKBD_CANCEL,
+                                             UI_SWKBD_SPACE, UI_SWKBD_BACKSPACE, UI_SWKBD_SHIFT,
+                                             UI_SWKBD_MOMENTARY_SHIFT};
+            for (UiTextId id : entry) b.AddText(ui_text_in(code, id));
+        }
+        if (!strcmp(code, "zh-Hans"))
+            for (int j = 0, n = cheats_count(); j < n; j++) b.AddText(cheats_row(j).name);
         b.BuildRanges(&ranges[i]);
         ImFontConfig mc;
         mc.MergeMode = true;
+#ifndef _WIN32
+        // platform/linux.c uses NotoSansCJK-Regular.ttc. Its faces match kCjk (JP, KR, SC, TC).
+        mc.FontNo = i;
+#endif
         mc.FontDataOwnedByAtlas = false;
         fa->AddFontFromMemoryTTF(data[i], (int)size, 26.0f * scale, &mc, ranges[i].Data);
-    }
-    // A Simplified Chinese menu needs every Chinese menu string; a cheat name or the menu's text entry (game language)
-    // can need some too. When nothing does, the language names above already have their glyphs, so skip the extra load.
-    uint8_t *zdata = NULL;
-    uint64_t zsize = 0;
-    ImVector<ImWchar> zr;
-    {
-        bool need = !strcmp(lang, "zh-Hans");
-        ImFontGlyphRangesBuilder b;
-        if (need)
-            for (int id = 0; id < UI_TEXT_COUNT; id++) b.AddText(ui_text_in("zh-Hans", (UiTextId)id));
-        for (int i = 0, n = cheats_count(); i < n; i++) {
-            const char *name = cheats_row(i).name;
-            for (const unsigned char *p = (const unsigned char *)name; *p; p++) {
-                if (*p < 0x80) continue;
-                b.AddText(name);
-                need = true;
-                break;
-            }
-        }
-        // The menu's text entry draws these with the game language (ui_text), not the menu language.
-        if (game_zh) {
-            static const UiTextId kTextEntry[] = {UI_SWKBD_TITLE, UI_SWKBD_PROMPT, UI_SWKBD_OK, UI_SWKBD_CANCEL,
-                                                  UI_SWKBD_SPACE, UI_SWKBD_BACKSPACE, UI_SWKBD_SHIFT,
-                                                  UI_SWKBD_MOMENTARY_SHIFT};
-            for (UiTextId id : kTextEntry) b.AddText(ui_text(id));
-            need = true;
-        }
-        if (need) {
-            char zpath[512];
-            zdata = plat_font_path("zh-Hans", zpath, sizeof zpath) ? plat_file_read(zpath, &zsize) : NULL;
-            if (zdata && zsize <= 100) { free(zdata); zdata = NULL; }   // ImGui rejects font data this small
-        }
-        if (zdata) {
-            b.BuildRanges(&zr);
-            ImFontConfig zc;
-            zc.MergeMode = true;
-            zc.FontDataOwnedByAtlas = false;
-            fa->AddFontFromMemoryTTF(zdata, (int)zsize, 26.0f * scale, &zc, zr.Data);
-        }
     }
     spoils_panel_font(fa, 26.0f * scale, roboto_ttf, (int)sizeof roboto_ttf, kRanges);
     vk_queue_lock();   // the upload submits on the queue and waits for it
@@ -460,10 +441,9 @@ static int fonts_up(float scale) {
     fa->ClearInputData();   // the glyphs are in the texture: the font files and the pixels are not needed again
     fa->ClearTexData();
     for (uint8_t *d : data) free(d);
-    free(zdata);
     rt_log("menu: font atlas at %.1f px, language names from %d of %d system fonts", 26.0f * scale, merged, (int)N);
     g_font_lang = lang;
-    g_font_game_zh = game_zh;
+    g_font_game_lang = game_lang;
     g_font_scale = ok ? scale : 0;
     return ok;
 }
@@ -990,6 +970,9 @@ static void tab_graphics(float scale) {
     if (!grass_ok) opt_disable_next(UI_MENU_NEEDS_GAME_200);
     else if (!(rt_grass_scale() > 1.0f)) opt_disable_next(UI_MENU_GRASS_FAR_ORIGINAL);
     opt_choice("XCX_GRASS_FAR", UI_MENU_GRASS_FAR, grass_far, 2, UI_MENU_GRASS_FAR_DESC);
+    static const UiTextId bend[] = {UI_MENU_OFF, UI_MENU_ON};
+    if (!rt_grass_bend_available()) opt_disable_next(UI_MENU_NEEDS_GAME_200);
+    opt_choice("XCX_GRASS_BEND", UI_MENU_GRASS_BEND, bend, 2, UI_MENU_GRASS_BEND_DESC);
     if (!objlod_ok) opt_disable_next(UI_MENU_NEEDS_GAME_200);
     row_object_lod();
     if (!crowd_ok) opt_disable_next(UI_MENU_NEEDS_GAME_200);
@@ -1025,7 +1008,7 @@ static void tab_game(float scale) {
     row_game_lang();
     static const UiTextId langs[] = {UI_MENU_MENU_LANG_AUTO, UI_MENU_LANGNAME_EN, UI_MENU_LANGNAME_RU,
                                      UI_MENU_LANGNAME_ZH_HANS};
-    opt_choice("XCX_MENU_LANG", UI_MENU_MENU_LANG, langs, 4, UI_MENU_MENU_LANG_DESC);
+    opt_choice("XCX_MENU_LANG", UI_MENU_MENU_LANG, langs, sizeof langs / sizeof *langs, UI_MENU_MENU_LANG_DESC);
     opt_group(UI_MENU_DAY_NIGHT_GROUP);   // the in-game clock and its light: Day length, Dawn and dusk, Night darkness
     row_day_length();
     row_dawn_dusk();
@@ -1344,10 +1327,11 @@ static UiTextId cheat_note(const CheatRow &c) {
 }
 
 // Built-in cheats that set one thing to different values (tools/data/cheats/EC4ED46BBC4A9EBB.txt): each group is one
-// row, Off or one of its cheats, in place of a row per cheat. They change the same game code, so only one of them acts
-// at a time (tools/cheats.py clashes; the Movement Speed cheats are combined, and the fastest acts). The row switches
-// the cheats themselves, so cheats-enabled.txt keeps its lines. tests/cheats_groups_test.py checks the names against
-// the cheat list.
+// row, Off or one of its cheats, in place of a row per cheat. In most groups only one can act at a time, as they
+// change the same game code (tools/cheats.py clashes; the Movement Speed cheats are combined, and the fastest acts).
+// The Hovers keep the height they hold in one place, so with two of them on each press moves by both steps. The row
+// switches the cheats themselves, so cheats-enabled.txt keeps its lines. tests/cheats_groups_test.py checks the names
+// against the cheat list.
 struct CheatChoice { const char *cheat, *shown; };
 struct CheatGroup {
     const char *label;
@@ -1357,6 +1341,10 @@ struct CheatGroup {
 static const CheatGroup kCheatGroups[] = {
     {"Movement Speed", UI_CHEATS_GROUP_SPEED,
      {{"Movement Speed x2", "x2"}, {"Movement Speed x3", "x3"}, {"Movement Speed x4", "x4"}}},
+    {"Hover on ZL, B Up, X Down", UI_CHEATS_GROUP_HOVER,
+     {{"Hover on ZL, B Up, X Down (on foot and Skell)", "20 m (and Skell)"},
+      {"Hover on ZL, B Up, X Down (on foot)", "20 m Steps"},
+      {"Hover in 0.5 m Steps on ZL, B Up, X Down (on foot)", "0.5 m Steps"}}},
     {"Soul Voice Prompts", UI_CHEATS_GROUP_SOUL_VOICE,
      {{"Slow Soul Voice Prompts", "Slow"}, {"Slower Soul Voice Prompts", "Slower"}}},
     {"Affinity", UI_CHEATS_GROUP_AFFINITY,
@@ -1454,9 +1442,10 @@ static const char *mark_how(void) {
     return buf;
 }
 
-// The row of group g: Off, or the choice that is on. More than one can be on only where the cheats combine
-// (Movement Speed: the fastest acts, the last of the list), so the last one on is shown, and a pick switches the others
-// off. Clashing cheats are down to one at load already (cheats.c settle_clashes).
+// The row of group g: Off, or the choice that is on. More than one can be on only where the cheats don't clash:
+// Movement Speed (combined: the fastest acts, the last of the list) and Hover (their steps add up). The last one on
+// is shown, and a pick switches the others off. Clashing cheats are down to one at load already (cheats.c
+// settle_clashes).
 static void cheat_group_row(int g, const CheatGroupRows &gr) {
     const CheatGroup &grp = kCheatGroups[g];
     const char *names[CHEAT_GROUP_MAX + 1];
@@ -4050,6 +4039,55 @@ static void prep_draw(float scale, int pct) {   // pct < 0: not running
     dl->AddText(ImGui::GetFont(), fs, ImVec2(p.x + pad, p.y + pad), IM_COL32(255, 255, 255, 210), b);
 }
 
+// The start notice of mods not applied (runtime/mod_whole.c, mod_whole_notice). A game update can make a mod the
+// player turned on stop fitting, and the game then plays on without it, which looks like the mod broke. The game has
+// no screen for a message of ours at start, so it is a line in the top left corner, as the shader line is, for
+// NOTICE_SECONDS or until the F1 menu opens (whose Mods tab says more); shown once per build and set of such mods.
+#define NOTICE_SECONDS 20
+static char g_notice[400];
+static uint64_t g_notice_until;
+static bool g_notice_asked;
+
+static bool notice_active(bool open) {
+    if (!g_notice_asked) {
+        if (open) return false;   // asked once F1 is closed: asking writes it down as shown
+        char first[65];
+        int n = mod_whole_notice(first, sizeof first);
+        if (n < 0) return false;   // before the title screen: asked again next frame (two atomic reads)
+        g_notice_asked = true;
+        if (n == 0) return false;
+        char name[96];
+        snprintf(name, sizeof name, "%s", first);
+        ModLibView *v = (ModLibView *)calloc(1, sizeof *v);   // its name as the Mods tab shows it
+        if (v) {
+            modlib_snapshot(v);
+            for (int k = 0; k < v->count; k++)
+                if (!strcmp(v->rows[k].id, first) && v->rows[k].name[0]) snprintf(name, sizeof name, "%s", v->rows[k].name);
+            free(v);
+        }
+        if (n == 1) snprintf(g_notice, sizeof g_notice, menu_text(UI_MODS_NOTICE_ONE), name);
+        else snprintf(g_notice, sizeof g_notice, menu_text(UI_MODS_NOTICE_MANY), n);
+        g_notice_until = plat_now_ns() + NOTICE_SECONDS * 1000000000ull;
+    }
+    if (!g_notice[0]) return false;
+    if (open || plat_now_ns() >= g_notice_until) {
+        g_notice[0] = 0;
+        return false;
+    }
+    return true;
+}
+
+static void notice_draw(float scale, float width, bool below) {   // below: under the shader line
+    if (!g_notice[0]) return;
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    float fs = ImGui::GetFontSize() * 0.85f, pad = 6 * scale, wrap = width * 0.45f;
+    ImVec2 sz = ImGui::GetFont()->CalcTextSizeA(fs, FLT_MAX, wrap, g_notice);
+    ImVec2 p(12 * scale, (below ? 12 + fs / scale + 22 : 12) * scale);
+    dl->AddRectFilled(p, ImVec2(p.x + sz.x + pad * 2, p.y + sz.y + pad * 2), IM_COL32(60, 10, 10, 200), 4 * scale);
+    dl->AddText(ImGui::GetFont(), fs, ImVec2(p.x + pad, p.y + pad), IM_COL32(255, 225, 220, 240), g_notice, nullptr,
+                wrap);
+}
+
 extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const char **shot) {
     *shot = NULL;
     if (!g_test.parsed) test_parse();
@@ -4068,6 +4106,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     bool text = g_text.load(std::memory_order_acquire);
     int prep_pct = -1;
     if (!prep_active(&prep_pct)) prep_pct = -1;
+    bool notice = notice_active(open);
     registered_route(open,text);
 
     if(!open || text || g_failed_flag())mod_ui_interaction(0);
@@ -4079,7 +4118,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
             g_tab_request = 0;
             set_open(1);
             open = true;
-        } else if (!g_perf_mode && prep_pct < 0 && !spoils_panel_live() &&
+        } else if (!g_perf_mode && prep_pct < 0 && !notice && !spoils_panel_live() &&
                    !spoils_panel_font_old() &&   // the names' font is made as the world loads, not at the first fight
                    !(TEST_HOOKS_ON() && (plan_in_step() || rt_perf_step_status(NULL, 0)))) {
             // nothing to show (no overlay, no preparation progress, no test plan or perf stepper box): the overlay
@@ -4096,9 +4135,10 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     uint64_t t0 = plat_now_ns();
     if (!g_ctx_ok) make_context();
     float scale = menu_scale(t->height);
-    bool game_zh = !strcmp(ui_text_lang(ov_language()), "zh-Hans");
-    if (!g_font_lang || strcmp(g_font_lang, menu_lang()) || g_font_game_zh != game_zh || spoils_panel_font_old())
-        g_font_scale = 0;   // the atlas is for another language, or the game's names need more characters
+    const char *game_lang = ui_text_lang(ov_language());
+    if (!g_font_lang || strcmp(g_font_lang, menu_lang()) || strcmp(g_font_game_lang, game_lang) ||
+        spoils_panel_font_old())
+        g_font_scale = 0;   // the language or the battle spoils names changed
     if (!vk_up(t) || (g_font_scale != scale && !fonts_up(scale))) {
         rt_log("menu: Dear ImGui Vulkan back end set-up failed; the menu stays closed");
         g_failed.store(1);
@@ -4189,6 +4229,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     spoils_panel_draw((int)t->width, (int)t->height, open);
     perf_draw(t, scale);
     prep_draw(scale, prep_pct);
+    notice_draw(scale, (float)t->width, prep_pct >= 0);
     ImGui::Render();
     if (open) g_save_pending = opt_save_tick(0);
     g_cost_ns += plat_now_ns() - t0;

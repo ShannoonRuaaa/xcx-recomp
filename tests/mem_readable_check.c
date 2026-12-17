@@ -10,6 +10,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/sysinfo.h>
+#endif
 #include "platform/platform.h"
 
 #ifndef _WIN32
@@ -34,6 +39,19 @@ static int failures, checks;
     } while (0)
 
 int main(void) {
+    uint64_t commit = 0, physical = plat_memory_available(&commit);
+#ifdef _WIN32
+    MEMORYSTATUSEX ms = {.dwLength = sizeof ms};
+    CHECK(GlobalMemoryStatusEx(&ms), "no system memory limits");
+    CHECK(physical && physical <= ms.ullTotalPhys, "invalid available RAM");
+    CHECK(commit && commit <= ms.ullTotalPageFile, "invalid available commit");
+#else
+    struct sysinfo si = {0};
+    CHECK(sysinfo(&si) == 0, "no system memory limits");
+    CHECK(physical && physical <= (uint64_t)si.totalram * si.mem_unit, "invalid MemAvailable");
+    CHECK(commit == physical, "Linux uses MemAvailable for both limits");
+#endif
+
     static uint8_t small[256];
     size_t big_n = 1u << 20;   // past 16 pages: win32.c's VirtualQuery path
     uint8_t *big = malloc(big_n);

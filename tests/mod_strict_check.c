@@ -46,6 +46,7 @@ const char *cfg_get(const char *name) { (void)name; return NULL; }
 int fs_save_busy(void) { return 0; }
 const RtConfig *rt_config(void) { return NULL; }
 int romfs_mods_enabled(char (*ids)[65], int cap) { (void)ids; (void)cap; return 0; }
+int romfs_mods_numbered(char (*ids)[65], int cap) { return romfs_mods_enabled(ids, cap); }
 void romfs_mods_reload(void) {}
 uint32_t romfs_mods_generation(void) { return 1; }
 int romfs_mods_at_title(void) { return 1; }

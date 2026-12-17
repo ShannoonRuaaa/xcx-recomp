@@ -42,7 +42,7 @@ def sections():
 
 class Groups(unittest.TestCase):
     def test_table_parses(self):
-        self.assertEqual(len(groups()), 10)
+        self.assertEqual(len(groups()), 11)
         for label, _, choices in groups():
             self.assertGreater(len(choices), 1, label)
             self.assertLessEqual(len(choices), 12, label)   # CHEAT_GROUP_MAX

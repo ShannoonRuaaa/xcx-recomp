@@ -44,11 +44,6 @@ void vk_caps_driver(VkPhysicalDevice p) {
     // AMD split RDNA 1 and 2 off into a driver branch of their own; its driverInfo reads
     // "26.10.1 (AMD proprietary shader compiler)" where the RDNA 3 and 4 driver names LLPC.
     vk_caps.amd_sc = drv.driverID == VK_DRIVER_ID_AMD_PROPRIETARY && strstr(drv.driverInfo, "shader compiler");
-    // RDNA 4: RADV names the chip ("AMD Radeon RX 9070 (RADV GFX1201)"); AMD's driver gives the marketing name only, so
-    // the PCI ids of Navi 48 (RX 9070, 9070 XT, 9070 GRE: 0x7550; Radeon AI PRO R9700: 0x7551) and Navi 44 (RX 9060 XT:
-    // 0x7590) stand in for it.
-    uint32_t id = p2.properties.deviceID;
-    vk_caps.rdna4 = vk_caps.amd && (strstr(p2.properties.deviceName, "GFX12") || id == 0x7550 || id == 0x7551 || id == 0x7590);
 }
 
 // XCX_GPL=0/1 forces graphics pipeline libraries off or on. Default off on AMD's RDNA 1/2 driver branch: every boot

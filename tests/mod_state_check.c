@@ -164,6 +164,7 @@ int romfs_mods_enabled(char (*ids)[65], int cap) {
     free(t);
     return n;
 }
+int romfs_mods_numbered(char (*ids)[65], int cap) { return romfs_mods_enabled(ids, cap); }
 static uint32_t set_folders[8];   // "setfolder": the set numbers the mods' files use
 static int nset_folders;
 int romfs_mods_set_folders(uint32_t *out, int cap) {

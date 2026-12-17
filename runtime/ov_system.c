@@ -24,6 +24,7 @@
 #include "fs.h"
 #include "host.h"
 #include "ov.h"
+#include "locale_tag.h"
 #include "platform/platform.h"
 
 #define NFP_R_DEVICE_NOT_FOUND 0x8073u     // nfp: no NFC reader on the host
@@ -56,32 +57,15 @@ int ov_handheld(void) {
 
 // The Switch language for a BCP 47 tag; en-US for a language the game does not ship.
 static const char *switch_language(const char *tag) {
-    char lang[8] = "", region[4] = "", script[8] = "";
-    size_t n = strcspn(tag, "-_");
-    if (n < sizeof lang)
-        for (size_t i = 0; i < n; i++) lang[i] = (char)tolower((unsigned char)tag[i]);
-    for (const char *p = tag + n; *p;) {
-        p += strspn(p, "-_");
-        size_t k = strcspn(p, "-_");
-        if (k == 2 && isalpha((unsigned char)p[0]) && isalpha((unsigned char)p[1])) {
-            region[0] = (char)toupper((unsigned char)p[0]);
-            region[1] = (char)toupper((unsigned char)p[1]);
-        } else if (k == 3 && isdigit((unsigned char)p[0])) {
-            memcpy(region, p, 3);   // UN M.49 area, e.g. es-419
-        } else if (k == 4 && !*script) {
-            for (size_t i = 0; i < 4; i++) script[i] = (char)(i ? tolower((unsigned char)p[i]) : toupper((unsigned char)p[i]));
-        }
-        p += k;
-    }
+    LocaleParts parts = locale_parts(tag);
+    const char *lang = parts.lang, *region = parts.region;
     if (!strcmp(lang, "ja") || !strcmp(lang, "de") || !strcmp(lang, "it") || !strcmp(lang, "nl") ||
         !strcmp(lang, "ru") || !strcmp(lang, "ko") || !strcmp(lang, "pt"))
         return !strcmp(lang, "ja") ? "ja" : !strcmp(lang, "de") ? "de" : !strcmp(lang, "it") ? "it"
              : !strcmp(lang, "nl") ? "nl" : !strcmp(lang, "ru") ? "ru" : !strcmp(lang, "ko") ? "ko" : "pt";
     if (!strcmp(lang, "fr")) return !strcmp(region, "CA") ? "fr-CA" : "fr";
     if (!strcmp(lang, "es")) return *region && strcmp(region, "ES") ? "es-419" : "es";
-    if (!strcmp(lang, "zh"))
-        return !strcmp(script, "Hant") || !strcmp(region, "TW") || !strcmp(region, "HK") || !strcmp(region, "MO")
-                   ? "zh-Hant" : "zh-Hans";
+    if (!strcmp(lang, "zh")) return chinese_script(parts);
     if (!strcmp(lang, "en"))
         return !strcmp(region, "GB") || !strcmp(region, "IE") || !strcmp(region, "AU") || !strcmp(region, "NZ")
                    ? "en-GB" : "en-US";
@@ -182,29 +166,88 @@ static int assume_focus(void) {
     return (int)a;
 }
 // Out of focus is suspended time. On the console the system stops the whole application, its audio with it, while
-// the HOME menu has the focus; here the game only pauses itself when it reads focus state 2, so audren.c render_thread
-// holds its voices while oe_suspended, ov_audio_out.c audio_out_suspend pauses the AudioOut streams, and ov_movie.c paces movies by oe_clock_ns, which stops for that time. Otherwise
-// a movie's sound plays on during the pause and the picture never catches up.
+// the HOME menu has the focus (and XCX never calls SetFocusHandlingMode, relying on that default suspend rather than
+// pausing its own main loop on focus state 2). So audren.c render_thread holds its voices while oe_suspended,
+// ov_audio_out.c audio_out_suspend pauses the AudioOut streams, GetReleasedAudioOutBuffer parks polling audio threads
+// in oe_wait_focus, ov_movie.c and ov_active_time (GetProgramTotalActiveTime) pace by oe_clock_ns, and
+// nvn_api_obj.c nvnWindowAcquireTexture holds the frame boundary in oe_wait_resumed until focus returns.
 static PlatMutex suspend_lock = PLAT_MUTEX_INIT;
+static PlatCond suspend_cv = PLAT_COND_INIT;
 static uint64_t suspended_ns, suspend_start;
+static uint32_t suspend_gen;
+static volatile int32_t focus_seen_out, suspend_parked;
 void oe_set_focus(int in_focus) {
     int32_t state = in_focus || assume_focus() ? 1 : 2;
+    if (state == 1) audio_out_suspend(0);   // resume SDL streams before waking audio threads
     plat_mutex_lock(&suspend_lock);
     uint64_t now = kern_now_ns();
-    if (state == 2 && !suspend_start) suspend_start = now ? now : 1;
-    if (state == 1 && suspend_start) suspended_ns += now - suspend_start, suspend_start = 0;
+    if (state == 2 && !suspend_start) {
+        suspend_start = now ? now : 1;
+        suspend_gen++;
+        plat_xchg32(&focus_seen_out, 0);
+        plat_xchg32(&suspend_parked, 0);
+    }
+    if (state == 1 && suspend_start) {
+        __atomic_store_n(&suspended_ns, suspended_ns + (now - suspend_start), __ATOMIC_RELEASE);
+        suspend_start = 0;
+        plat_xchg32(&suspend_parked, 0);
+    }
     plat_xchg32(&focus_state, state);
+    if (state == 1) plat_cond_broadcast(&suspend_cv);
     plat_mutex_unlock(&suspend_lock);
-    audio_out_suspend(state == 2);
+    if (state == 2) audio_out_suspend(1);
 }
 int oe_suspended(void) { return plat_cas32(&focus_state, 0, 0) == 2; }
+uint64_t oe_suspended_ns(void) { return __atomic_load_n(&suspended_ns, __ATOMIC_ACQUIRE); }
 uint64_t oe_clock_ns(void) {
     plat_mutex_lock(&suspend_lock);
     uint64_t now = kern_now_ns(), t = now - suspended_ns - (suspend_start ? now - suspend_start : 0);
     plat_mutex_unlock(&suspend_lock);
     return t;
 }
-static void ov_focus_state(Cpu *c) { ret_x(c, (uint64_t)focus_state); }
+// Block at a clean frame boundary (nvnWindowAcquireTexture, with the virtual core given up) while the game is
+// suspended out of focus. If the game has not yet polled GetCurrentFocusState() for this focus loss, allow one grace
+// frame so its OE_MSG_FOCUS_STATE_CHANGED listeners (such as movie pause) can observe focus state 2 before the main
+// loop stops; XCX's time-of-day clock relies on GetProgramTotalActiveTime freezing via oe_clock_ns.
+void oe_wait_resumed(void) {
+    if (!oe_suspended()) return;
+    static uint32_t grace_gen;
+    plat_mutex_lock(&suspend_lock);
+    if (plat_cas32(&focus_state, 0, 0) == 2 && !plat_cas32(&focus_seen_out, 0, 0) && grace_gen != suspend_gen) {
+        grace_gen = suspend_gen;
+        plat_mutex_unlock(&suspend_lock);
+        return;
+    }
+    if (plat_cas32(&focus_state, 0, 0) == 2) plat_xchg32(&suspend_parked, 1);
+    while (plat_cas32(&focus_state, 0, 0) == 2) plat_cond_wait(&suspend_cv, &suspend_lock);
+    plat_mutex_unlock(&suspend_lock);
+}
+// Block a background/audio thread while out of focus, releasing its virtual core only while waiting. Skips blocking
+// until oe_wait_resumed() parks or 100 ms elapse so the render thread's grace-frame focus-lost handlers usually finish
+// without contending on guest audio mutexes; on a non-presenting screen (such as a loading screen) it parks after
+// 100 ms even if the caller holds a guest mutex, which may stall the main thread on that mutex until focus returns.
+// Never touches oe_wait_resumed's grace_gen.
+void oe_wait_focus(void) {
+    if (!oe_suspended()) return;
+    plat_mutex_lock(&suspend_lock);
+    if (plat_cas32(&focus_state, 0, 0) == 2 && !plat_cas32(&suspend_parked, 0, 0) && suspend_start &&
+        kern_now_ns() - suspend_start < 100000000ull) {
+        plat_mutex_unlock(&suspend_lock);
+        return;
+    }
+    int away = 0;
+    while (plat_cas32(&focus_state, 0, 0) == 2) {
+        if (!away) away = kern_core_away();
+        plat_cond_wait(&suspend_cv, &suspend_lock);
+    }
+    plat_mutex_unlock(&suspend_lock);
+    kern_core_back(&away);
+}
+static void ov_focus_state(Cpu *c) {
+    int32_t s = plat_cas32(&focus_state, 0, 0);
+    if (s == 2) plat_xchg32(&focus_seen_out, 1);
+    ret_x(c, (uint64_t)s);
+}
 
 static volatile int32_t notify_resume, notify_operation, notify_performance;
 static void ov_resume_enabled(Cpu *c) { plat_xchg32(&notify_resume, (int32_t)(arg_x(c, 0) & 0xff)); }
@@ -217,8 +260,8 @@ static PlatCond message_cv = PLAT_COND_INIT;
 static uint32_t messages[32];
 static unsigned head, tail;
 static float balance[2] = {1.0f, 1.0f};
-static uint64_t start_ticks;
-__attribute__((constructor)) static void started(void) { start_ticks = rt_ticks(); }
+static uint64_t active_start_ns;
+void oe_clock_init(void) { active_start_ns = kern_now_ns(); }
 
 void oe_push_message(uint32_t message) {
     plat_mutex_lock(&lock);
@@ -249,9 +292,11 @@ static void ov_set_balance(Cpu *c) {
     plat_mutex_unlock(&lock);
 }
 
-// TimeSpan GetProgramTotalActiveTime(): nanoseconds since the process started (19.2 MHz ticks * 625 / 12)
+// TimeSpan GetProgramTotalActiveTime(): active nanoseconds since process start, excluding suspended time
+// (matches Horizon's sdk, which subtracts ISelfController::GetAccumulatedSuspendedTickValue from GetSystemTick).
 static void ov_active_time(Cpu *c) {
-    ret_x(c, (uint64_t)((unsigned __int128)(rt_ticks() - start_ticks) * 625 / 12));
+    uint64_t now = oe_clock_ns();
+    ret_x(c, now > active_start_ns ? now - active_start_ns : 0);
 }
 
 // void SetUserInactivityDetectionTimeExtended[Unsafe](bool): the host never puts the console to sleep

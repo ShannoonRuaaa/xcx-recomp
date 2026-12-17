@@ -31,16 +31,23 @@ Use the issue form. Include the port version and game update from the title line
 ## Suggesting features
 
 Ideas and feature requests go to [Discussions > Ideas](https://github.com/jmars125/xcx-recomp/discussions/categories/ideas),
-not to issues. Search there first and add a 👍 to an idea you want; votes help decide what gets built. Once someone
-starts building an idea, the work is tracked in an issue or pull request linked from it.
+not to issues. Search there first and add a 👍 to an idea you want; votes help decide what gets built. Start with the
+why: what's missing today, and what it would be like to have it.
+
+When someone builds a big idea, the discussion stays open for everyone's thoughts, and the plan and its progress go in a
+design issue. [docs/ideas-and-designs.md](docs/ideas-and-designs.md) explains how the two work together.
 
 ## Pull requests
 
 - One topic per pull request: it does one thing you can say in a sentence, and it can be tried or tested without the
   pieces that come after it (a test is enough for a piece with nothing to see).
 - A new feature is optional: for players who don't turn it on, the game stays as it was.
-- Split larger work. For a large feature, first agree on the pieces and their order in an issue or a Discussion. Open
-  the first piece before you build the later ones; draft pull requests are welcome.
+- A fix and a new setting go in separate pull requests, so the fix can be copied into a patch of the last release
+  while the setting waits for the next minor ([docs/releasing.md](docs/releasing.md)).
+- Agree on the shape of a big feature before you build it. If it changes how the game plays (not just how one thing is
+  set), takes several people, has other features building on it, or could cost you weeks if the shape is wrong, open a
+  design issue first ([docs/ideas-and-designs.md](docs/ideas-and-designs.md)). Whoever opens it keeps it current.
+- Split larger work. Open the first piece before you build the later ones; draft pull requests are welcome.
 - Describe the problem, then what changed.
 - Say how you tested it: which version, which scene, how long.
 - Show what changed when it can be seen in the game. Put screenshots in the description: for a graphics change, a

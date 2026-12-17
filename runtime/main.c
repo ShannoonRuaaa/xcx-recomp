@@ -45,6 +45,7 @@
 #include "pii_mask.h"
 #include "state_log.h"
 #include "test_hooks.h"
+#include "mod_whole.h"
 
 #define MAX_MODULES 16
 
@@ -1186,7 +1187,11 @@ static const char USAGE[] =
     "  --selftest | --probe-loader | --probe-cfg | --probe-cheats | --probe-kernel | --probe-ipc | --probe-services |\n"
     "  --probe-fs | --probe-gfx-abi | --probe-nvn | --probe-nvn-tex | --probe-window | --probe-shader | --probe-vkmem |\n"
     "  --probe-vkexec | --probe-vkdevice | --probe-astc | --probe-movie | --probe-mask | --prepare-shaders |\n"
-    "  --warm-shaders             checks and set-up steps (runtime/main.c)\n";
+    "  --warm-shaders             checks and set-up steps (runtime/main.c)\n"
+    "  --check-mods               as a start does with the mods (built-in mods put in place, numbers handed out to the\n"
+    "                             profile), check every mod that is on and is all or nothing or names its game versions\n"
+    "                             against this game's files; exit 1 when one would not be applied, 2 when one can't be\n"
+    "                             told yet\n";
 
 static int usage(const char *argv0) {
     fprintf(stderr, USAGE, argv0);
@@ -1305,6 +1310,7 @@ int main(int argc, char **argv) {
 #ifdef _WIN32
     AddVectoredExceptionHandler(0, diag_handler);
 #endif
+    oe_clock_init();
     parse_trace();
     prof_start();
     // Timed guest waits (kernel.c block_inner) sleep in whole milliseconds; at the default 15.6 ms tick a 1 ms wait
@@ -1379,6 +1385,10 @@ int main(int argc, char **argv) {
     if (!strcmp(mode, "--probe-mask")) return probe_mask();
     if (!strcmp(mode, "--prepare-shaders")) return vk_pipeline_prepare_shaders();
     if (!strcmp(mode, "--warm-shaders")) return vk_pipeline_warm_shaders();
+    if (!strcmp(mode, "--check-mods")) {   // as a start: its numbers come from the profile the game uses
+        profile_fallback(&cfg);
+        return mod_whole_check_all();
+    }
     if (!strcmp(mode, "--boot")) { cfg.boot = 1; rt_boot(); return 0; }
     return usage(argv[0]);
 }

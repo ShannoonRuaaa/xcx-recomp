@@ -94,7 +94,9 @@ The Controls tab has a row for each deadzone, *Deadzone shape* (both sticks), *C
 
 ## Scripted input
 
-`XCX_INPUT_SCRIPT=<file>` replays presses. It is ORed with real input and still applies under `XCX_INPUT=none`. One event per line, `#` starts a comment:
+`XCX_INPUT_SCRIPT=<file>` replays presses. It is ORed with real input and still applies under `XCX_INPUT=none`; with
+the test hooks' `XCX_FAKE_PAD` it presses the virtual gamepad instead ([testing.md](testing.md#turning-them-on)). One
+event per line, `#` starts a comment:
 
 ```
 <frame> <button> [hold_frames]            # A B X Y L R ZL ZR PLUS MINUS LEFT UP RIGHT DOWN LCLICK RCLICK; hold defaults to 4

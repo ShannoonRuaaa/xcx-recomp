@@ -24,6 +24,7 @@
 #include "cfg.h"
 #include "flight.h"
 #include "gfx.h"
+#include "grass_bend.h"
 #include "host.h"
 #include "nvn_api.h"
 #include "vk.h"
@@ -118,6 +119,7 @@ static void present_image(const tex_t *t, const int crop[4], uint64_t at_ns, uin
     vk_exec_hide_ui_frame();
     vk_ao_frame();
     vk_bokeh_frame();
+    grass_bend_frame();
     vk_mvsurvey_frame();
     vk_mvprev_frame();
     vk_mem_census(frame);

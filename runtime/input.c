@@ -146,17 +146,45 @@ int input_script_done(void) {
     return done;
 }
 
-// With XCX_FAKE_PAD on, the script's LSTICK/RSTICK lines move the virtual gamepad's raw sticks (fake_apply,
-// from the next poll) instead of being merged after the shaping, so they go through SDL, the deadzone, the center
-// and the shaping like a controller's sticks. Button lines are still merged as before.
+// With XCX_FAKE_PAD on, the script drives the virtual gamepad instead of being merged into the result, from the next
+// poll on: its LSTICK/RSTICK lines move the raw sticks (fake_apply), so they go through SDL, the deadzone, the center
+// and the shaping like a controller's sticks, and its button lines press the physical buttons (fake_buttons), so they
+// go through SDL, the layout and the binds like a controller's presses.
 static int fake_state;                      // XCX_FAKE_PAD: 0 not set up, 1 on, -1 off (fake_start)
 static int32_t fake_script[2][2];           // the script's sticks this poll, raw SDL axes (y down)
 static int fake_script_on[2];               // ... and whether a stick line holds each stick
+static SDL_Joystick *fake_joy;
+static uint8_t fake_held[sizeof script_buttons / sizeof *script_buttons];   // PAD_* each script button holds down, 0 none
+static int fake_press(int bit, int down);
+static void fake_write(int p, int down);
+
+// Under lock: the script buttons held this poll (Switch bits), pressed and released on the virtual gamepad as they
+// change. A release lets go of the physical button that was pressed, even if a bind changed in between. Presses on one
+// physical button share it: the script, a plan's button line, or two script buttons bound to it. Either one's release
+// lets go of both, so a hold can end early, but no press is ever left down.
+static void fake_buttons(uint64_t want) {
+    static uint32_t unbound_logged;
+    for (size_t i = 0; i < sizeof script_buttons / sizeof *script_buttons; i++) {
+        int bit = script_buttons[i].bit, down = (want >> bit & 1) != 0;
+        if (down && !fake_held[i]) {
+            fake_held[i] = (uint8_t)fake_press(bit, 1);
+            // without fake_joy the pad is unplugged, not unbound: no log, and the press follows once it is back
+            if (!fake_held[i] && fake_joy && !(unbound_logged & 1u << i)) {
+                unbound_logged |= 1u << i;
+                rt_log("input: script: no gamepad button is bound to %s; the press does nothing", script_buttons[i].name);
+            }
+        } else if (!down && fake_held[i]) {
+            fake_write(fake_held[i], 0);
+            fake_held[i] = 0;
+        }
+    }
+}
 
 static void script_apply(uint64_t *b, int32_t sl[2], int32_t sr[2]) {
     if (!script_state) script_load();
     if (!script_n) return;
     fake_script_on[0] = fake_script_on[1] = 0;
+    uint64_t buttons = 0;
     uint64_t fr = __atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED), tick = frame_step_ticks();
     int64_t w = frame_step_world_us();
     for (int i = 0; i < script_n; i++) {
@@ -183,8 +211,10 @@ static void script_apply(uint64_t *b, int32_t sl[2], int32_t sr[2]) {
             fake_script[e->stick - 1][0] = e->x;
             fake_script[e->stick - 1][1] = -e->y;
         } else if (e->stick) { int32_t *s = e->stick == 1 ? sl : sr; s[0] = e->x; s[1] = e->y; }
-        else *b |= 1ull << e->bit;
+        else buttons |= 1ull << e->bit;
     }
+    if (TEST_HOOKS_ON() && fake_state == 1) fake_buttons(buttons);
+    else *b |= buttons;
 }
 
 // XCX_INPUT_RECORD=<file>: writes the merged input as XCX_INPUT_SCRIPT lines, one per button press and per stick
@@ -288,7 +318,6 @@ typedef struct { uint64_t at; int16_t ax[4]; } FakeEv;
 static FakeEv *fake_ev;
 static int fake_n, fake_next;
 static SDL_JoystickID fake_id;
-static SDL_Joystick *fake_joy;
 static int16_t fake_cur[4];                 // the sticks now, before the wobble
 static int fake_wob_axis = -1, fake_wob_amp; // input_fake_pad_wobble
 static int16_t fake_sent[4];                // the axes last given to SDL (fake_apply writes only changes)
@@ -299,6 +328,7 @@ static int16_t fake_axis(long v) { return (int16_t)(v < -32768 ? -32768 : v > 32
 // Under lock: plug the virtual gamepad in (again); 1 if it is there.
 static int fake_attach(void) {
     fake_sent_ok = 0;   // a new gamepad starts at rest: write every axis once
+    memset(fake_held, 0, sizeof fake_held);   // ... and press again what the script holds
     SDL_VirtualJoystickDesc d;
     SDL_INIT_INTERFACE(&d);
     d.type = SDL_JOYSTICK_TYPE_GAMEPAD;
@@ -358,8 +388,8 @@ static void fake_start(void) {
         }
     if (!fake_attach()) return;
     fake_state = 1;
-    rt_log("input: XCX_FAKE_PAD %s: virtual gamepad, %d stick lines; XCX_INPUT_SCRIPT stick lines move its sticks; real "
-           "controllers, keyboard and mouse ignored", path,
+    rt_log("input: XCX_FAKE_PAD %s: virtual gamepad, %d stick lines; XCX_INPUT_SCRIPT moves its sticks and presses its "
+           "buttons; real controllers, keyboard and mouse ignored", path,
            fake_n);
 }
 
@@ -453,7 +483,7 @@ static void mouse_camera(int32_t out[2]) {
         uint64_t fr = __atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED);
         double age = frame == ~0ull ? 0 : (double)(now - t0) / 1e9;
         if (fr != frame) {
-            double dt = age < 0.004 ? 0.004 : age > 0.1 ? 0.1 : age;
+            double dt = age < 0.001 ? 0.001 : age > 0.1 ? 0.1 : age;
             ikb_mouse_take(&dx, &dy);
             input_mouse_stick(dx, dy, dt, mouse_sens_get(), held);
             frame = fr;
@@ -675,7 +705,8 @@ static void poll_merged(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx
     glyph_sample.active = state > 0 && ikb_foreground() && !menu_is_open() && !g_block && !g_menu;
     glyph_sample.captured = ikb_captured(); glyph_sample.now = plat_now_ns();
     ikb_intent_mouse_take(&glyph_sample.mouse_x, &glyph_sample.mouse_y);
-    // Classify the copied pre-merge physical states; scripts cannot select the display source.
+    // Classify the copied pre-merge physical states; merged script lines cannot select the display source (under
+    // XCX_FAKE_PAD the script presses the virtual gamepad, which counts as a controller).
     int previous_source = glyph_intent.source;
     glyph_intent_sample(&glyph_intent, &glyph_sample);
     static unsigned source_messages;
@@ -778,27 +809,38 @@ int input_pad_read(uint64_t *buttons, int32_t *lx, int32_t *ly) {
     return ok;
 }
 
-// Test hook: a Switch button (B_*) pressed (down 1) or released on XCX_FAKE_PAD's virtual gamepad, through the physical
-// button the layout and binds in effect turn into it (Switch A is south under the Xbox layout, east under Nintendo's),
-// so a press takes the whole path a player's controller press takes. Returns the PAD_* used; 0 when no fake pad is on
-// or no physical button gives that one.
-int input_fake_pad_button(int bit, int down) {
-    int used = 0;
-    plat_mutex_lock(&lock);
-    if (fake_state == 1 && fake_joy && state > 0) {
-        binds_refresh();
-        int layout = pad_layout_get();
-        for (int p = PAD_SOUTH; p <= PAD_ZR && !used; p++) {
-            uint8_t pd[PAD_COUNT] = {0};
-            pd[p] = 1;
-            if (input_map_pad_buttons(pd, layout) & (1ull << bit)) used = p;
-        }
-        if (used == PAD_ZL || used == PAD_ZR)
-            SDL_SetJoystickVirtualAxis(fake_joy, used == PAD_ZL ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,
-                                       down ? 32767 : -32768);
-        else if (used)
-            SDL_SetJoystickVirtualButton(fake_joy, pad_sdl[used], down != 0);
+// Under lock: physical button p (PAD_*) of the virtual gamepad down or up.
+static void fake_write(int p, int down) {
+    if (!fake_joy) return;
+    if (p == PAD_ZL || p == PAD_ZR)
+        SDL_SetJoystickVirtualAxis(fake_joy, p == PAD_ZL ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,
+                                   down ? 32767 : -32768);
+    else
+        SDL_SetJoystickVirtualButton(fake_joy, pad_sdl[p], down != 0);
+}
+
+// Under lock: a Switch button (B_*) down or up on the virtual gamepad, through the physical button the layout and binds
+// in effect turn into it (Switch A is south under the Xbox layout, east under Nintendo's). Returns the PAD_* used; 0
+// when no fake pad is plugged in or no physical button gives that one.
+static int fake_press(int bit, int down) {
+    if (fake_state != 1 || !fake_joy || state <= 0) return 0;
+    binds_refresh();
+    int layout = pad_layout_get();
+    for (int p = PAD_SOUTH; p <= PAD_ZR; p++) {
+        uint8_t pd[PAD_COUNT] = {0};
+        pd[p] = 1;
+        if (!(input_map_pad_buttons(pd, layout) & (1ull << bit))) continue;
+        fake_write(p, down);
+        return p;
     }
+    return 0;
+}
+
+// Test hook: fake_press for the plan's button line and the other hooks, so a press takes the whole path a player's
+// controller press takes.
+int input_fake_pad_button(int bit, int down) {
+    plat_mutex_lock(&lock);
+    int used = fake_press(bit, down);
     plat_mutex_unlock(&lock);
     return used;
 }

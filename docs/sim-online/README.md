@@ -32,6 +32,7 @@ each with its own pages.
 | [wire.md](wire.md) | co-op authors, reviewers | the co-op datagram: its 16-byte header, splitting a message over datagrams and joining it |
 | [hub.md](hub.md) | co-op authors, reviewers | the co-op hub: a room's seats, what it forwards and drops, its control messages |
 | [transport.md](transport.md) | co-op authors, reviewers | the co-op transport: joining a room, messages, the packet budget, its threads, the `loopback` backend |
+| [link.md](link.md) | co-op authors, reviewers | the encrypted link between two members: what it protects, its states, its limits |
 | [session.md](session.md) | co-op authors, reviewers | the co-op session and roster: members, peer ids and game stations, the owner, generations, what is told and in what order |
 | [addon.md](addon.md) | co-op authors, reviewers | the built-in co-op add-on: its settings, a room from the Create and Join cards or from the settings, what the screens and the log are told |
 | [design.md](design.md) | everyone | how simulated online hooks the game, who owns each Online option, what is code |

@@ -253,6 +253,11 @@ int bdat_merge_serve(const char *mount, const char *key, const BdatModFiles *mod
 // files this run serves are kept. What it said goes to the next-start lines and tags (bdat_merge_next_status,
 // bdat_merge_next_mod_tag), which bdat_merge_next_clear empties. 1 when a file was made or found.
 int bdat_merge_prepare(const char *mount, const char *key, const BdatModFiles *mods, int n);
+// One mod's files for key merged the same way, in memory only, for an all-or-nothing mod's check before it is let in
+// (runtime/mod_whole.c): 1 when every change of it is used, 0 when one is left out (the first and how many more in
+// why), -1 when it can't be told (the game's copy can't be read; why says so), -2 when another merge is running (asked
+// again later). Nothing is written or reported.
+int bdat_merge_check(const char *mount, const char *key, const BdatModFiles *mod, char *why, size_t cap);
 // Rows a mod.json names without a number wait for where their tables end (runtime/mod_ids.h): for data table key,
 // where each waiting table it holds ends now, from the game's copy and mods' copies (as bdat_merge_serve reads them):
 // each table into tables[0..*nt) (up to cap) with the larger of its end there and in ends_out. runtime/romfs_mods.c

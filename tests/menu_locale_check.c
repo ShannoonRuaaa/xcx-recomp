@@ -1,0 +1,59 @@
+// Exercise the real locale cache without loading a game or a graphics device.
+#include <assert.h>
+#include "ui_text.h"
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+static const char *setting = "", *system_lang = "en-US";
+static unsigned version;
+static int font = 1;
+
+unsigned cfg_version(void) { return version; }
+const char *cfg_value(const char *name) {
+    if (!strcmp(name, "XCX_MENU_LANG")) return setting;
+    return "game";
+}
+const char *plat_ui_language(void) { return system_lang; }
+const char *ov_language(void) { return "de"; }
+int plat_font_path(const char *lang, char *out, size_t cap) { snprintf(out, cap, "%s", lang); return font; }
+int64_t plat_file_size(const char *path) { return 1024; }
+const char *cfg_get(const char *name) { return NULL; }
+void rt_log(const char *fmt, ...) {}
+static void check_lang(const char *value, const char *want) {
+    if (!ui_text_defined(want, UI_MENU_TITLE)) want = "en";
+    setting = value;
+    version++;
+    assert(!strcmp(menu_lang(), want));
+    assert(!strcmp(menu_text(UI_MENU_TITLE), ui_text_in(want, UI_MENU_TITLE)));
+    assert(!strcmp(ui_text(UI_SWKBD_CANCEL), "Abbrechen"));
+}
+
+int main(void) {
+    static const char *const codes[] = {"en", "ru", "zh-Hans", "zh-Hant", "ja", "ko", "fr", "de", "it", "es", "nl", "pt"};
+    for (size_t i = 0; i < sizeof codes / sizeof *codes; i++) {
+        check_lang(codes[i], codes[i]);
+        for (int id = 0; id < UI_TEXT_COUNT; id++)
+            if (ui_text_defined("en", id) && !ui_text_defined(codes[i], id))
+                assert(ui_text_in(codes[i], id) == ui_text_in("en", id));
+    }
+    check_lang("ru", "ru");
+    assert(!ui_text_defined("ru", UI_MENU_CONTINUE));
+    assert(menu_text(UI_MENU_CONTINUE) == ui_text_in("en", UI_MENU_CONTINUE));
+    system_lang = "zh_HK.UTF-8";
+    check_lang("", "zh-Hant");
+    check_lang("zh-Hans-TW", "zh-Hans");
+    check_lang("ZH_hANT_CN", "zh-Hant");
+    check_lang("zh-MO", "zh-Hant");
+    check_lang("zh-CN-x-hant", "zh-Hans");
+    check_lang("fr-CA", "fr");
+    check_lang("es-419", "es");
+    check_lang("pt_BR.UTF-8", "pt");
+    check_lang("unknown", "en");
+    font = 0;
+    check_lang("zh-TW", "en");
+    check_lang("ko", "en");
+    check_lang("ja", "en");
+    check_lang("de", "de");
+    return 0;
+}

@@ -41,11 +41,19 @@ void romfs_mods_load_started(void);
 // A generation bumped whenever the list changed or a mod was updated in place.
 #define ROMFS_MODS_MAX 32
 int romfs_mods_enabled(char (*ids)[65], int cap);
+// The mods that get numbers for their names (runtime/mod_ids.c): romfs_mods_enabled's, and those left out whole (all or
+// nothing, ROMFS_MOD_UNFIT), so the check that refused one sees its names numbered as when it is let in, and the
+// verdict doesn't change with its numbers.
+int romfs_mods_numbered(char (*ids)[65], int cap);
 // Whether the enabled mod id is left out, as the last rebuild of the file map decided: for its mod.json's requires
 // (mod_requires_unmet's answer: 1 with the missing names in why, 2 for a requires that is not a list of names), or
 // ROMFS_MOD_NUMBERED for something it adds by number or by a key written by hand (mod_strict_refused; the file and the
 // fix in why); 0 loaded. A mod that rebuild did not look at is asked now.
 #define ROMFS_MOD_NUMBERED 3
+// ROMFS_MOD_VERSION: its mod.json's game_versions doesn't name this game build; ROMFS_MOD_UNFIT: it is all or nothing
+// and a file of it doesn't fit the game's (runtime/mod_whole.c); the reason in why
+#define ROMFS_MOD_VERSION 4
+#define ROMFS_MOD_UNFIT 5
 #define ROMFS_MOD_WHY 600   // room for the longest why
 int romfs_mods_unmet(const char *id, char *why, size_t cap);
 uint32_t romfs_mods_generation(void);

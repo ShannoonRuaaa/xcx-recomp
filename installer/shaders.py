@@ -14,10 +14,44 @@ CLEAR_MARK = 'shader-cache.clear'   # the game's menu "Clear shader cache" (gfx_
 DEFAULT_CACHE = 'shader-cache'
 PRP_MAGIC, PRP_HEADER, PRP_REC = b'XCXSPRP\0', 16, 36   # gfx_shader.c PRP_*: magic, version 1, record size; id at +4
 PATH_CAP = 1024   # gfx_shader.c PATH_CAP: a longer XCX_SHADER_CACHE is ignored there, so here too
-# The names the cache writes (gfx_shader.c clear_listed): <64 hex><kind>, in/<64 hex>.in, and the
-# <name>.<pid>.<tid>.tmp of an interrupted atomic write of either
-OWN_FILE = re.compile(r'[0-9a-f]{64}(\.spv|\.res\.json|\.use|\.code|\.job)(\.\d+\.\d+\.tmp)?')
-OWN_INPUT = re.compile(r'[0-9a-f]{64}\.in(\.\d+\.\d+\.tmp)?')
+# The names the cache writes (gfx_shader.c clear_listed): <64 hex><kind>, in/<64 hex>.in, the packs (shader-masks.bin;
+# in/shader-inputs.bin and .idx), the translator stamp and its sweep list (shader-cache.id, shader-cache.sweep;
+# gfx_shader.c cache_sweep), and the <name>.<pid>.<tid>.tmp of an interrupted atomic write of either
+OWN_FILE = re.compile(r'[0-9a-f]{64}(\.spv|\.res\.json|\.use|\.code|\.job)(\.\d+\.\d+\.tmp)?|shader-masks\.bin'
+                      r'|shader-cache\.id|shader-cache\.sweep(\.\d+\.\d+\.tmp)?')
+OWN_INPUT = re.compile(r'[0-9a-f]{64}\.in(\.\d+\.\d+\.tmp)?|shader-inputs\.(bin|idx)')
+# The stored-inputs pack's index (gfx_shader.c in_index_load): header, then 48-byte records of input id (32), offset
+# (u64) and payload length (u32) of a record of shader-inputs.bin (44-byte record head, then the payload), FNV-1a check
+# over the first 44 bytes
+IDX_MAGIC, IDX_REC, INR_HEAD = b'XCXSIDX\0', 48, 44
+
+
+def _fnv32(b):
+    h = 2166136261
+    for x in b:
+        h = ((h ^ x) * 16777619) & 0xffffffff
+    return h
+
+
+def packed_inputs(folder):
+    """The input ids (hex) the inputs pack in folder/in names with a sound index record whose data lies within
+    shader-inputs.bin; an empty set without the pack."""
+    try:
+        idx = (folder / 'in' / 'shader-inputs.idx').read_bytes()
+        size = (folder / 'in' / 'shader-inputs.bin').stat().st_size
+    except OSError:
+        return set()
+    if (len(idx) < PRP_HEADER or idx[:8] != IDX_MAGIC or int.from_bytes(idx[8:12], 'little') != 1
+            or int.from_bytes(idx[12:16], 'little') != IDX_REC):
+        return set()
+    have = set()
+    for o in range(PRP_HEADER, len(idx) - IDX_REC + 1, IDX_REC):
+        r = idx[o:o + IDX_REC]
+        off, n = int.from_bytes(r[32:40], 'little'), int.from_bytes(r[40:44], 'little')
+        if (int.from_bytes(r[44:48], 'little') == _fnv32(r[:44]) and n and off >= PRP_HEADER
+                and off + INR_HEAD + n <= size):
+            have.add(r[:32].hex())
+    return have
 
 
 def ini_value(dest, key):
@@ -56,7 +90,8 @@ def shader_cache(dest):
 
 def prepared_missing(dest):
     """(variants in shader-prepared.bin, how many of them have no stored inputs in the shader cache's in/ folder):
-    every fresh translation stores them as in/<input id>.in (gfx_shader.c in_store). None without a readable list."""
+    every fresh translation stores them in the pack in/shader-inputs.bin (an older cache: in/<input id>.in; gfx_shader.c
+    in_store). None without a readable list."""
     dest = Path(dest)
     try:
         data = (dest / PREPARED[0]).read_bytes()
@@ -69,6 +104,7 @@ def prepared_missing(dest):
         have = {n[:-3] for n in os.listdir(shader_cache(dest) / 'in') if n.endswith('.in')}
     except OSError:
         have = set()
+    have |= packed_inputs(shader_cache(dest))
     ids = [data[o + 4:o + PRP_REC].hex() for o in range(PRP_HEADER, len(data) - PRP_REC + 1, PRP_REC)]
     return len(ids), sum(1 for i in ids if i not in have)
 

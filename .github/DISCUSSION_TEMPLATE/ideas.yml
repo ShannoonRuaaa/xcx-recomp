@@ -6,22 +6,25 @@ body:
         One idea per post. Search Ideas first: if someone already asked for it, add a 👍 and your thoughts there
         instead, since votes help decide what gets built.
 
+        Building something big yourself? Once its shape is worth agreeing on, it also gets a design issue:
+        https://github.com/jmars125/xcx-recomp/blob/master/docs/ideas-and-designs.md
+
         Something broken, crashing or looking wrong is a bug: report it under Issues with the bug form.
         Do not attach or link game files, keys, firmware or builds.
+  - type: textarea
+    id: why
+    attributes:
+      label: What's missing today
+      description: What do you run into, or wish you could do? Start with the why.
+    validations:
+      required: true
   - type: textarea
     id: idea
     attributes:
       label: The idea
-      description: What should the recomp or the game do? A picture or a clip from another game helps.
+      description: What should the recomp or the game do about it? What would it be like to play? A picture or a clip helps.
     validations:
       required: true
-  - type: textarea
-    id: why
-    attributes:
-      label: What it would help with
-      description: What you would do with it, or what gets in the way today.
-    validations:
-      required: false
   - type: dropdown
     id: area
     attributes:

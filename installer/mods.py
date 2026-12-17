@@ -35,6 +35,8 @@ the player picks are matched to parts by SHA-256, whatever their names or order.
 
 mods/library.json records what this manager installed (kind, version, name) so updates and removals know the kind.
 mods/capabilities.txt is the game's: what the build registered for mod.json "requires" (read_capabilities).
+mods/mod-status.txt is the game's too: each enabled mod's state at its last start (last_status), and
+mods/mod-notice.txt the set of mods its start notice last told of (runtime/mod_whole.c).
 """
 import argparse
 import hashlib
@@ -529,6 +531,8 @@ def installed(dest, notes=None):
     record = load_record(root)
     on = {k: set(read_list(root / f)) for k, f in LISTS.items()}
     caps = read_capabilities(root, Path(dest) / GAME_EXE if (Path(dest) / GAME_EXE).is_file() else None)
+    shipped = builtin_ids(root)
+    last = last_status(root)
     out = []
     for folder in sorted(p for p in root.iterdir() if p.is_dir() and valid_id(p.name)):
         kind = kind_of(root, folder.name, record)
@@ -536,11 +540,63 @@ def installed(dest, notes=None):
             continue
         rec = dict(record.get(folder.name, {}), **read_info(folder))   # library.ini is the newer word
         row = {'id': folder.name, 'kind': kind, 'version': rec.get('version', ''),
-               'name': rec.get('name') or folder.name, 'enabled': folder.name in on.get(kind, ())}
+               'name': rec.get('name') or folder.name, 'enabled': folder.name in on.get(kind, ()),
+               'builtin': folder.name in shipped, 'descriptions': local_descriptions(rec),
+               'author': rec.get('author', '')}
         if kind == 'romfs':
             row['needs'] = needs_of(folder, caps)
+            state, why = last.get(folder.name, ('', ''))
+            row['unfit'] = why if state == 'not applied' else None
         out.append(row)
     return out
+
+
+def local_descriptions(info):
+    """A mod's own description from its library.ini, by language ({'en': .., 'ru': ..}; only the ones it has):
+    description, description.ru, description.zh-Hans. Built-in mods carry them; the library's text wins otherwise."""
+    out = {}
+    for lang, key in (('en', 'description'), ('ru', 'description.ru'), ('zh-Hans', 'description.zh-Hans')):
+        if info.get(key):
+            out[lang] = info[key]
+    return out
+
+
+STATUS_FILE = 'mod-status.txt'
+
+
+def last_status(root):
+    """What the game said of each enabled game-file mod at its last start (mods/mod-status.txt, runtime/romfs_mods.c
+    write_status): {folder: (state, reason)}. "not applied" is a mod that is all or nothing with a file that doesn't
+    fit the game, or made for another game version (runtime/mod_whole.c); the window shows its reason."""
+    try:
+        text = (Path(root) / STATUS_FILE).read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return {}
+    out = {}
+    for line in text.splitlines():
+        cols = line.split('\t')
+        if len(cols) == 3 and not line.startswith('#') and valid_id(cols[0]):
+            out[cols[0]] = (cols[1], cols[2])
+    return out
+
+
+BUILTIN_RECORD = 'builtin-mods.txt'
+
+
+def builtin_ids(root):
+    """The ids of the mods that come with the build: the game lists the ones it installed in mods/builtin-mods.txt at
+    every start (runtime/builtin_mods.c), so it is the build that says, not a line a copied folder could keep."""
+    try:
+        text = (Path(root) / BUILTIN_RECORD).read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return set()
+    return {s for s in (line.strip() for line in text.splitlines()) if s and not s.startswith('#') and valid_id(s)}
+
+
+def is_builtin(dest, mid):
+    """A mod that comes with the build (runtime/builtin_mods.c): it can't be downloaded again, so it can be turned off
+    but not removed."""
+    return bool(valid_id(mid) and mid in builtin_ids(mods_dir(dest)))
 
 
 def needs_of(folder, caps):
@@ -977,6 +1033,8 @@ def remove(dest, mid):
     root = mods_dir(dest)
     if not valid_id(mid) or not (root / mid).is_dir():
         raise ModError('mods.not_installed', id=mid)
+    if is_builtin(dest, mid):
+        raise ModError('mods.builtin', mod=mid)
     kind = kind_of(root, mid)
     if kind:
         set_enabled(dest, mid, False)
@@ -999,16 +1057,20 @@ def status(dest, index, notes=None):
         for p in parts_of(e):
             m = have.pop(p['mid'], None)
             rows.append(dict(p, installed=bool(m), enabled=bool(m and m['enabled']),
-                             update=bool(m and m['version'] != e.get('version', '')), needs=m and m.get('needs')))
+                             update=bool(m and m['version'] != e.get('version', '')), needs=m and m.get('needs'),
+                             unfit=m and m.get('unfit'), builtin=bool(m and m['builtin'])))
         row = dict(e, installed=any(r['installed'] for r in rows), enabled=any(r['enabled'] for r in rows),
-                   update=any(r['update'] for r in rows))
+                   update=any(r['update'] for r in rows), builtin=bool(rows) and all(r['builtin'] for r in rows))
         if e.get('parts'):
             row['parts'] = rows   # each part says what it needs on its own row
         else:
             row['needs'] = rows[0]['needs'] if rows else None
+            row['unfit'] = rows[0]['unfit'] if rows else None
         out.append(row)
     for m in have.values():
-        out.append(dict(m, installed=True, update=False, description='', author='', homepage='', notes=''))
+        own = m.get('descriptions', {})   # a built-in's (or a hand-installed mod's) own text
+        out.append(dict(m, installed=True, update=False, description=own.get('en', ''), homepage='',
+                        notes=''))
     return out
 
 
@@ -1017,6 +1079,10 @@ def state_text(cat, row):
     if not row['installed']:
         return cat('mods.state_available')
     state = cat('mods.state_update' if row.get('update') else 'mods.state_on' if row['enabled'] else 'mods.state_off')
+    if row['enabled'] and row.get('unfit') and not row.get('needs'):
+        # all or nothing, or another game version: what the game said at its last start (mods/mod-status.txt)
+        text = cat('mods.state_not_applied', why=row['unfit'])
+        return cat('mods.state_two', first=text, second=state) if row.get('update') else text
     needs = row.get('needs')   # mods.needs_of: a requirement the build lacks (mod.json "requires")
     if not needs:
         return state

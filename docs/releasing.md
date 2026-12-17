@@ -1,0 +1,79 @@
+# Releases and patches
+
+How XCX Recomp numbers its releases, which changes go into which kind, and how a fix reaches the last release while
+work on `master` goes on. The steps that build, check and publish a release are in
+[installer.md](installer.md#making-a-release), "Making a release".
+
+## Version numbers
+
+| Kind | Example | What it holds |
+|---|---|---|
+| Patch | 0.3.1 | fixes only: nothing new to turn on, no new setting, no change to the mod format |
+| Minor | 0.4.0 | new features, new settings and mod format changes, together with the fixes since the last minor; about every two weeks |
+| 1.0.0 | | the story can be finished on Windows and on the Steam Deck with no known blocker, and mods made for 1.0 keep working in every 1.x |
+
+`master` never stops for a release. A feature that isn't ready when a minor is cut waits for the next one.
+
+## Release branches
+
+Each minor has its own branch, `release-X.Y` (`release-0.3` for 0.3.0, 0.3.1, 0.3.2, ...). The branch is cut from
+`master` for the minor's first test build and is kept until the next minor is out. Release candidates, the minor
+itself and its patches are all tagged on it.
+
+After each release, `release-X.Y` is merged back into `master` through a pull request (step 5 of "Making a release"),
+so `master` has the version bump, `CHANGELOG.md` and anything that was fixed on the branch alone.
+
+## What goes into a patch
+
+Every fix goes to `master` first, through its pull request as usual. A fix is copied to the release branch when it
+can't wait for the next minor:
+
+- a crash or hang
+- lost or damaged saves
+- a quest or story step that can't be finished
+- Setup failing to install or update
+- something the last release broke that worked before
+
+Other fixes ship with the next minor. A pull request whose fix should go into the next patch gets that patch's
+milestone (`0.3.1`, made with the first fix for it), so the milestone lists what the patch holds.
+
+### Shaping pull requests so fixes copy cleanly
+
+- A fix gets its own pull request. When the fix also brings a new setting (an option to turn the old behavior back
+  on, say), the setting goes in a second pull request: the fix can go into a patch, and the setting waits for the
+  next minor.
+- Keep a fix to the files it needs. A fix mixed with a rename or a cleanup of the code around it often won't copy to
+  an older branch without hand work.
+
+### Copying fixes to the release branch
+
+One pull request per patch carries the fixes, copied from their merge commits on `master` with `-x`, so each commit
+names where it came from:
+
+```sh
+git fetch origin
+git switch -c patch-0.3.1 origin/release-0.3
+git cherry-pick -x -m 1 <merge commit of the fix on master>   # once per fix, in the order they merged
+```
+
+Push `patch-0.3.1` to your fork and open its pull request into `release-0.3`, listing the pull requests it copies.
+Each copied fix brings its `changelog/<PR>.md` along, and `tools/gather_changelog.py --release` on the release branch
+puts them in the patch's notes and deletes them there. Merging the branch back does not delete them on `master`
+(they were added and removed on the release side, so git sees no change there): the merge-back pull request also
+removes them with `git rm changelog/<PR>.md`, so the next minor's notes don't list them again.
+
+A fix that doesn't copy cleanly is resolved in the patch branch; say what changed in the pull request. When the fix
+depends on a feature the release doesn't have, a smaller fix written for the release branch goes in its own pull
+request into `release-X.Y`.
+
+## Testing
+
+- **Minor:** a test build (tag `test-X.Y.0-rc1`, its packages published by hand as a pre-release) goes out about
+  three days before the release, with a list of the changes to Setup, saves and start-up for the maintainer to look
+  over. A real bug found in it is fixed on `master` and copied over as above, followed by the next candidate (`rc2`).
+- **Patch:** tested and released as its fixes call for: an urgent fix goes out as soon as it is tested, others wait
+  to ship together. A patch that changes Setup, saves or start-up is announced to the maintainer before it is
+  released.
+
+Any fix in `runtime/` or in the build tools Setup ships makes players rebuild the game when they update (Setup's
+compile step is keyed on them), so gather fixes that can wait into one patch rather than releasing each on its own.

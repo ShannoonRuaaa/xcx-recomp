@@ -34,6 +34,17 @@ class BuiltIn(unittest.TestCase):
         self.assertIn(('Max Funds', 'Hover on ZL, B Up, X Down (on foot)'), found)
         self.assertIn(('Max Funds', 'Change Item Quantity (hold ZL + ZR on an item)'), found)
 
+    def test_a_static_register_has_one_cheat(self):
+        # opcode C3 (C3000XXr): static register XX, + 0x80 to store it; they outlive a run and register_leaks does not
+        # follow them, so two cheats of the list must not use the same one
+        owner = {}
+        for c in cheats.parse(LIST.read_text(encoding='utf-8'), 'Built-in'):
+            for t, words in cheats.ops(c.words):
+                if t == 0xC3:
+                    i = words[0] >> 4 & 0x7F
+                    self.assertEqual(owner.setdefault(i, c.name), c.name, f'static register {i:X}')
+        self.assertEqual(owner, {0: 'Hover in 0.5 m Steps on ZL, B Up, X Down (on foot)'})
+
 
 class Synthetic(unittest.TestCase):
     def test_left_set(self):

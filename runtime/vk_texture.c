@@ -588,7 +588,7 @@ static int tex_reloadable(const Tex *e) {
 }
 
 static void rel_append(Tex *e) {
-    e->cached_bytes = cfg_low_memory() ? own_bytes(e) : 0;
+    e->cached_bytes = cfg_low_memory() && tex_reloadable(e) ? own_bytes(e) : 0;
     released_bytes += e->cached_bytes;
     e->rel_next = NULL;
     e->rel_prev = rel_tail;
@@ -689,10 +689,24 @@ static uint64_t trim_released(int all) {
 
 static void sweep_released(void) {
     while (nreleased > RELEASED_MAX && rel_head) destroy_tex(rel_head);
-    // Drop only images that return memory. destroy_tex defers the free until GPU work retires.
-    for (Tex *e = rel_head, *next; e && released_bytes > LOW_RELEASED_BYTES; e = next) {
-        next = e->rel_next;
-        if (e->cached_bytes) destroy_tex(e);
+    // Before this release the cache fit. If admitting the newest image would
+    // evict a long run of small images under the texture lock, skip it instead.
+    if (released_bytes > LOW_RELEASED_BYTES) {
+        uint64_t excess = released_bytes - LOW_RELEASED_BYTES;
+        enum { MAX_VICTIMS = 4 };
+        Tex *victims[MAX_VICTIMS];
+        unsigned n = 0;
+        Tex *e = rel_head;
+        for (unsigned i = 0; i < MAX_VICTIMS && e && e != rel_tail && excess; i++, e = e->rel_next) {
+            if (!e->cached_bytes) continue;
+            victims[n++] = e;
+            excess = e->cached_bytes >= excess ? 0 : excess - e->cached_bytes;
+        }
+        if (excess) {
+            destroy_tex(rel_tail);
+        } else {
+            for (unsigned i = 0; i < n; i++) destroy_tex(victims[i]);
+        }
     }
     trim_released(0);
 }

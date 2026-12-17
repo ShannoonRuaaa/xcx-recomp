@@ -32,6 +32,11 @@ int bdat_merge_serve_whole(const char *mount, const char *key, const BdatModFile
     (void)mount; (void)key; (void)mods; (void)n; (void)out; (void)cap;
     return 0;
 }
+// No built-in mods here (runtime/builtin_mods.c).
+int builtin_mods_ships(const char *id) {
+    (void)id;
+    return 0;
+}
 // No mod.json hand-out here (runtime/mod_ids.c): no mod's numbers move.
 int mod_ids_moved(const char *mod, uint32_t kinds) {
     (void)mod;
@@ -86,6 +91,18 @@ int mod_requires_unmet(const char *folder, char *why, size_t cap) {
 // nor any mod checked for numbers (runtime/mod_strict.c)
 int mod_strict_refused(const char *folder, char *why, size_t cap, int *later) {
     (void)folder; (void)why; (void)cap;
+    if (later) *later = 0;
+    return 0;
+}
+// nor any mod all or nothing (runtime/mod_whole.c)
+const char *mod_whole_game_version(void) { return "1.4.3"; }
+int mod_whole_reason(int unmet, const char *why, char *out, size_t cap) {
+    (void)unmet, (void)why, (void)out, (void)cap;
+    return 0;
+}
+int mod_whole_refused(const char *folder, char *why, size_t cap, int *later, int files) {
+    (void)folder; (void)files;
+    if (why && cap) why[0] = 0;
     if (later) *later = 0;
     return 0;
 }

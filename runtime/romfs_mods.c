@@ -52,6 +52,7 @@
 #include "mod_state.h"
 #include "mod_strict.h"
 #include "romfs_mods.h"
+#include "mod_whole.h"
 #include "file_patch.h"
 #include <ctype.h>
 #include <stdio.h>
@@ -326,20 +327,67 @@ static uint32_t generation;
 // Why the mod in folder id is left out: mod_requires_unmet's answer (1, 2) with what it needs in why, or
 // ROMFS_MOD_NUMBERED with the file, the number and the fix (mod_strict_refused; a mod that needs something the build
 // lacks is told that first); 0 loaded. *later: as mod_strict_refused's.
-static int judge(const char *id, char *why, size_t cap, int *later) {
+// Then, for a mod that is all or nothing or names its game versions (runtime/mod_whole.c), ROMFS_MOD_VERSION or
+// ROMFS_MOD_UNFIT; its files are looked at only with files (the rebuild: mod_whole.h says why).
+static int judge(const char *id, char *why, size_t cap, int *later, int files) {
     if (later) *later = 0;
     int unmet = mod_requires_unmet(id, why, cap);
-    return unmet ? unmet : mod_strict_refused(id, why, cap, later) ? ROMFS_MOD_NUMBERED : 0;
+    if (unmet) return unmet;
+    if (mod_strict_refused(id, why, cap, later)) return ROMFS_MOD_NUMBERED;
+    int wait = 0, whole = mod_whole_refused(id, why, cap, &wait, files);
+    if (later) *later |= wait;
+    return whole == MOD_WHOLE_VERSION ? ROMFS_MOD_VERSION : whole ? ROMFS_MOD_UNFIT : 0;
 }
 
 // The verdicts of the last rebuild (judge's answer and reason for each mod it looked at), so
 // every reader of the enabled mods and the Mods tab agree with the file map until the next rebuild; judged under
 // check_lock while the list is walked, published under lock with the map.
 #define JUDGED_CAP 64
-typedef struct { char id[65]; int unmet; char why[ROMFS_MOD_WHY]; } Judged;
+typedef struct { char id[65]; int unmet, later; char why[ROMFS_MOD_WHY]; } Judged;   // later: judged again soon
 static Judged judging[JUDGED_CAP], judged[JUDGED_CAP];
 static int njudging, njudged;
 static int judge_again;   // a mod's verdict needs the game's tables, which the last rebuild came too early for
+
+// mods/mod-status.txt: each enabled mod's verdict at the last look at the list, for XCX-Setup (installer/mods.py),
+// which shows it beside the mod while the game isn't running. One line per mod, tab-separated:
+// <folder> <applied | not applied | left out | checking> <reason, or nothing>. "not applied": all or nothing, or made
+// for another game version (runtime/mod_whole.c); "left out": a requirement unmet, or a number it gives
+// (mod_strict.c); "checking": its files are looked at once the game's archive is mounted. Written only when it changed,
+// and only once a mod is not applied (or the file is there already): with every mod applied there's nothing to say.
+static void write_status(const Judged *j, int n) {
+    size_t cap = 200 + (size_t)n * (sizeof j->id + sizeof j->why + 120);
+    char *text = malloc(cap), path[4200];
+    if (!text) return;
+    size_t w = (size_t)snprintf(text, cap, "# Written by xcx.exe at each look at romfs-enabled.txt: mod, state, reason\n");
+    for (int i = 0; i < n && w < cap; i++) {
+        const char *state = j[i].unmet == ROMFS_MOD_VERSION || j[i].unmet == ROMFS_MOD_UNFIT ? "not applied"
+                          : j[i].unmet ? "left out" : j[i].later ? "checking" : "applied";
+        char why[ROMFS_MOD_WHY + 120];
+        if (mod_whole_reason(j[i].unmet, j[i].why, why, sizeof why))
+            ;
+        else if (j[i].unmet == ROMFS_MOD_NUMBERED)
+            snprintf(why, sizeof why, "it numbers what it adds instead of naming it: %s", j[i].why);
+        else if (j[i].unmet == 2)
+            snprintf(why, sizeof why, "its mod.json's requires is not a list of names");
+        else if (j[i].unmet)
+            snprintf(why, sizeof why, "needs %s", j[i].why);
+        else
+            why[0] = 0;
+        for (char *c = why; *c; c++)   // one line per mod
+            if (*c == '\t' || *c == '\n' || *c == '\r') *c = ' ';
+        w += (size_t)snprintf(text + w, cap - w, "%s\t%s\t%s\n", j[i].id, state, why);
+    }
+    if (w >= cap) w = cap - 1;
+    snprintf(path, sizeof path, "%s/mod-status.txt", root);
+    int any = 0;
+    for (int i = 0; i < n && !any; i++) any = j[i].unmet != 0;   // "checking" before the mount is no news
+    uint64_t had_n = 0;
+    uint8_t *had = plat_file_read(path, &had_n);
+    int same = had && had_n == w && !memcmp(had, text, w);
+    if (!same && (any || had) && !plat_file_write_atomic(path, text, w)) rt_log("romfs mods: %s can't be written", path);
+    free(had);
+    free(text);
+}
 
 static void rebuild(const char *list) {
     Walk w = {0};
@@ -356,15 +404,19 @@ static void rebuild(const char *list) {
             memcpy(line, p, n);
             line[n] = 0;
             char why[ROMFS_MOD_WHY];
-            int later = 0, unmet = valid_id(line, n) ? judge(line, why, sizeof why, &later) : 0;
+            int later = 0, unmet = valid_id(line, n) ? judge(line, why, sizeof why, &later, 1) : 0;
             again |= later;
             if (valid_id(line, n) && njudging < JUDGED_CAP) {   // past it, the others ask mod.json themselves
                 Judged *j = &judging[njudging++];
                 memcpy(j->id, line, n + 1);
                 j->unmet = unmet;
+                j->later = later;
                 snprintf(j->why, sizeof j->why, "%s", unmet ? why : "");
             }
-            if (unmet == ROMFS_MOD_NUMBERED) {
+            char reason[ROMFS_MOD_WHY + 120];
+            if (mod_whole_reason(unmet, why, reason, sizeof reason)) {
+                rt_log("romfs mods: %s not applied: %s", line, reason);
+            } else if (unmet == ROMFS_MOD_NUMBERED) {
                 rt_log("romfs mods: %s left out: what a mod adds must go by name alone: %s", line, why);
             } else if (unmet == 2) {
                 rt_log("romfs mods: %s left out: its mod.json's requires is not a list of names", line);
@@ -450,6 +502,7 @@ static void rebuild(const char *list) {
     }
     for (size_t i = 0; i < nold; i++) free_file(&old[i]);
     free(old);
+    write_status(judging, njudging);
     rt_log("romfs mods: %d mod%s, %zu file%s", mods, mods == 1 ? "" : "s", w.n, w.n == 1 ? "" : "s");
     if (table_patches)   // lookup puts patches only on files that aren't data tables
         rt_log("romfs mods: %zu file patch(es) of data tables not used: data tables are merged instead (bdat-merge.md)",
@@ -1314,10 +1367,11 @@ int romfs_mods_unmet(const char *id, char *why, size_t cap) {
         }
     plat_mutex_unlock_shared(&lock);
     // a mod the last rebuild did not look at (the list changed since, or before the first look): its mod.json now
-    return unmet >= 0 ? unmet : judge(id, why, cap, NULL);
+    return unmet >= 0 ? unmet : judge(id, why, cap, NULL, 0);
 }
 
-// The ids romfs-enabled.txt lists, in its order; with loaded, without those left out (romfs_mods_unmet).
+// The ids romfs-enabled.txt lists, in its order; with loaded, without those left out (romfs_mods_unmet); with loaded 2,
+// those left out whole (all or nothing) stay in.
 static int read_enabled(char (*ids)[65], int cap, int loaded) {
     char path[4200];
     snprintf(path, sizeof path, "%s/romfs-enabled.txt", root);
@@ -1334,7 +1388,8 @@ static int read_enabled(char (*ids)[65], int cap, int loaded) {
             if (!dup) {
                 memcpy(ids[n], p, len);
                 ids[n][len] = 0;
-                if (!loaded || !romfs_mods_unmet(ids[n], NULL, 0)) n++;
+                int unmet = loaded ? romfs_mods_unmet(ids[n], NULL, 0) : 0;
+                if (!unmet || (loaded == 2 && unmet == ROMFS_MOD_UNFIT)) n++;
             }
         }
         if (!e) break;
@@ -1347,6 +1402,7 @@ static int read_enabled(char (*ids)[65], int cap, int loaded) {
 const char *romfs_mods_dir(void) { return mods_root() ? root : NULL; }
 
 int romfs_mods_enabled(char (*ids)[65], int cap) { return mods_root() ? read_enabled(ids, cap, 1) : 0; }
+int romfs_mods_numbered(char (*ids)[65], int cap) { return mods_root() ? read_enabled(ids, cap, 2) : 0; }
 uint32_t romfs_mods_generation(void) { return __atomic_load_n(&generation, __ATOMIC_RELAXED); }
 
 void romfs_mods_reload(void) {

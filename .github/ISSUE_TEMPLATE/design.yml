@@ -1,0 +1,79 @@
+name: Feature design
+description: The plan for a big feature, for the people building it. Suggestions go to Discussions > Ideas.
+title: "Design: "
+labels: ["design", "feature"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a feature someone is committed to building, and big enough that its shape should be agreed before the code.
+        https://github.com/jmars125/xcx-recomp/blob/master/docs/ideas-and-designs.md explains when that is. Still an idea? Post it in Discussions > Ideas.
+
+        Opening one makes you its project manager: you keep the status and the table current as pieces land.
+        Leave an optional part empty until it has an answer; you can edit all of it later. No game files or extracted assets.
+  - type: textarea
+    id: idea
+    attributes:
+      label: Idea
+      description: One or two sentences, and a link to the idea discussion, if there is one yet.
+    validations:
+      required: true
+  - type: textarea
+    id: status
+    attributes:
+      label: Status
+      description: One line. Designing, Building, Landing, Shipped or Parked, then what's next and the date.
+    validations:
+      required: true
+  - type: textarea
+    id: approach
+    attributes:
+      label: Approach
+      description: How does it work? A few paragraphs; longer engineering goes on a page in docs/.
+    validations:
+      required: true
+  - type: textarea
+    id: same
+    attributes:
+      label: What stays the same
+      description: The game with it off, and a save after it's turned off.
+    validations:
+      required: true
+  - type: textarea
+    id: limits
+    attributes:
+      label: Limits
+      description: Game version, platforms, languages, cost in frame rate, and what it isn't trying to be.
+  - type: textarea
+    id: pieces
+    attributes:
+      label: Pieces
+      description: In order. Each piece can be tried or tested without the ones after it.
+      value: |
+        | # | Piece | What it brings | Who | Pull request | Status |
+        |---|---|---|---|---|---|
+        | 1 |  |  |  |  | planned |
+    validations:
+      required: true
+  - type: textarea
+    id: with
+    attributes:
+      label: Works with
+      description: What does it build on, and what could it clash with? Think of co-op, simulated online and mods.
+  - type: textarea
+    id: decided
+    attributes:
+      label: Decided
+      description: Each decision, its reason, and what was turned down.
+  - type: textarea
+    id: open
+    attributes:
+      label: Open
+      description: Questions still to settle, and pieces that are free to take.
+  - type: input
+    id: lead
+    attributes:
+      label: Run by
+      description: Who keeps this issue current and moves it forward? Usually you.
+    validations:
+      required: true

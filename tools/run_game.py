@@ -542,7 +542,8 @@ def main():
             if not a.real_pad:
                 env['XCX_FAKE_PAD'] = '1'
             if not a.mods:   # a plan run starts the game as a player does, which loads the mod packages in
-                             # <exe dir>/mods (rt_mods_start): an empty folder instead
+                             # <exe dir>/mods (rt_mods_start): an empty folder instead, where the built-in mods
+                             # (runtime/builtin_mods.c) are installed as at a first start, the ones off by default off
                 (out / 'mods').mkdir()
                 env['XCX_MOD_DIR'] = str(out / 'mods')
         for kv in a.env:

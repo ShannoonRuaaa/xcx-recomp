@@ -102,7 +102,8 @@ static struct {
     // jitter
     float jx, jy, ux, uy;        // the offset the next scene draws take / this frame's took (render pixels)
     uint32_t jframe;
-    int jit_ok, jit_used, want, hold;
+    int jit_ok, jit_used, want;
+    uint64_t hold_until_ns;      // wall-clock expiry of a missed-upscaler jitter hold (1 s)
     // camera
     double cam[16], cam_prev[16];   // this and last frame's view-projection, rows
     float znear, zfar, fovy;     // from this frame's projection (with cam_ok), for VkUpscaleEval
@@ -485,7 +486,7 @@ static void next_jitter(uint32_t w, uint32_t ow) {
     if (phases > 72) phases = 72;
     uint32_t i = D.jframe++ % phases + 1;
     D.jx = halton(i, 2) - 0.5f, D.jy = halton(i, 3) - 0.5f;
-    D.jit_ok = !D.hold && !nj;
+    D.jit_ok = (!D.hold_until_ns || plat_now_ns() >= D.hold_until_ns) && !nj;
 }
 
 void vk_upscale_viewport(VkViewport *v) {
@@ -745,7 +746,7 @@ void vk_upscale_frame(void) {
     if (on != D.on) {
         rt_log("%s: %s", B->name, on ? "on" : "off");
         D.on = on;
-        D.reset = 1, D.prev_ok = D.cam_ok = D.cam_hist = 0, D.jit_ok = D.jit_used = D.want = 0, D.hold = 0;
+        D.reset = 1, D.prev_ok = D.cam_ok = D.cam_hist = 0, D.jit_ok = D.jit_used = D.want = 0, D.hold_until_ns = 0;
         D.gbuf = D.post = D.done = D.up = 0;
         return;
     }
@@ -764,8 +765,8 @@ void vk_upscale_frame(void) {
     }
     if (!dl_active()) return;
     if (!D.done) D.frames_missed++, D.prev_ok = 0;
-    if (D.jit_used && !D.done) D.hold = 60, D.holds++;   // jittered but not resolved: that frame shook
-    else if (D.hold) D.hold--;
+    if (D.jit_used && !D.done) D.hold_until_ns = plat_now_ns() + 1000000000ull, D.holds++;   // jittered but not resolved: that frame shook
+    else if (D.hold_until_ns && plat_now_ns() >= D.hold_until_ns) D.hold_until_ns = 0;
     if (!D.done) D.jit_ok = 0, D.cam_hist = 0;   // no camera copy this frame: the next has no last frame's
     D.gbuf = D.post = D.done = D.up = D.jit_used = D.cam_ok = 0;
     D.cam_addr = 0;

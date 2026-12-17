@@ -170,7 +170,8 @@ The sockets are `plat_udp_*` in `runtime/platform/udp.c`, one file for Windows a
 
 - The game does not call it. The backend object the game talks to (capacity, send, the packet count per pass) is
   connected in the adapter's pull requests.
-- `dtls` and `relay`. They add a backend below the same five functions: pair links, `challenge`, provisional seats.
+- `dtls` and `relay`. They add a backend below the same five functions: pair links ([link.md](link.md), written and
+  not connected yet), `challenge`, provisional seats.
 - A kick. The hub has it; the transport gets a call for it when the session layer has a use.
 - A measured loss time and datagram size. 10 s and 1,200 are the plan's starting values.
 

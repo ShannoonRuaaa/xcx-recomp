@@ -32,7 +32,8 @@ Funds to 99,999,999, the game's cap, once a save is loaded, and clears the regis
 write where they mean to (see Cheat files). Items Not Used Up in Battle or Upgrades also skips the two
 stores after the count that empty the item's slot when the stack is no larger than the amount used, so a stack of one
 (often the case with Skell battle items) stays as well. EXP x0.5, EXP x2 and EXP x3 are the recomp's own as well:
-the EXP cheats' code with other multipliers. The list is `tools/data/cheats/EC4ED46BBC4A9EBB.txt`.
+the EXP cheats' code with other multipliers. So is Hover in 0.5 m Steps: the code of Hover (on foot) with smaller steps
+and a slow rise while the button is held. The list is `tools/data/cheats/EC4ED46BBC4A9EBB.txt`.
 The runtime embeds it and every install builds its code cheats into the game, so they need no files and no extra
 setup run. Values a cheat set stay where they are when it is switched off.
 
@@ -42,18 +43,29 @@ key item in one of those rows only. So a chest whose rolled row holds a key item
 other chest, a bronze one or no chest at all included, gets the cheat's color. The two share one row, so only one of
 them is on; where `cheats-enabled.txt` names both (an older file), Silver Chests Always stays on.
 
-Built-in cheats that set one thing to different values share one row, Off or one of them: Movement Speed, Soul Voice
-Prompts, Affinity, Class Rank EXP, EXP, Damage Dealt, Enemy Stats, Chests Always, Drops Only and Ground Weapon Type
-(Perfect Soul Voice changes other code and keeps its own row). They change the same game code, so only one of them can
-act at a time. The row switches the cheats themselves, so `cheats-enabled.txt` keeps naming them as before. Where it
-has more than one of a group on, the row shows the one that acts (see "Cheats that change code" below for which one
-that is; of the Movement Speed cheats, the fastest), and picking a value switches the others off. A group whose cheats
-are not all built in shows a row per cheat, each with its reason. The weather cheats keep a row each.
+Built-in cheats that set one thing to different values share one row, Off or one of them: Movement Speed, Hover, Soul
+Voice Prompts, Affinity, Class Rank EXP, EXP, Damage Dealt, Enemy Stats, Chests Always, Drops Only and Ground Weapon
+Type (Perfect Soul Voice changes other code and keeps its own row). Apart from the Hovers, only one cheat of a row can
+act at a time, as they change the same game code. The row switches the cheats themselves, so `cheats-enabled.txt`
+keeps naming them as before. Where it has more than one of a group on, the row shows the one that acts (see "Cheats
+that change code" below for which one that is; of the Movement Speed cheats, the fastest), and picking a value
+switches the others off. The Hovers can act together, which the row is there to prevent: they share the height they
+hold, so with two of them on (an older file) each press moves by both steps, until a value is picked. A group whose
+cheats are not all built in shows a row per cheat, each with its reason. The weather cheats keep a row each.
 
 The button cheats act only while their buttons are held, and their names give the buttons their codes test:
 
 - Hover: hold ZL to stay at the current height; while holding it, each press of B goes up a step and each press of X
-  goes down one. Moon Jump lifts while ZR is held.
+  goes down one. Let go of ZL to drop. The row has two step sizes. The **20 m** values are the console cheats of the
+  community list: one press moves 20 m, for crossing open country. **0.5 m Steps** (on foot) is for ledges, caves and
+  rooms: one press moves half a meter, and keeping B or X held moves on at 2 m a second after about half a second, so
+  a ledge 3 m up is six or seven presses or a hold of two seconds. Both move the same at every frame rate. The buttons
+  are read 12 times a second, so press for about a tenth of a second: a shorter tap can be missed. The game goes on
+  pulling the character down between frames, so they hang a little under the height that is held: 0.5 m at 30 fps,
+  0.25 m at 60. It builds up over the first seconds off the ground, so the first press from the ground gains less than
+  the ones after it. A Hover of a mod's cheat file shares the held height as well, so keep only one of them on.
+- Moon Jump lifts while ZR is held, at the console's 90 m a second: a tenth of a second gains about 13 m, so indoors
+  use Hover in 0.5 m Steps.
 - Item cheats: open Intel > Inventory and put the cursor on the item (the code notes the item under the cursor).
   Change Item Quantity: hold ZL + ZR and push the right stick up (+1 about 12 times a second) or down; ZL + ZR + R3 + Y
   deletes the item. Augment slots: hold ZL + R3, then Y gives a weapon 6 slots and A gives armor 4; Y and A also do
@@ -92,15 +104,17 @@ that group, so their offsets have to be found again in 2.0.0.
 
 Cheats run 12 times a second, as they do under Atmosphere. The cheats of one file share registers within each of those
 runs: they start at 0, then the master codes run, then the switched-on cheats in file order. A register a cheat leaves
-set is still set in the cheats after it, and an instruction or memory write (opcode 0) adds its offset register to
-the address. Almost every cheat writes with offset register 0, so a cheat that leaves r0 set sends the writes of the
-later cheats the interpreter runs (button cheats such as Hover and the item cheats) elsewhere, and they do nothing;
-the code cheats the setup builds into the game don't go through registers. Clear such a register at the end of the
-cheat (`400R0000 00000000 00000000`). `tests/cheats_registers_test.py` and `--probe-cheats` check the built-in list
-for this. For a cheat file of a mod, `logs/xcx.log` says so once when a cheat's instruction write lands away from the
+set is still set in the cheats after it, and an instruction or memory write (opcode 0) adds its offset register to the
+address. Almost every cheat writes with offset register 0, so a cheat that leaves r0 set sends the writes of the later
+cheats the interpreter runs (button cheats such as Hover and the item cheats) elsewhere, and they do nothing; the code
+cheats the setup builds into the game don't go through registers. Clear such a register at the end of the cheat
+(`400R0000 00000000 00000000`). `tests/cheats_registers_test.py` and `--probe-cheats` check the built-in list for
+this. For a cheat file of a mod, `logs/xcx.log` says so once when a cheat's instruction write lands away from the
 instruction it names (`an instruction write for main+0x... went to 0x... instead`), with the value the register held.
-Memory region 0 is `main`, and pointers read from the game can be followed as they are. The pause and resume opcodes
-(`FF0`, `FF1`) do nothing. The debug log opcode (`FFF`) writes to `logs/xcx.log` when its value changes.
+The static registers (opcode `C3`) keep their values from one run to the next and are shared by the cheats of one file
+as well: the built-in Hover in 0.5 m Steps counts its runs in static register 0. Memory region 0 is `main`, and
+pointers read from the game can be followed as they are. The pause and resume opcodes (`FF0`, `FF1`) do nothing. The
+debug log opcode (`FFF`) writes to `logs/xcx.log` when its value changes.
 
 A write to memory that can't be written is skipped and the game keeps running; the cheat's description then says so.
 

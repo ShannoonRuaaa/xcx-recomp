@@ -361,7 +361,7 @@ static void ap_init(void) {
     g_ap = strcmp(e, "0") != 0;
     g_ap_int = g_ap && strcmp(e, "2") != 0;
     ap_spin_ns = kern_preempt_delay_ns(cfg_double("XCX_AP_FIRST_US"));
-    if (g_ap) {
+    if (g_ap_int) {
         RtModule m[16];
         int n = rt_linked_modules(m, 16);
         uintptr_t lo = UINTPTR_MAX, hi = 0;
@@ -378,7 +378,7 @@ static void ap_init(void) {
         if (bad) {
             rt_log("kernel: asynchronous preemption off: the lifted code range %#llx-%#llx holds host code",
                    (unsigned long long)lo, (unsigned long long)hi);
-            g_ap = 0;
+            g_ap_int = 0;
         } else {
             g_gen_lo = lo;
             g_gen_hi = hi;
@@ -1066,9 +1066,9 @@ void kern_checkpoint(void) {
 }
 
 // kern_ap_stub, on the interrupted owner: where to jump back to, then the core given up as at a checkpoint.
-uint64_t kern_ap_rip(void) { return tcur->ap_rip; }
+__attribute__((used)) uint64_t kern_ap_rip(void) { return tcur->ap_rip; }
 
-void kern_ap_yield(void) {
+__attribute__((used)) void kern_ap_yield(void) {
     RtThread *t = tcur;
     lock();
     t->ap_pending = 0;

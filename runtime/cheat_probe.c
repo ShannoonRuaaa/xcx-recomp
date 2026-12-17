@@ -106,6 +106,33 @@ static void run(const char *text, uint64_t keys, int passes) {
     cheat_free(&f);
 }
 
+// The built-in Hover in 0.5 m Steps, from where it reads the held height on: its words with the height's place in main
+// (0x47BE280) moved to 0x150 of the memory here. The code changes ahead of that are the setup's patch sets.
+static int small_hover(CheatFile *f) {
+    static const char at[] = "58010000 047BE280", place[] = "047BE280";
+    static char text[2048];
+    const char *name = strstr(builtin_list, "[Hover in 0.5 m Steps on ZL, B Up, X Down (on foot)]");
+    const char *from = name ? strstr(name, at) : NULL, *to = from ? strchr(from, '[') : NULL;
+    if (!to || (size_t)(to - from) + 8 > sizeof text) return 0;
+    int n = snprintf(text, sizeof text, "[x]\n%.*s", (int)(to - from), from);
+    for (char *p = text; n > 0 && (p = strstr(p, place));) memcpy(p, "00000150", 8);
+    if (!cheat_parse(text, (size_t)n, f) || f->count != 1) return 0;
+    f->cheats[0].enabled = 1;
+    return 1;
+}
+
+// The height after holding the buttons for that many passes, then nothing for two.
+static float hover_after(CheatFile *f, uint64_t keys, int passes) {
+    CheatEnv env = {.read = fake_read, .write = fake_write, .log = fake_log};
+    env.keys = keys;
+    for (int i = 0; i < passes; i++) cheat_run(f, &env);
+    env.keys = 0;
+    for (int i = 0; i < 2; i++) cheat_run(f, &env);
+    float y;
+    memcpy(&y, mem + 0x150, 4);
+    return y;
+}
+
 int probe_cheats(void) {
     // the text format: credits are dropped, a bad word or opcode keeps the section out of the runs
     CheatFile f;
@@ -276,6 +303,25 @@ int probe_cheats(void) {
           cheat_waits_for(&f.cheats[0], 0x300), "a condition on four buttons waits for them and for two of them");
     CHECK(!cheat_waits_for(&f.cheats[2], 0x3C0) && cheat_waits_for(&f.cheats[2], 0x300), "two are not four");
     cheat_free(&f);
+
+    // the built-in Hover in 0.5 m Steps: a press is one step however short or long the tap, and a button kept held moves
+    // on from the sixth pass (12 a second) at a sixth of a meter a pass, 2 m a second
+    CHECK(small_hover(&f), "the 0.5 m Hover is in the built-in list");
+    if (f.count == 1) {
+        const uint64_t ZL = 0x100, B = ZL | 2, X = ZL | 4;
+        const float start = 100;
+        memcpy(mem + 0x150, &start, 4);
+        CHECK(hover_after(&f, B, 1) == 100.5f && hover_after(&f, B, 5) == 101.0f, "a press of B is half a meter");
+        CHECK(hover_after(&f, B & ~ZL, 24) == 101.0f, "B without ZL does nothing");
+        CHECK(hover_after(&f, X, 1) == 100.5f && hover_after(&f, X, 5) == 100.0f, "a press of X takes it back");
+        float held = hover_after(&f, B, 24);   // two seconds: the step, then 19 passes
+        CHECK(held > 103.6f && held < 103.7f, "B held two seconds");
+        held = hover_after(&f, X, 24);
+        CHECK(held > 99.99f && held < 100.01f, "X held two seconds comes back down");
+        held = hover_after(&f, B | X, 24);
+        CHECK(held > 99.99f && held < 100.01f, "B and X held together cancel out");
+        cheat_free(&f);
+    }
 
     // a loop that never ends gives up
     run("[x]\n30000000 00000000\n31000000\n", 0, 1);

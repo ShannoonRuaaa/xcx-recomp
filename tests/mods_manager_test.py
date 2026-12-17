@@ -184,6 +184,28 @@ class ModsTest(unittest.TestCase):
                          {'isle.full': {'names': 'globe', 'bad': False, 'known': True}, 'isle.extra': None})
         self.assertNotIn('needs', row)
 
+    def test_a_mod_not_applied_at_the_last_start_says_why(self):
+        # mods/mod-status.txt, written by the game at each look at the list (runtime/romfs_mods.c write_status)
+        self.needy('whole', '{"all_or_nothing": true}')
+        self.needy('old', '{"game_versions": ["1.0.1"]}')
+        self.needy('fine', '{}')
+        self.needy('resting', '{"all_or_nothing": true}', on=False)
+        (self.dest / 'mods' / mods.STATUS_FILE).write_text(
+            '# Written by xcx.exe\n'
+            'whole\tnot applied\tall or nothing, and not all of it fits this game, so none of it is used: romfs/a.bin.xpatch: x\n'
+            'old\tnot applied\tmade for game version 1.0.1; this game is 2.0.0\n'
+            'fine\tapplied\t\n'
+            'resting\tnot applied\tfrom when it was on\n', encoding='utf-8')
+        states = self.states()
+        self.assertEqual(states['whole'], 'On, not applied at the last start: all or nothing, and not all of it fits '
+                                          'this game, so none of it is used: romfs/a.bin.xpatch: x')
+        self.assertEqual(states['old'], 'On, not applied at the last start: made for game version 1.0.1; this game '
+                                        'is 2.0.0')
+        self.assertEqual((states['fine'], states['resting']), ('On', 'Off'))   # off: nothing the game said counts
+        self.assertTrue(self.states(lang='ru')['old'].startswith('Включён, не применён при последнем запуске: '))
+        (self.dest / 'mods' / mods.STATUS_FILE).unlink()
+        self.assertEqual(self.states()['whole'], 'On', 'the game never ran')
+
     def test_lua_mods_and_mods_without_mod_json_need_nothing(self):
         self.put('plain/romfs/x.bin', 'luamod/mod.ini')
         (self.dest / 'mods' / 'luamod' / 'mod.json').write_text('{"requires": ["globe"]}', encoding='utf-8')
@@ -412,7 +434,7 @@ class ModsTest(unittest.TestCase):
         notes = []
         rows = mods.installed(self.dest, notes)
         listing = lambda root: sorted(p.relative_to(root).as_posix() for p in root.rglob('*')
-                                      if p.is_file() and p.name != 'romfs-enabled.txt')
+                                      if p.is_file() and p.name not in ('romfs-enabled.txt', mods.STATUS_FILE))
         self.assertEqual(listing(game), listing(self.dest / 'mods'))
         self.assertEqual(sorted(line.split(' ', 3)[1:3] for line in out if line.startswith('row ')),
                          sorted([m['id'], m['kind']] for m in rows))

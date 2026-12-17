@@ -37,7 +37,8 @@ holding up to about 85 bytes per byte (180 MB for 2 MB, 1 GB for 10 MB).
 
 - **A patch is for one copy of a file.** It names the size and a hash (FNV-1a, 64 bits) of the game's copy it was made
   from, and of its result. A patch made from another copy (another game version) is not used: the game reads its own
-  copy, and the log says why.
+  copy, and the log says why. A mod that must not be used without it says so in its `mod.json`
+  ([mod-all-or-nothing.md](mod-all-or-nothing.md)).
 - **The top mod wins.** When several enabled mods patch one file, only the highest one's patch in the mod priority
   list is used, and the log says how many were left out: patches made from the game's copy can't be put on one
   another. A higher mod's whole copy of the file is used instead of a lower mod's patch, and a higher mod's patch

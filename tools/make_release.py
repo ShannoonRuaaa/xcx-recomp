@@ -429,6 +429,8 @@ def runtime_lib(out, llvm):
     """Build libxcxrt.a, and libxcxrt-v2.a for CPUs without AVX2, with the folder's llvm/ and copy them, the headers and
     the install-side sources into runtime/. The runtime compiles with the update's execution profile when there is one:
     the training build instrumented it as well."""
+    import mbedtls_units
+    mbedtls_units.copy_license(out / 'licenses')   # the library holds Mbed TLS's code
     rt = out / 'runtime'
     pgo = profile()
     for cpu, name in RUNTIME_LIBS:

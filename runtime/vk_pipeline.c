@@ -2947,8 +2947,17 @@ int vk_pipeline_prepare_shaders(void) {
 // xcx.exe --warm-shaders: every variant of shader-prepared.bin built into the driver's disk cache again from the shader
 // cache, without translating the seed. The AMD cache is keyed to the exe path (a relink keeps it: 29,587 variants in
 // 1.8 s) and holds a limited amount: preparing another build dir evicted this one's libraries, and a library a draw
-// needed then took 40-220 ms in play instead of 0.2 ms. Seconds when the libraries are still there.
+// needed then took 40-220 ms in play instead of 0.2 ms. Seconds when the libraries are still there. A deletion of
+// another translator's shaders that the start began is finished before the process ends.
+static int warm_shaders(void);
+
 int vk_pipeline_warm_shaders(void) {
+    int rc = warm_shaders();
+    gfx_shader_sweep_finish();
+    return rc;
+}
+
+static int warm_shaders(void) {
     gfx_shader_cache_clear_at_start();
     if (!ensure_init()) {
         fprintf(stderr, "warm-shaders: no Vulkan device\n");

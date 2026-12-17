@@ -9,9 +9,11 @@ extern "C" {
 #include "mod_settings.h"
 #include "mod_library.h"
 #include "romfs_mods.h"
+#include "mod_whole.h"
 #include "bdat_merge.h"
 #include "mod_ids.h"
 #include "map_overlay.h"
+#include "mod_status.h"
 #include "ui_text.h"
 // host.h is C only: the one the page needs, as declared there
 int rt_restart_game(void);
@@ -35,6 +37,7 @@ static char lib_groups[16][100],lib_group_state[16][64];static ImVec2 lib_group_
 static float lib_box_height,lib_box_max;
 static ImGuiID lib_on_id;   // the picked mod's On box
 static char lib_pane_mod[65];static int lib_wrapped;   // the mod the pane shows; rows whose title takes two lines
+static char lib_status[16][MOD_STATUS_TEXT],lib_status_row[16][65],lib_pane_status[MOD_STATUS_TEXT],lua_page_status[MOD_STATUS_TEXT];static int lib_status_count;   // status lines drawn (mod_status.h): rows, pane, Lua page
 static float lib_focus_line_bottom,lib_box_bottom;   // the focused row's line under its name; the list box's view
 // the Mod priority section as drawn (tests/mods_priority_check.cpp): each line and how it looks (P a priority row,
 // H the merges' heading, R the restart line, O left out, Y caveat, G grey, N a summary; M the Merge now button, W
@@ -161,14 +164,20 @@ static bool row_title(const char *label,bool selected) {
 // An enabled game-file mod left out (romfs_mods_unmet: as the file map decided), for its requirements or for a
 // number or key it gives something it adds: the line to show greyed, or NULL. Asked again when the mods change (a capability
 // switched, a mod updated or turned on) and once a second.
-static const char *needs_of(const char *id) {
-    static char ids[128][65],line[128][ROMFS_MOD_WHY+120];static int n;static double next;static uint32_t gen;
+// *red: a mod that is all or nothing, or made for other game versions (runtime/mod_whole.c): the player's switch is
+// on and the mod does nothing, which a game update can bring about with no change of theirs, so it stands out.
+static const char *needs_of(const char *id,bool *red) {
+    static char ids[128][65],line[128][ROMFS_MOD_WHY+400];static bool reds[128];static int n;static double next;static uint32_t gen;
     double now=ImGui::GetTime();uint32_t g=romfs_mods_generation();
     if(now>=next||g!=gen||n>=128){n=0;next=now+1.0;gen=g;}   // full: read again (more mods than rows shown at once)
-    for(int i=0;i<n;++i)if(!strcmp(ids[i],id))return line[i][0]?line[i]:nullptr;
+    for(int i=0;i<n;++i)if(!strcmp(ids[i],id)){*red=reds[i];return line[i][0]?line[i]:nullptr;}
     char why[ROMFS_MOD_WHY];int unmet=romfs_mods_unmet(id,why,sizeof why);
     snprintf(ids[n],sizeof ids[n],"%s",id);
+    reds[n]=unmet==ROMFS_MOD_UNFIT||unmet==ROMFS_MOD_VERSION;*red=reds[n];
     if(unmet==2)snprintf(line[n],sizeof line[n],"%s",menu_text(UI_MODS_NEEDS_BAD));
+    else if(unmet==ROMFS_MOD_UNFIT)snprintf(line[n],sizeof line[n],menu_text(UI_MODS_NOT_APPLIED),why);
+    else if(unmet==ROMFS_MOD_VERSION&&why[0])snprintf(line[n],sizeof line[n],menu_text(UI_MODS_WRONG_VERSION),why,mod_whole_game_version());
+    else if(unmet==ROMFS_MOD_VERSION)snprintf(line[n],sizeof line[n],"%s",menu_text(UI_MODS_VERSIONS_BAD));
     else if(unmet==ROMFS_MOD_NUMBERED)snprintf(line[n],sizeof line[n],menu_text(UI_MODS_NUMBERED),why);
     else if(unmet)snprintf(line[n],sizeof line[n],menu_text(UI_MODS_NEEDS),why);
     else line[n][0]=0;
@@ -190,12 +199,22 @@ static void library_row(const ModLibRow &r,int i,int &index,char *picked,size_t 
     if(lib_row_count<128)snprintf(lib_rows[lib_row_count++],sizeof lib_rows[0],"%s",label);
 #endif
     UiTextId state=!r.installed?UI_MODS_STATE_AVAILABLE:r.update&&r.in_library?UI_MODS_STATE_UPDATE:r.enabled?UI_MODS_STATE_ON:UI_MODS_STATE_OFF;
-    const char *needs=r.installed&&r.enabled&&!strcmp(r.kind,"romfs")?needs_of(r.id):nullptr;
+    bool red=false;
+    const char *needs=r.installed&&r.enabled&&!strcmp(r.kind,"romfs")?needs_of(r.id,&red):nullptr;
     if(needs){   // on, but left out: the reason, and an update pending under it (it may drop the requirement)
-        ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",needs);ImGui::PopTextWrapPos();   // the column is narrow
+        ImGui::PushTextWrapPos(0);   // the column is narrow
+        if(red)ImGui::TextColored(ImVec4(1.0f,0.55f,0.5f,1),"%s",needs);else ImGui::TextDisabled("%s",needs);
+        ImGui::PopTextWrapPos();
         if(state==UI_MODS_STATE_UPDATE)ImGui::TextDisabled("%s",menu_text(state));
     }else{
         ImGui::TextDisabled("%s",menu_text(state));
+    }
+    char status[MOD_STATUS_TEXT];   // a feature's line about the save held (mod_status.h), while the mod is on
+    if(r.installed&&r.enabled&&mod_status_line(r.id,status,sizeof status)){
+        ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",status);ImGui::PopTextWrapPos();
+#ifdef XCX_MOD_UI_TESTING
+        if(lib_status_count<16){snprintf(lib_status[lib_status_count],sizeof lib_status[0],"%s",status);snprintf(lib_status_row[lib_status_count++],sizeof lib_status_row[0],"%s",r.id);}
+#endif
     }
     keep_row_in_view(id,top,back);ImGui::Spacing();ImGui::PopID();
 }
@@ -317,12 +336,14 @@ static void mod_priority(const ModLibView &v,bool idle) {
 #ifdef XCX_MOD_UI_TESTING
             if(i<32){prio_off_low[i]=ImGui::GetItemRectMin();prio_off_high[i]=ImGui::GetItemRectMax();prio_off_shown[i]=true;}
 #endif
-            const char *needs=needs_of(ids[i]);
+            bool red=false;
+            const char *needs=needs_of(ids[i],&red);
             ImGui::SameLine();
             if(needs){   // listed and on, but not loaded: greyed, with what it needs
                 ImGui::TextDisabled("%d. %s",i+1,name);PRIO_LINE('P',name);
                 ImGui::SameLine();ImGui::PushTextWrapPos(0);   // a file and its fix: longer than the row
-                ImGui::TextDisabled("%s",needs);ImGui::PopTextWrapPos();PRIO_LINE('L',needs);
+                if(red)ImGui::TextColored(ImVec4(1.0f,0.55f,0.5f,1),"%s",needs);else ImGui::TextDisabled("%s",needs);
+                ImGui::PopTextWrapPos();PRIO_LINE('L',needs);
             }else{ImGui::Text("%d. %s",i+1,name);PRIO_LINE('P',name);}
             // the mods behind the restart line: updated, or turned on, since the game read its tables
             if(changed[i]){
@@ -550,8 +571,22 @@ static bool library(float scale,bool focus_first) {
         snprintf(lib_pane_mod,sizeof lib_pane_mod,"%s",r.id);
 #endif
         ImGui::TextUnformatted(r.name[0]?r.name:r.id);
+        {   // the row's status line again, at the top of its pane, under its name (mod_status.h)
+            char status[MOD_STATUS_TEXT];
+            if(r.installed&&r.enabled&&mod_status_line(r.id,status,sizeof status)){
+                ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",status);ImGui::PopTextWrapPos();
+#ifdef XCX_MOD_UI_TESTING
+                snprintf(lib_pane_status,sizeof lib_pane_status,"%s",status);
+#endif
+            }
+        }
         if(r.author[0])ImGui::TextDisabled(menu_text(UI_MODS_BY),r.author);
-        if(r.description[0])ImGui::TextWrapped("%s",r.description);
+        {   // the mod's description in the menu language when its library.ini has one (built-in mods carry all three)
+            const char *lang=menu_lang(),*d=r.description;
+            if(!strcmp(lang,"ru")&&r.description_ru[0])d=r.description_ru;
+            else if(!strcmp(lang,"zh-Hans")&&r.description_zh_hans[0])d=r.description_zh_hans;
+            if(d[0])ImGui::TextWrapped("%s",d);
+        }
         if(r.notes[0]){ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",r.notes);ImGui::PopTextWrapPos();}
         ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",menu_text(strcmp(r.kind,"lua")?UI_MODS_KIND_ROMFS:UI_MODS_KIND_LUA));ImGui::PopTextWrapPos();
         if(r.installed&&r.enabled&&!strcmp(r.kind,"romfs")){   // its place in the Mod priority list below
@@ -588,10 +623,13 @@ static bool library(float scale,bool focus_first) {
             pane_item();
             ImGui::SameLine(0,24*scale);
             bool sure=!strcmp(confirm_remove,r.id);
+            ImGui::BeginDisabled(r.builtin!=0);   // shipped with the build: turned off, never removed
             if(ImGui::Button(menu_text(sure?UI_MODS_REMOVE_CONFIRM:UI_MODS_REMOVE))){
                 if(sure){modlib_remove(r.id);confirm_remove[0]=0;}else snprintf(confirm_remove,sizeof confirm_remove,"%s",r.id);
             }
+            ImGui::EndDisabled();
             pane_item();
+            if(r.builtin){ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",menu_text(UI_MODS_BUILTIN));ImGui::PopTextWrapPos();}
         }
         ImGui::EndDisabled();
         detail_focus=false;   // nothing to focus (busy, or no button): dropped
@@ -630,7 +668,7 @@ static void nav_trace(const char *where,bool first) {
 void mods_page(float scale,float bottom,bool focus_first) {
     if(TEST_HOOKS_ON())nav_trace("start",focus_first);
 #ifdef XCX_MOD_UI_TESTING
-    mods_widget_count=0;mods_retry_visible=false;mods_button_count=0;prio_count=0;memset(prio_off_shown,0,sizeof prio_off_shown);lib_row_count=0;lib_group_count=0;lib_wrapped=0;
+    mods_widget_count=0;mods_retry_visible=false;mods_button_count=0;prio_count=0;memset(prio_off_shown,0,sizeof prio_off_shown);lib_row_count=0;lib_group_count=0;lib_wrapped=0;lib_status_count=0;lib_pane_status[0]=0;lua_page_status[0]=0;
 #endif
     mod_ui_interaction(1);
     static ModSnapshot snapshot;mod_ui_snapshot(&snapshot);
@@ -688,6 +726,15 @@ void mods_page(float scale,float bottom,bool focus_first) {
             }
             ImGui::TableNextColumn();const ModView &mod=snapshot.mods[index];ImGui::PushID(mod.id);
             ImGui::TextUnformatted(mod.name[0]?mod.name:mod.id);ImGui::TextDisabled("%s  %s",mod.id,mod.version);
+            {   // its status line (mod_status.h), as the library row's: only while the mod runs
+                char status[MOD_STATUS_TEXT];
+                if(mod.status==MOD_LOADED&&mod_status_line(mod.id,status,sizeof status)){
+                    ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",status);ImGui::PopTextWrapPos();
+#ifdef XCX_MOD_UI_TESTING
+                    snprintf(lua_page_status,sizeof lua_page_status,"%s",status);
+#endif
+                }
+            }
             ImGui::Text("Status: %s",status_name(mod.status));
             if(mod.diagnostic[0])ImGui::TextWrapped("%s",mod.diagnostic);
             if(mod.title[0]) {ImGui::Separator();ImGui::TextUnformatted(mod.title);}

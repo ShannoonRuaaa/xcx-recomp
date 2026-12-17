@@ -106,7 +106,7 @@ static void run_fast(uint64_t b) {
     uint64_t s = __atomic_load_n(sp, __ATOMIC_ACQUIRE), back;
     // Accepted: a swap landing between the game's read of the stamp and its store of the new one is overwritten; that
     // extra minute is then lost (a rare undercount, never a burst).
-    if (dl_fast_step(&fast, plat_now_ns(), s, speed, &back) &&
+    if (dl_fast_step(&fast, oe_clock_ns(), s, speed, &back) &&
         __atomic_compare_exchange_n(sp, &s, back, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
         dl_fast_took(&fast, back);
 }
@@ -123,7 +123,7 @@ static void run_fast(uint64_t b) {
 static void run_slow(uint64_t b) {
     uint64_t *sp = (uint64_t *)(uintptr_t)(b + CLOCK + C_STAMP);
     uint32_t *tp = (uint32_t *)(uintptr_t)(b + CLOCK + C_TIME);
-    uint64_t s = __atomic_load_n(sp, __ATOMIC_ACQUIRE), w, ns = plat_now_ns();
+    uint64_t s = __atomic_load_n(sp, __ATOMIC_ACQUIRE), w, ns = oe_clock_ns();
     uint32_t t = __atomic_load_n(tp, __ATOMIC_ACQUIRE);
     uint8_t flags = __atomic_load_n((uint8_t *)(uintptr_t)(b + CLOCK + C_FLAGS), __ATOMIC_ACQUIRE);
     double shown = 0, frac;
@@ -183,7 +183,7 @@ static int clock_ready(uint64_t b, int64_t wu) {
 static int clock_runs(uint64_t b) {
     static uint64_t seen, since_ns;
     static int stopped;
-    uint64_t s = __atomic_load_n((uint64_t *)(uintptr_t)(b + CLOCK + C_STAMP), __ATOMIC_ACQUIRE), ns = plat_now_ns();
+    uint64_t s = __atomic_load_n((uint64_t *)(uintptr_t)(b + CLOCK + C_STAMP), __ATOMIC_ACQUIRE), ns = oe_clock_ns();
     if (s != seen || !since_ns) {
         seen = s, since_ns = ns;
         if (stopped) {

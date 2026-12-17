@@ -25,6 +25,7 @@ import grass_empty  # noqa: E402
 import hook_checks  # noqa: E402
 import render_lists  # noqa: E402
 import mod_state  # noqa: E402
+import enemy_index  # noqa: E402
 import layout_files  # noqa: E402
 import native_ui  # noqa: E402
 import regions  # noqa: E402
@@ -267,6 +268,11 @@ class HookSites(unittest.TestCase):
         self.check(layout_files)
         self.mismatch(layout_files)
         self.refuses(layout_files, layout_files.HOOKS)
+
+    def test_enemy_index(self):
+        self.check(enemy_index)
+        self.mismatch(enemy_index)
+        self.refuses(enemy_index, enemy_index.WORDS)
 
 
 if __name__ == '__main__':

@@ -39,6 +39,8 @@ still there when they are turned on again.
   name, so a later version of the mod keeps the player's progress as long as the names stay. `mod.json` may also name
   new rows and FrontierNav sites (`rows`, `sites`, [mod-ids.md](mod-ids.md)), and a region of the game's it takes over
   (`"game": 20`). `requires` names what the build must have for the mod to load ("Mods that need a capability" below).
+  `all_or_nothing` and `game_versions` make the mod load whole or not at all, and only on the game builds it names
+  ([mod-all-or-nothing.md](mod-all-or-nothing.md)).
   `id` defaults to the folder's name; like folder ids it is lower case letters, digits, `.`, `_` and `-`, at most 63
   bytes. Names are at most 95 bytes, with no quote, backslash or control character (UTF-8 is fine). `regions` lists
   the map regions that are the mod's own land (see "Leaving a mod's land"), up to 16, by the numbers they were given; a
@@ -116,7 +118,7 @@ that a player turns off like any other:
   the mod id rule, up to 8). A feature is on while an enabled mod names it. If several do, the one highest in the
   priority list owns it (`mod_state_feature` in `runtime/mod_state.h`). The mod needs no game files. To tune the
   feature, it can change the game tables the feature reads, which the bdat merge combines like any other change
-  ([bdat-merge.md](bdat-merge.md)).
+  ([bdat-merge.md](bdat-merge.md)). One is `enemy-index-stages` ([enemy-index-stages.md](enemy-index-stages.md)).
 - **Values.** Runtime code keeps per-save numbers of its own in a `values` object inside a section
   (`mod_state_value`, `mod_state_set_value`), in one of two places:
   - Under the id of the mod that turns the feature on. While that mod is off, the values stay dormant like its flags,

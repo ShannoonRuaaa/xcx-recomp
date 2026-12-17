@@ -13,8 +13,9 @@ header table and entry, with the data those entries point at as files of their o
       the edited data file, or a folder of chunk-<offset>.xbc1 / .bin files holding everything past the game's end.
       WIHKAR: an edited collision file (map/mapcoli/<name>.wihkar) that adds bodies to the game's or changes the game's
       own: they become a bodies-<name>.bin piece.
-      --place FILE: the author's own place lines (game models by reference), copied into pieces.txt, with a made-from
-      line for each collision file their coli tokens name (read from GAME).
+      --place FILE: the author's own place lines (game models by reference) and ground lines (drawn ground of the
+      mod's own), copied into pieces.txt, with a made-from line for each collision file the place lines' coli tokens
+      name (read from GAME) and the ground files (found beside FILE) copied into OUT.
   python tools/map_pieces.py props --game GAME [--group N] [--coli NAME]...
       the props a place line can name, per prop group: instance count, the first instance's spot and radius; with
       --coli, which of the named collision files (GAME's <name>.wihkar) hold each prop's own collision, and in how
@@ -36,7 +37,6 @@ No game data is in this file: only where the tables are (header words) and their
 """
 import argparse
 import os
-import re
 import struct
 import sys
 import zlib
@@ -404,7 +404,7 @@ def named_before(out):
     if not text.startswith('xcx-map-pieces '):
         return set()
     return {t for line in text.split('\n') for t in tokens(line.split('#')[0])
-            if t.endswith(('.xbc1', '.bin')) and safe_path(t)}
+            if t.endswith(('.xbc1', '.bin', '.xgm')) and safe_path(t)}
 
 
 def cmd_make(a):
@@ -426,16 +426,39 @@ def cmd_make(a):
             make_file(f, g2, gsize, mh, Source(opt[1]), lines, files, len(gh), known, {('grid', 0, 36)})
         else:
             make_file(f, gh, gsize, mh, Source(opt[1]), lines, files)
-    if a.place:   # the author's own place lines (pieces.txt is written anew by each make): checked when it is used
+    if a.place:   # the author's own place and ground lines (pieces.txt is written anew by each make): the place lines
+                  # are checked when they are used, the ground files here
         try:
             with open(a.place, encoding='ascii') as f:
                 places = [x.split('#')[0].strip() for x in f]
         except (OSError, UnicodeDecodeError) as e:
             sys.exit('%s: %s' % (a.place, e))
         places = [x for x in places if x]
-        bad = next((x for x in places if tokens(x)[0] != 'place'), None)
+        places = [' '.join(t for t in tokens(x) if t) for x in places]
+        bad = next((x for x in places if tokens(x)[0] not in ('place', 'ground')), None)
         if bad:
-            sys.exit('%s: not a place line: %s' % (a.place, bad[:80]))
+            sys.exit('%s: not a place or ground line: %s' % (a.place, bad[:80]))
+        if sum(tokens(x)[0] == 'ground' for x in places) > MAX_SITES:
+            sys.exit('%s: more than %d ground lines' % (a.place, MAX_SITES))
+        for x in places:
+            t = tokens(x)
+            if t[0] != 'ground':
+                continue
+            if len(t) != 9 or not safe_path(t[5]) or not t[5].endswith('.xgm'):
+                sys.exit('%s: ground wismhd group <entry> <material> <file>.xgm <x> <y> <z>: %s' % (a.place, x[:80]))
+            beside = os.path.dirname(os.path.abspath(a.place))
+            if os.path.samefile(beside, a.out):   # a later make deletes the pieces it no longer names
+                sys.exit('%s: keep the ground files in another folder than %s, which holds their copies' % (a.place, a.out))
+            if t[5] not in files and t[5].lower() in {fn.lower() for fn in files}:
+                sys.exit('%s: two ground files named %s but for the case of a letter' % (a.place, t[5]))
+            path = find_ci(beside, t[5])
+            if not path or not os.path.isfile(path):
+                sys.exit('%s: no ground file %s beside it' % (a.place, t[5]))
+            files[t[5]] = readb(path)
+            try:
+                read_ground(t[5], files[t[5]])
+            except GroundError as e:
+                sys.exit(e.args[0])
         if not a.map:
             gh = readb(game_file(a.game, 'wismhd'))
             lines.append('made-from wismhd %d %016x' % (len(gh), xxh64(gh)))
@@ -1272,6 +1295,19 @@ def parse(folder, game_hash):
                 cn = tok[12]
             ops.append(('place', tok[3], prop) + tuple(v) + (tok[10] == 'base', cn, n))
             uses.add('wismhd')
+        elif tok[0] == 'ground':
+            # ground wismhd group <entry> <material> <file> <x> <y> <z>
+            v = [real(t) for t in tok[6:9]] if len(tok) == 9 else [None]
+            mat = number(tok[4]) if len(tok) == 9 else None
+            if None in v or tok[1] != 'wismhd' or tok[2] != 'group' or not entry_ok('group', tok[3]) or \
+                    mat is None or mat > 0xffff:
+                bad('ground wismhd group <entry> <material> <file> <x> <y> <z> (numbers like -5200.5)')
+            if not safe_path(tok[5]):
+                bad('file %s: not a plain path in the pieces folder' % tok[5][:60])
+            if sum(op[0] == 'ground' for op in ops) == MAX_SITES:
+                bad('more than %d ground lines' % MAX_SITES)
+            ops.append(('ground', tok[3], mat, tok[5], tuple(v), n))
+            uses.add('wismhd')
         elif tok[0] == 'fix':
             if len(tok) != 7 or tok[4] not in T:
                 bad('fix <file> <at> <u16|u32> <table> <entry> <recorded>')
@@ -1302,13 +1338,15 @@ def parse(folder, game_hash):
 
 def check_files(folder, ops):
     """{file: info} for every file the lines name, checked as runtime/map_overlay.c check_files checks them; Left
-    otherwise. Only the files whose bytes the runtime looks at in its build (map chunks, fix targets, bodies files) have
-    their xbc1 header checked; a navmesh tile is checked by its size."""
+    otherwise. Only the files whose bytes the runtime looks at in its build (map chunks, fix targets, bodies and ground
+    files) have their xbc1 header checked; a navmesh tile is checked by its size."""
     eager = {op[5] for op in ops if op[0] == 'chunk' and op[1] == 'wismhd'} | \
-        {op[1] for op in ops if op[0] == 'fix'} | {op[2] for op in ops if op[0] == 'bodies'}
+        {op[1] for op in ops if op[0] == 'fix'} | {op[2] for op in ops if op[0] == 'bodies'} | \
+        {op[3] for op in ops if op[0] == 'ground'}
     info = {}
     for op in ops:
-        name = op[5] if op[0] == 'chunk' else op[1] if op[0] == 'fix' else op[2] if op[0] == 'bodies' else None
+        name = op[5] if op[0] == 'chunk' else op[1] if op[0] == 'fix' else op[2] if op[0] == 'bodies' else \
+            op[3] if op[0] == 'ground' else None
         if name is None or name in info:
             continue
         path = find_ci(folder, name)
@@ -1355,6 +1393,19 @@ def check_bodies(info, coli):
             raise Left("pieces.txt line %d: %s is not the line's size" % (line, fn))
         out[name] = dict(read_bodies(fn, info[fn]['data']), made=u['made'], file=fn)
     return out
+
+
+def check_grounds(info, ops):
+    """The mod's ground files, each checked as runtime/map_overlay.c check_files does; info gets the vertex data chunks
+    each is built into ('chunks') and
+    their size at 32 bytes a vertex ('size')."""
+    for op in ops:
+        if op[0] == 'ground' and 'chunks' not in info[op[3]]:
+            try:
+                tiles = read_ground(op[3], info[op[3]]['data'])[1]
+                info[op[3]].update(chunks=ground_chunks(tiles), size=ground_size(tiles))
+            except GroundError as e:
+                raise Left(e.args[0])
 
 
 def mod_id(folder):
@@ -1555,9 +1606,18 @@ def plan(gh, gsize, mods, parsed, report):
             if size > MAX_HEADER:
                 raise Left(k, 'its added entries would make the %s header too big' % f)
     # sites (runtime/map_overlay.c plan_sites): the placements, top mod first, by source group and spot; each site
-    # gets the next added group entry
+    # gets the next added group entry. After a mod's placements, each of its ground lines is a site of its own, which gets
+    # the next added propvd entries too
     sites, total = [], 0
-    for k, (ops, _, _) in enumerate(parsed):
+
+    def site_new(k, src, x, z):
+        if len(sites) == MAX_SITES:
+            raise Left(k, 'its placements and grounds would make more than %d sites with the mods above it' % MAX_SITES)
+        sites.append({'src': src, 'dst': count['group'][0] + extra['group'], 'x': x, 'z': z, 'p': [], 'who': [],
+                      'mods': [], 'coli': [], 'ground': None})
+        extra['group'] += 1
+        return sites[-1]
+    for k, (ops, _, info) in enumerate(parsed):
         for op in ops:
             if op[0] != 'place':
                 continue
@@ -1568,20 +1628,30 @@ def plan(gh, gsize, mods, parsed, report):
                 raise Left(k, 'its placements would pass %d with the mods above it' % MAX_PLACES)
             src = index[(k, 'group', op[1][1:])] if op[1].startswith('+') else int(op[1])
             x, z = op[3], op[5]
-            t = next((t for t in sites if t['src'] == src and abs(t['x'] - x) <= SITE_REACH and
+            t = next((t for t in sites if not t['ground'] and t['src'] == src and abs(t['x'] - x) <= SITE_REACH and
                       abs(t['z'] - z) <= SITE_REACH), None)
             if t is None:
-                if len(sites) == MAX_SITES:
-                    raise Left(k, 'its placements would make more than %d sites with the mods above it' % MAX_SITES)
-                t = {'src': src, 'dst': count['group'][0] + extra['group'], 'x': x, 'z': z, 'p': [], 'who': [],
-                     'mods': [], 'coli': []}
-                extra['group'] += 1
-                sites.append(t)
+                t = site_new(k, src, x, z)
             t['p'].append(op[2:9])
             t['who'].append((k, op[-1]))
             t['coli'].append(op[9])
             if k not in t['mods']:
                 t['mods'].append(k)
+        for op in ops:
+            if op[0] != 'ground':
+                continue
+            if count['group'] is None or (not op[1].startswith('+') and int(op[1]) >= count['group'][0]):
+                raise Left(k, "pieces.txt line %d: no such entry in this game's group" % op[-1])
+            if count['propvd'] is None:
+                raise Left(k, "pieces.txt line %d: this game's header has no propvd table" % op[-1])
+            src = index[(k, 'group', op[1][1:])] if op[1].startswith('+') else int(op[1])
+            t = site_new(k, src, op[4][0], op[4][2])
+            t['mods'].append(k)
+            nvd = len(info[op[3]]['chunks'])
+            t['ground'] = dict(material=op[2], file=op[3], data=info[op[3]]['data'], pos=op[4], line=op[-1],
+                               size=info[op[3]]['size'],
+                               vdi=count['propvd'][0] + extra['propvd'], nvd=nvd)
+            extra['propvd'] += nvd
     if sites:
         size = len(gh['wismhd'])
         for n in file_tables('wismhd'):
@@ -1589,7 +1659,7 @@ def plan(gh, gsize, mods, parsed, report):
             if e:
                 size += (-size % 16) + (count[n][0] + e) * T[n]['esize']
         if size > MAX_HEADER:
-            raise Left(sites[-1]['mods'][0], 'its placements would make the wismhd header too big')
+            raise Left(sites[-1]['mods'][0], 'its placements and grounds would make the wismhd header too big')
     for n, t in T.items():
         if t['link']:
             extra[n] = extra[t['link']]
@@ -1683,15 +1753,18 @@ def build_sites(game, gsize, head, layout, sites, mods, report, creqs=None):
                 return blob[at - p:at - p + n]
         return None
 
-    def group_chunk(g):   # map_overlay.c group_chunk: (unpacked chunk, None) or (None, why)
-        at = u32(head, off + 64 * g + 52)
+    def entry_chunk(table, pair, g):   # map_overlay.c entry_chunk: (unpacked chunk, None) or (None, why)
+        cnt, at0 = table_at(head, table)
+        if g >= cnt:
+            return None, '%s %d is not in the header' % (table, g)
+        at = u32(head, at0 + T[table]['esize'] * g + pair)
         head_ = data_read(at, 48)
         if head_ is None or head_[:4] != b'xbc1' or u32(head_, 4) != 1 or u32(head_, 8) > MAX_CHUNK or \
                 not 6 <= u32(head_, 12) <= MAX_PACKED:
-            return None, "group %d's chunk is not a zlib xbc1 chunk" % g
+            return None, "%s %d's chunk is not a zlib xbc1 chunk" % (table, g)
         more = data_read(at + 48, u32(head_, 12))
         if more is None:
-            return None, "group %d's chunk can't be read or unpacked" % g
+            return None, "%s %d's chunk can't be read or unpacked" % (table, g)
         chunk = head_ + more
         un, packed = u32(chunk, 8), u32(chunk, 12)
         z = zlib.decompressobj(-15)   # the deflate stream alone, as mod_inflate reads it
@@ -1700,8 +1773,11 @@ def build_sites(game, gsize, head, layout, sites, mods, report, creqs=None):
         except zlib.error:
             body = None
         if body is None or len(body) != un or not z.eof:
-            return None, "group %d's chunk can't be read or unpacked" % g
+            return None, "%s %d's chunk can't be read or unpacked" % (table, g)
         return body, None
+
+    def group_chunk(g):
+        return entry_chunk('group', 52, g)
 
     def serve(blob, name):   # map_overlay.c serve_site: the offset, or None past 4 GB
         p = end[0] + (-end[0] % ALIGN)
@@ -1710,57 +1786,50 @@ def build_sites(game, gsize, head, layout, sites, mods, report, creqs=None):
         end[0] = p + len(blob)
         layout['wismhd'].append((p, len(blob), 'placed', name, blob, False))
         return p
-    order = sorted(range(len(sites)), key=lambda k: sites[k]['src'])
-    src, why_src, bytes_, empty = None, '', 0, None   # empty: (offset, unpacked size, group made from)
-    for oi, k in enumerate(order):
-        t = sites[k]
-        ids = [mod_id(mods[m]) for m in t['mods']]
-        who = ', '.join(ids[:4]) + (' and %d more' % (len(ids) - 4) if len(ids) > 4 else '')
-        if not oi or t['src'] != sites[order[oi - 1]]['src']:
-            src, why_src = group_chunk(t['src'])
-        why, out, left = why_src, None, []
-        if src is not None:
-            try:
-                out, lo, hi, left = place_group(src, t['p'])
-            except PlaceError as e:
-                why = e.args[0]
-        made = sum(1 for v in left if not v)
-        for j, v in enumerate(left):
-            if v:
-                m, line = t['who'][j]
-                report.append('%s: pieces.txt line %d left out: %s (group %d)' % (
-                    mod_id(mods[m]), line, PLACE_LEFT_WHY[v] % t['p'][j][0], t['src']))
-        reqs = []   # the placements made whose collision is wanted, kept once the site is served
-        for j, v in enumerate(left):
-            if out is not None and not v and t['coli'][j]:
-                s = place_source(src, t['p'][j])
-                if s is not None:
-                    reqs.append((t['who'][j][0], t['who'][j][1], t['src'], t['coli'][j], t['p'][j], s))
-        if out is not None and not made:
-            why = 'none of them can be made'
-        dst_e = off + 64 * t['dst']
-        if out is not None and made:
-            blob = stored_xbc1(out, b'placed')
-            p = None if bytes_ + len(blob) > MAX_SITE_BYTES else serve(blob, 'group-%d' % t['dst'])
-            if p is not None:
-                bytes_ += len(blob)
-                src_e = off + 64 * t['src']
-                e = bytearray(head[src_e:src_e + 64])
-                ce = [f32(f32(lo[i] + hi[i]) / 2) for i in range(3)]
-                struct.pack_into('<9f', e, 0, *(list(hi) + list(lo) + ce))
-                struct.pack_into('<II', e, 52, p, len(out))
-                head[dst_e:dst_e + 64] = e
-                report.append('%s: %d model%s placed from group %d at (%.0f, %.0f) as group %d' % (
-                    who, made, '' if made == 1 else 's', t['src'], t['x'], t['z'], t['dst']))
-                report.append('group %d built (%d bytes, xxh64 %016x)' % (t['dst'], len(out), xxh64(blob)))
-                if creqs is not None:
-                    creqs += reqs
-                continue
-            why = 'the sites would hold more than %d MB' % (MAX_SITE_BYTES >> 20) if \
-                bytes_ + len(blob) > MAX_SITE_BYTES else 'the map data would pass 4 GB'
-        np_ = len(t['p'])
-        report.append('%s: %d placement%s from group %d left out: %s; group %d draws nothing' % (
-            who, np_, '' if np_ == 1 else 's', t['src'], why, t['dst']))
+
+    def site_entry(t, lo, hi, reach, p, n):   # map_overlay.c site_entry
+        e = bytearray(head[off + 64 * t['src']:off + 64 * t['src'] + 64])
+        ce = [f32(f32(lo[i] + hi[i]) / 2) for i in range(3)]
+        struct.pack_into('<9f', e, 0, *(list(hi) + list(lo) + ce))
+        if reach > struct.unpack_from('<f', e, 48)[0]:
+            struct.pack_into('<f', e, 48, reach)
+        struct.pack_into('<II', e, 52, p, n)
+        head[off + 64 * t['dst']:off + 64 * t['dst'] + 64] = e
+
+    def ground_site(t, src):   # map_overlay.c ground_site: why it isn't made, or None
+        nonlocal bytes_
+        g = t['ground']
+        try:
+            tmpl = ground_template(src, g['material'])[2]
+            if bytes_ + g['size'] > MAX_SITE_BYTES:
+                return 'the sites would hold more than %d MB' % (MAX_SITE_BYTES >> 20)
+            svd, why = entry_chunk('propvd', 0, tmpl)
+            if svd is None:
+                return why
+            out, vds, lo, hi = ground_group(src, svd, g['data'], g['material'], g['pos'], g['vdi'])
+        except GroundError as e:
+            return e.args[0]
+        blobs = [stored_xbc1(b, b'placed') for b in [out] + vds]
+        if bytes_ + sum(map(len, blobs)) > MAX_SITE_BYTES:
+            return 'the sites would hold more than %d MB' % (MAX_SITE_BYTES >> 20)
+        p = end[0]
+        for b in blobs:
+            p += -p % ALIGN + len(b)
+        if p > 0xffffffff:
+            return 'the map data would pass 4 GB'
+        at = [serve(b, 'group-%d' % t['dst'] if not i else 'propvd-%d' % (g['vdi'] + i - 1)) for i, b in enumerate(blobs)]
+        bytes_ += sum(map(len, blobs))
+        site_entry(t, lo, hi, struct.unpack_from('<f', g['data'], 12)[0], at[0], len(out))
+        for i, v in enumerate(vds):
+            struct.pack_into('<II', head, voff + 8 * (g['vdi'] + i), at[1 + i], len(v))
+        report.append('%s: ground %s (%d tiles) drawn at (%.0f, %.0f) with material %d of group %d as group %d' % (
+            mod_id(mods[t['mods'][0]]), g['file'], u32(g['data'], 8), t['x'], t['z'], g['material'], t['src'], t['dst']))
+        report.append('group %d built (%d bytes, xxh64 %016x), with vertex data %d to %d (%d bytes)' % (
+            t['dst'], len(out), xxh64(blobs[0]), g['vdi'], g['vdi'] + g['nvd'] - 1, sum(map(len, blobs[1:]))))
+        return None
+
+    def site_nothing(t, src):   # map_overlay.c site_nothing: t's entry made one that draws nothing; False if it can't be
+        nonlocal empty
         cands = [-1] + list(range(len(order)))
         for ci in cands:   # the empty group: from this source, else the others in turn
             if empty is not None:
@@ -1783,20 +1852,82 @@ def build_sites(game, gsize, head, layout, sites, mods, report, creqs=None):
         if empty is None:
             report.append("group %d can't be made one that draws nothing; map pieces off" % t['dst'])
             return False
+        dst_e = off + 64 * t['dst']
         e = bytearray(head[off + 64 * empty[2]:off + 64 * empty[2] + 64])
         e[0:36] = bytes(36)
         struct.pack_into('<II', e, 52, empty[0], empty[1])
         head[dst_e:dst_e + 64] = e
+        if t['ground'] and t['ground']['vdi']:   # its vertex data entries: copies of the first
+            at = voff + 8 * t['ground']['vdi']
+            head[at:at + 8 * t['ground']['nvd']] = head[voff:voff + 8] * t['ground']['nvd']
+        return True
+    voff = table_at(head, 'propvd')[1] if any(t['ground'] for t in sites) else 0
+    order = sorted(range(len(sites)), key=lambda k: sites[k]['src'])
+    src, why_src, bytes_, empty = None, '', 0, None   # empty: (offset, unpacked size, group made from)
+    for oi, k in enumerate(order):
+        t = sites[k]
+        ids = [mod_id(mods[m]) for m in t['mods']]
+        who = ', '.join(ids[:4]) + (' and %d more' % (len(ids) - 4) if len(ids) > 4 else '')
+        if not oi or t['src'] != sites[order[oi - 1]]['src']:
+            src, why_src = group_chunk(t['src'])
+        if t['ground']:
+            why = ground_site(t, src) if src is not None else why_src
+            if why is not None:
+                report.append('%s: pieces.txt line %d left out: %s; group %d draws nothing' % (
+                    who, t['ground']['line'], why, t['dst']))
+                if not site_nothing(t, src):
+                    return False
+            continue
+        why, out, left = why_src, None, []
+        if src is not None:
+            try:
+                out, lo, hi, left = place_group(src, t['p'])
+            except PlaceError as e:
+                why = e.args[0]
+        made = sum(1 for v in left if not v)
+        for j, v in enumerate(left):
+            if v:
+                m, line = t['who'][j]
+                report.append('%s: pieces.txt line %d left out: %s (group %d)' % (
+                    mod_id(mods[m]), line, PLACE_LEFT_WHY[v] % t['p'][j][0], t['src']))
+        reqs = []   # the placements made whose collision is wanted, kept once the site is served
+        for j, v in enumerate(left):
+            if out is not None and not v and t['coli'][j]:
+                s = place_source(src, t['p'][j])
+                if s is not None:
+                    reqs.append((t['who'][j][0], t['who'][j][1], t['src'], t['coli'][j], t['p'][j], s))
+        if out is not None and not made:
+            why = 'none of them can be made'
+        if out is not None and made:
+            blob = stored_xbc1(out, b'placed')
+            p = None if bytes_ + len(blob) > MAX_SITE_BYTES else serve(blob, 'group-%d' % t['dst'])
+            if p is not None:
+                bytes_ += len(blob)
+                site_entry(t, lo, hi, 0, p, len(out))
+                report.append('%s: %d model%s placed from group %d at (%.0f, %.0f) as group %d' % (
+                    who, made, '' if made == 1 else 's', t['src'], t['x'], t['z'], t['dst']))
+                report.append('group %d built (%d bytes, xxh64 %016x)' % (t['dst'], len(out), xxh64(blob)))
+                if creqs is not None:
+                    creqs += reqs
+                continue
+            why = 'the sites would hold more than %d MB' % (MAX_SITE_BYTES >> 20) if \
+                bytes_ + len(blob) > MAX_SITE_BYTES else 'the map data would pass 4 GB'
+        np_ = len(t['p'])
+        report.append('%s: %d placement%s from group %d left out: %s; group %d draws nothing' % (
+            who, np_, '' if np_ == 1 else 's', t['src'], why, t['dst']))
+        if not site_nothing(t, src):
+            return False
     layout['wismhd'].sort(key=lambda r: r[0])
     return True
 
 
-def combine(game, mods):
+def combine(game, mods, built_sites=None):
     """mods: pieces folders, top first. The same rules as runtime/map_overlay.c: a mod is used whole or left out (a bad
     line, a file that is missing or doesn't match its line, an entry this game's header lacks, a number too big for its
     field, a size limit), an entry two mods change is the higher one's. Returns (headers {f: bytes}, layout {f:
     [(offset, len, folder, file, bytes, patched)]}, report lines, game data sizes, collision {name: (file, bodies,
-    mods)}). Collision bodies never clash: every kept mod's are in, top mod first."""
+    mods)}). Collision bodies never clash: every kept mod's are in, top mod first. built_sites: a list that gets the
+    sites (plan) whose entries the header holds."""
     gh = {f: bytearray(readb(game_file(game, f))) for f in FILES}
     gsize = {f: os.path.getsize(game_file(game, DATA[f])) for f in FILES}
     ghash = {f: (len(gh[f]), xxh64(bytes(gh[f]))) for f in FILES}
@@ -1806,6 +1937,7 @@ def combine(game, mods):
             ops, adds, coli = parse(m, ghash)
             info = check_files(m, ops)
             b = check_bodies(info, coli)
+            check_grounds(info, ops)
             parsed.append((ops, adds, info))
             bodies.append(b)
             used.append(m)
@@ -1943,6 +2075,8 @@ def combine(game, mods):
     creqs = []
     if sites and not build_sites(game, gsize, heads['wismhd'], layout, sites, mods, report, creqs):
         return {f: bytes(h) for f, h in gh.items()}, {f: [] for f in FILES}, report, gsize, {}, False
+    if built_sites is not None:
+        built_sites += sites
     pcoli = _place_coli_mods(game, creqs, mods, bodies, colis, game_copy, report)
     if pcoli:   # the target file built again with the placed models' bodies (a mod's bodies line first, then those)
         who = [k for k in range(len(mods)) if COLI_TARGET in bodies[k] or k in pcoli]
@@ -1952,7 +2086,7 @@ def combine(game, mods):
         built[COLI_TARGET] = (data, sum(p['count'] for p in pieces),
                               len({i for k in who if COLI_TARGET in bodies[k] for i, _ in bodies[k][COLI_TARGET]['over']}),
                               len(who))
-    map_on = any(adds or any(op[0] in ('set', 'chunk', 'fix', 'grow', 'place') for op in ops) for ops, adds, _ in parsed)
+    map_on = any(adds or any(op[0] in ('set', 'chunk', 'fix', 'grow', 'place', 'ground') for op in ops) for ops, adds, _ in parsed)
     return {f: bytes(h) for f, h in heads.items()}, layout, report, gsize, built, map_on
 
 
@@ -2680,6 +2814,77 @@ def place_used(src, B, props, M):
     return vd, tex
 
 
+def _render_tree(d, put, B, spheres, leaf_dv):
+    """runtime/map_chunk.h render_tree: a render tree over one leaf per instance (spheres: center xyz, radius; leaf_dv:
+    the leaves' draw values), appended to chunk d by put. Returns (nodes' offset, node count, top-level count)."""
+    import math
+    nk = len(spheres)
+    at_level = [nk]
+    while at_level[-1] > PLACE_TOP_NODES and len(at_level) < PLACE_MAX_LEVELS:
+        at_level.append((at_level[-1] + PLACE_FAN - 1) // PLACE_FAN)
+    levels, total = len(at_level), sum(at_level)
+    if total > 0xffff:
+        raise PlaceError('too many render nodes')
+    first, at = [0] * levels, 0
+    for lv in range(levels - 1, -1, -1):
+        first[lv] = at
+        at += at_level[lv]
+    ids_at = put(b''.join(struct.pack('<I', k) for k in range(nk)), 4)
+    kids_at = {}
+    for lv in range(1, levels):
+        for q in range(at_level[lv]):
+            nc = min(PLACE_FAN, at_level[lv - 1] - PLACE_FAN * q)
+            kids_at[first[lv] + q] = put(struct.pack('<%dH' % nc, *[first[lv - 1] + PLACE_FAN * q + c
+                                                                     for c in range(nc)]), 4)
+    nodes_at = put(bytes(total * PLACE_NODE), 16)
+    for k in range(nk):
+        struct.pack_into('<5f3I', d, nodes_at + PLACE_NODE * (first[0] + k), *spheres[k], leaf_dv[k], 0,
+                         ids_at + 4 * k - B, 1 << 16)
+    for lv in range(1, levels):
+        for q in range(at_level[lv]):
+            nc = min(PLACE_FAN, at_level[lv - 1] - PLACE_FAN * q)
+            ch = [struct.unpack_from('<5f', d, nodes_at + PLACE_NODE * (first[lv - 1] + PLACE_FAN * q + e))
+                  for e in range(nc)]
+            lo2, hi2 = [math.inf] * 3, [-math.inf] * 3
+            for e in ch:
+                for a in range(3):
+                    lo2[a] = e[a] - e[3] if e[a] - e[3] < lo2[a] else lo2[a]
+                    hi2[a] = e[a] + e[3] if e[a] + e[3] > hi2[a] else hi2[a]
+            c = [(lo2[a] + hi2[a]) / 2 for a in range(3)]
+            rr, dv = 0.0, 0.0
+            for e in ch:
+                dx, dy, dz = e[0] - c[0], e[1] - c[1], e[2] - c[2]
+                dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+                reach = dist + e[3]
+                far = math.sqrt(e[4]) + dist
+                if reach > rr:
+                    rr = reach
+                if far * far > dv:
+                    dv = far * far
+            struct.pack_into('<5f3I', d, nodes_at + PLACE_NODE * (first[lv] + q), *c, rr, f32(dv),
+                             kids_at[first[lv] + q] - B, 0, nc)
+    return nodes_at, total, at_level[-1]
+
+
+def _condition(src, B):
+    """runtime/map_place.c chunk_condition: the entry (from 1) with the fewest conditions of the group's condition table, 0
+    without one (u16 +102 of an instance)."""
+    n = len(src)
+    U = lambda o: struct.unpack_from('<I', src, o)[0]
+
+    def ok(at, ln):
+        return at <= n and ln <= n - at
+    ct = U(B + 88) if ok(B + 88, 4) else 0
+    cond, best = 0, 0xffffffff
+    if ct and ok(B + ct, 8):
+        eo, en = U(B + ct), U(B + ct + 4)
+        if en and en < 0x10000 and ok(B + eo, en * 8):
+            for e in range(en):
+                if U(B + eo + 8 * e + 4) < best:
+                    best, cond = U(B + eo + 8 * e + 4), e + 1
+    return cond
+
+
 def place_group(src, places):
     """runtime/map_place.c map_place_group: (chunk, lo, hi, left) or PlaceError(why). places: [(prop, x, y, z, yaw,
     scale, base)], numbers already 32-bit floats; left: per placement 0 (placed) or why it was left out
@@ -2706,16 +2911,7 @@ def place_group(src, places):
         raise PlaceError("a prop group chunk this build doesn't read")
     if np_ > 0x7fffffff // PLACE_REC:
         raise PlaceError('too many instances')
-    # the condition table entry with the fewest conditions (map_place.c: u16 +102)
-    cond = 0
-    ct = U(B + 88) if inside_src(B + 88, 4) else 0
-    if ct and inside_src(B + ct, 8):
-        eo, en = U(B + ct), U(B + ct + 4)
-        if en and en < 0x10000 and inside_src(B + eo, en * 8):
-            best = 0xffffffff
-            for e in range(en):
-                if U(B + eo + 8 * e + 4) < best:
-                    best, cond = U(B + eo + 8 * e + 4), e + 1
+    cond = _condition(src, B)
     a_off, a_n, b_off, b_n, c_off, c_n = struct.unpack_from('<6I', src, B + st)
     if not inside_src(B + c_off, c_n * PLACE_BOX) or not inside_src(B + a_off, a_n * 2) or \
             not inside_src(B + b_off, b_n * 2) or c_n > PLACE_MAX_BOXES:
@@ -2845,52 +3041,8 @@ def place_group(src, places):
                         u[a] = ce[a] - re[a]
                     if ce[a] + re[a] > u[3 + a]:
                         u[3 + a] = ce[a] + re[a]
-    at_level = [nk]
-    while at_level[-1] > PLACE_TOP_NODES and len(at_level) < PLACE_MAX_LEVELS:
-        at_level.append((at_level[-1] + PLACE_FAN - 1) // PLACE_FAN)
-    levels, total = len(at_level), sum(at_level)
-    if total > 0xffff:
-        raise PlaceError('too many render nodes')
-    first, at = [0] * levels, 0
-    for lv in range(levels - 1, -1, -1):
-        first[lv] = at
-        at += at_level[lv]
-    ids_at = put(b''.join(struct.pack('<I', k) for k in range(nk)), 4)
-    kids_at = {}
-    for lv in range(1, levels):
-        for q in range(at_level[lv]):
-            nc = min(PLACE_FAN, at_level[lv - 1] - PLACE_FAN * q)
-            kids_at[first[lv] + q] = put(struct.pack('<%dH' % nc, *[first[lv - 1] + PLACE_FAN * q + c
-                                                                     for c in range(nc)]), 4)
-    nodes_at = put(bytes(total * PLACE_NODE), 16)
-    for k in range(nk):
-        at = nodes_at + PLACE_NODE * (first[0] + k)
-        r = new_io + PLACE_REC * k
-        d[at:at + 16] = d[r + 76:r + 92]
-        struct.pack_into('<f3I', d, at + 16, leaf_dv[k], 0, ids_at + 4 * k - B, 1 << 16)
-    for lv in range(1, levels):
-        for q in range(at_level[lv]):
-            nc = min(PLACE_FAN, at_level[lv - 1] - PLACE_FAN * q)
-            ch = [struct.unpack_from('<5f', d, nodes_at + PLACE_NODE * (first[lv - 1] + PLACE_FAN * q + e))
-                  for e in range(nc)]
-            lo2, hi2 = [math.inf] * 3, [-math.inf] * 3
-            for e in ch:
-                for a in range(3):
-                    lo2[a] = e[a] - e[3] if e[a] - e[3] < lo2[a] else lo2[a]
-                    hi2[a] = e[a] + e[3] if e[a] + e[3] > hi2[a] else hi2[a]
-            c = [(lo2[a] + hi2[a]) / 2 for a in range(3)]
-            rr, dv = 0.0, 0.0
-            for e in ch:
-                dx, dy, dz = e[0] - c[0], e[1] - c[1], e[2] - c[2]
-                dist = math.sqrt(dx * dx + dy * dy + dz * dz)
-                reach = dist + e[3]
-                far = math.sqrt(e[4]) + dist
-                if reach > rr:
-                    rr = reach
-                if far * far > dv:
-                    dv = far * far
-            struct.pack_into('<5f3I', d, nodes_at + PLACE_NODE * (first[lv] + q), *c, rr, f32(dv),
-                             kids_at[first[lv] + q] - B, 0, nc)
+    spheres = [struct.unpack_from('<4f', d, new_io + PLACE_REC * k + 76) for k in range(nk)]
+    nodes_at, total, top_n = _render_tree(d, put, B, spheres, leaf_dv)
     boxes_at = put(bytes(len(twins) * PLACE_BOX), 4)
     for k, i in enumerate(sorted(twins)):
         u = twins[i]
@@ -2921,7 +3073,7 @@ def place_group(src, places):
     if len(d) > 0xffffffff:
         raise PlaceError('the chunk would pass 4 GB')
     struct.pack_into('<2I', d, B + 20, nk, new_io - B)
-    struct.pack_into('<3I', d, B + 36, total, nodes_at - B, at_level[-1])
+    struct.pack_into('<3I', d, B + 36, total, nodes_at - B, top_n)
     if U(B + 56) == U(B + 76):   # word 14: only where it is the table too
         struct.pack_into('<I', d, B + 56, table_at - B)
     struct.pack_into('<I', d, B + 76, table_at - B)
@@ -2930,6 +3082,310 @@ def place_group(src, places):
     if inside_src(B + 80, 4):   # word 20: a list naming the group's own instances by number (map_place.c)
         struct.pack_into('<I', d, B + 80, 0)
     return bytes(d), L, H, left
+
+
+# ---- ground of the mod's own, drawn (runtime/map_ground.c, the same steps and the same bytes)
+# A ground file, little-endian: 'XGRD', u32 version 1, u32 tile count, f32 draw distance (meters); per tile 24 bytes:
+# f32 origin xyz (from the ground line's spot), u32 vertex count, u32 index count, u32 0; then every tile's vertices in
+# tile order (28 bytes: f32 position xyz from the tile's origin, f32 uv, s8 normal xyz 0, s8 tangent xyz and its
+# handedness), then every tile's triangles (u16 vertex numbers, counter-clockwise seen from above).
+GROUND_HEAD, GROUND_TILE, GROUND_VERT = 16, 24, 28
+GROUND_MAX_TILES = 4096
+GROUND_MAX_VERTS = 0xffff       # a tile's vertices (u16 indices)
+GROUND_MAX_INDICES = 0xffff     # and its indices (the game's biggest mesh: 65,532)
+GROUND_CHUNK = 5 << 19          # a vertex data chunk's tiles, at most (2.5 MB; the game's biggest chunk is 2.8 MB)
+GROUND_MAX_DATA = 192 << 20     # a ground's vertex data, all chunks
+GROUND_DRAW = (100.0, 60000.0)  # the draw distance a file may ask for
+GROUND_MAX_AT = 1e6             # a tile's origin, at most this from the line's spot (m)
+GROUND_MAX_POS = 1e5            # a vertex from its tile's origin (m), and a uv
+GROUND_FILLS = {0: (12, 0), 5: (8, 12), 17: (4, None), 28: (4, 20), 29: (4, 24)}   # vertex attribute type: (size, where
+                                # in a ground file's vertex; None: white)
+
+
+class GroundError(Exception):
+    pass
+
+
+def write_ground(tiles, draw):
+    """A ground file: tiles [(origin xyz, vertices bytes, indices bytes)], draw: the draw distance."""
+    head = bytearray(b'XGRD') + struct.pack('<IIf', 1, len(tiles), draw)
+    for at, v, ix in tiles:
+        head += struct.pack('<3f3I', *at, len(v) // GROUND_VERT, len(ix) // 2, 0)
+    return bytes(head) + b''.join(t[1] for t in tiles) + b''.join(t[2] for t in tiles)
+
+
+def read_ground(name, b):
+    """runtime/map_ground.c map_ground_check: (draw distance, [(origin, vertex count, vertices at, index count, indices
+    at)]) of ground file b, or GroundError(why)."""
+    import math
+    if len(b) > GROUND_MAX_DATA:
+        raise GroundError('%s: over %d MB' % (name, GROUND_MAX_DATA >> 20))
+    if len(b) < GROUND_HEAD or b[:4] != b'XGRD':
+        raise GroundError('%s: not a ground file' % name)
+    ver, nt = struct.unpack_from('<2I', b, 4)
+    draw = struct.unpack_from('<f', b, 12)[0]
+    if ver != 1:
+        raise GroundError('%s: ground format version %d; this build reads version 1' % (name, ver))
+    if not 1 <= nt <= GROUND_MAX_TILES or not GROUND_DRAW[0] <= draw <= GROUND_DRAW[1] or \
+            len(b) < GROUND_HEAD + GROUND_TILE * nt:
+        raise GroundError('%s: its tile count or draw distance is out of range' % name)
+    tiles, nv, ni = [], 0, 0
+    for k in range(nt):
+        x, y, z, v, i, zero = struct.unpack_from('<3f3I', b, GROUND_HEAD + GROUND_TILE * k)
+        if not all(math.isfinite(q) and abs(q) <= GROUND_MAX_AT for q in (x, y, z)) or \
+                not 3 <= v <= GROUND_MAX_VERTS or not 3 <= i <= GROUND_MAX_INDICES or i % 3 or zero:
+            raise GroundError('%s: tile %d: a number out of range' % (name, k))
+        tiles.append(((x, y, z), v, nv, i, ni))
+        nv += v
+        ni += i
+    vat = GROUND_HEAD + GROUND_TILE * nt
+    iat = vat + GROUND_VERT * nv
+    if iat + 2 * ni != len(b):
+        raise GroundError("%s: its counts don't add up to its length" % name)
+    if ground_size(tiles) > GROUND_MAX_DATA:
+        raise GroundError('%s: its vertex data would pass %d MB' % (name, GROUND_MAX_DATA >> 20))
+    out = []
+    for k, (at, v, v0, i, i0) in enumerate(tiles):
+        for q in struct.iter_unpack('<5f8x', b[vat + GROUND_VERT * v0:vat + GROUND_VERT * (v0 + v)]):
+            if not all(-GROUND_MAX_POS <= c <= GROUND_MAX_POS for c in q):   # (a NaN fails too)
+                raise GroundError('%s: tile %d: a vertex out of range' % (name, k))
+        if max(struct.unpack_from('<%dH' % i, b, iat + 2 * i0)) >= v:
+            raise GroundError('%s: tile %d: a triangle names a vertex it does not have' % (name, k))
+        out.append((at, v, vat + GROUND_VERT * v0, i, iat + 2 * i0))
+    return draw, out
+
+
+def ground_size(tiles):
+    """runtime/map_ground.c map_ground_size: the tiles' vertex data as built, at 32 bytes a vertex."""
+    return sum(32 * v + 2 * i + 64 for _, v, _, i, _ in tiles)
+
+
+def ground_chunks(tiles):
+    """runtime/map_ground.c map_ground_chunks: the tiles' vertex data in chunks, [(first tile, count)]: tiles in file
+    order, as many as fit GROUND_CHUNK at 32 bytes a vertex (the biggest layout a ground fills)."""
+    out, size = [], 0
+    for k, (_, v, _, i, _) in enumerate(tiles):
+        s = 32 * v + 2 * i + 64
+        if not out or size + s > GROUND_CHUNK:
+            out.append([k, 0])
+            size = 0
+        out[-1][1] += 1
+        size += s
+    return [tuple(c) for c in out]
+
+
+def ground_template(src, material):
+    """runtime/map_ground.c map_ground_template: what a ground drawn with a material of prop group chunk src copies:
+    (the material's first mesh's offset, its model's offset, its vertex data number), or GroundError(why)."""
+    U = lambda o: struct.unpack_from('<I', src, o)[0]
+    n = len(src)
+    if n < 48 or not (U(24) <= n and 80 <= n - U(24)):
+        raise GroundError('not a prop group chunk')
+    M = _Models(src)
+    if not M.ok or M.vn < M.mc:
+        raise GroundError("a prop group chunk this build doesn't read")
+    if material >= M.ac:
+        raise GroundError('the group has no material %d' % material)
+    steps = 0
+    for m in range(M.mc):
+        md = M.mo + M.ml + 68 * m
+        at, count = M.mo + U(md), U(md + 4)
+        steps += 1 + count
+        if count > PLACE_MAX_MESHES or not (at <= n and 64 * count <= n - at) or steps > PLACE_LIST_STEPS:
+            raise GroundError("a prop group chunk this build doesn't read")
+        for j in range(count):
+            if struct.unpack_from('<H', src, at + 64 * j + 20)[0] == material:
+                return at + 64 * j, md, U(M.vl + 4 * m)
+    raise GroundError("no model of the group uses material %d" % material)
+
+
+def ground_layout(src, svd, mesh, material):
+    """The vertex layout of the template mesh (at mesh of group chunk src) in its vertex data chunk svd, as
+    map_ground_group reads it: (stride, attribute list offset, attribute count, the vertex buffer's last word, the index
+    buffer's, [(type, size, offset in the vertex)]). GroundError(why) when an attribute is one a ground file doesn't
+    fill."""
+    vn = len(svd)
+
+    def vok(at, ln):
+        return at <= vn and ln <= vn - at
+    vb, ib = struct.unpack_from('<2I', src, mesh + 8)
+    if vn < 48:
+        raise GroundError("vertex data this build doesn't read")
+    vo, vc, iio, iic = struct.unpack_from('<4I', svd, 0)
+    if vb >= vc or ib >= iic or not vok(vo + 24 * vb, 24) or not vok(iio + 12 * ib, 12):
+        raise GroundError("vertex data this build doesn't read")
+    _, _, stride, ao, an, vtail = struct.unpack_from('<6I', svd, vo + 24 * vb)
+    if not 1 <= an <= 16 or not vok(ao, 4 * an):
+        raise GroundError("vertex data this build doesn't read")
+    attrs, at = [], 0
+    for q in range(an):
+        t, size = struct.unpack_from('<2H', svd, ao + 4 * q)
+        if t not in GROUND_FILLS or GROUND_FILLS[t][0] != size or t in [a[0] for a in attrs]:
+            raise GroundError("material %d's vertices hold more than a ground file does (attribute %d)" % (material, t))
+        attrs.append((t, size, at))
+        at += size
+    if at != stride or 0 not in [a[0] for a in attrs]:
+        raise GroundError("vertex data this build doesn't read")
+    return stride, ao, an, vtail, struct.unpack_from('<I', svd, iio + 12 * ib + 8)[0], attrs
+
+
+def ground_group(src, svd, ground, material, pos, vdi):
+    """runtime/map_ground.c map_ground_group: a prop group chunk and the vertex data chunks it draws, for ground file
+    ground (bytes read_ground accepts) at pos (3 32-bit floats): (group chunk, [vertex data chunk], lo, hi) or
+    GroundError(why). src: the group chunk whose material it wears; svd: the vertex data chunk
+    ground_template names; vdi: the number the first new chunk gets in the map's propvd table (the others follow)."""
+    import math
+    n = len(src)
+    U = lambda o: struct.unpack_from('<I', src, o)[0]
+
+    def ok(at, ln):
+        return at <= n and ln <= n - at
+    mesh, model, _ = ground_template(src, material)
+    B = U(24)
+    M = _Models(src)
+    lods, lod_off, ic, io, st = U(B + 12), U(B + 16), U(B + 20), U(B + 24), U(B + 76)
+    if not ok(B + lod_off, lods * 36) or not lods or not ok(B + io, ic * PLACE_REC) or not ic or not ok(B + st, 28):
+        raise GroundError("a prop group chunk this build doesn't read")
+    c_off, c_n = struct.unpack_from('<2I', src, B + st + 16)
+    if not c_n or not ok(B + c_off, PLACE_BOX):
+        raise GroundError("a stream table this build doesn't read")
+    stride, ao, an, vtail, itail, attrs = ground_layout(src, svd, mesh, material)
+    # the material's textures, as the map numbers them: what the stream box lists besides the vertex data
+    ma = M.mh + M.al + 136 * material
+    ro, rc = U(ma + 60), U(ma + 64)
+    if rc > PLACE_MAX_REFS or not ok(M.mh + ro, 4 * rc):
+        raise GroundError("a material this build doesn't read")
+    tex = []
+    for r in range(rc):
+        t = struct.unpack_from('<H', src, M.mh + ro + 4 * r)[0]
+        if t >= M.tn:
+            raise GroundError("a material this build doesn't read")
+        g = U(M.tl + 8 * t + 4) & 0xffff
+        if g != 0xffff and g not in tex:
+            tex.append(g)
+    draw, tiles = read_ground('the ground', ground)
+    nt = len(tiles)
+    # the vertex data: one vertex buffer and one index buffer per tile, in the template's layout
+    chunks, vds, boxes, where = ground_chunks(tiles), [], [], []   # where: per tile (chunk, buffer number in it, its tiles)
+    if vdi + len(chunks) > 0xffff:
+        raise GroundError('its vertex data passes entry 65534 of the map')
+    for c, (c0, cn) in enumerate(chunks):
+        # tile 0's index buffer is listed again last, as its depth pass's: that can't be number 0 (no depth pass)
+        v = bytearray(60 + 36 * cn)
+        struct.pack_into('<4I', v, 0, 48, cn, 48 + 24 * cn, cn + 1)
+
+        def vput(blob, align):
+            v.extend(bytes(-len(v) % align))
+            at = len(v)
+            v.extend(blob)
+            return at
+        attr_at = vput(svd[ao:ao + 4 * an], 4)
+        vput(b'', 4096)
+        for k, (_, nv, va, ni, ia) in enumerate(tiles[c0:c0 + cn]):
+            lo, hi, far, out = [math.inf] * 3, [-math.inf] * 3, 0.0, bytearray(stride * nv)
+            for i in range(nv):
+                e = ground[va + GROUND_VERT * i:va + GROUND_VERT * (i + 1)]
+                p = struct.unpack_from('<3f', e)
+                for q in range(3):
+                    lo[q], hi[q] = min(lo[q], p[q]), max(hi[q], p[q])
+                far = max(far, p[0] * p[0] + p[1] * p[1] + p[2] * p[2])
+                for t, size, o in attrs:
+                    f = GROUND_FILLS[t][1]
+                    out[stride * i + o:stride * i + o + size] = b'\xff' * 4 if f is None else e[f:f + size]
+            boxes.append((lo, hi, f32(math.sqrt(far))))
+            where.append((c, k, cn))
+            struct.pack_into('<6I', v, 48 + 24 * k, vput(out, 16), nv, stride, attr_at, an, vtail)
+            struct.pack_into('<3I', v, 48 + 24 * cn + 12 * k, vput(ground[ia:ia + 2 * ni], 16), ni,
+                             itail)
+        v[48 + 36 * cn:60 + 36 * cn] = v[48 + 24 * cn:60 + 24 * cn]
+        vput(b'', 4096)
+        vds.append(bytes(v))
+    if sum(map(len, vds)) > GROUND_MAX_DATA:
+        raise GroundError('its vertex data passes %d MB' % (GROUND_MAX_DATA >> 20))
+    # the group: the source's chunk with its own models, LODs, props, instances, render tree and stream box
+    d = bytearray(src)
+
+    def put(blob, align):
+        d.extend(bytes(-len(d) % align))
+        at = len(d)
+        d.extend(blob)
+        return at
+    tmesh, depth = bytearray(src[mesh:mesh + 64]), U(mesh + 40)
+    meshes = put(bytes(64 * nt), 16)
+    for k in range(nt):
+        bn = where[k][1]
+        struct.pack_into('<2I', tmesh, 8, bn, bn)
+        if depth:   # the depth and shadow pass's index buffer
+            struct.pack_into('<I', tmesh, 40, bn or where[k][2])
+        d[meshes + 64 * k:meshes + 64 * k + 64] = tmesh
+    models = put(bytes(68 * nt), 16)
+    all_lo, all_hi = [math.inf] * 3, [-math.inf] * 3
+    for k, (lo, hi, far) in enumerate(boxes):
+        r = bytearray(src[model:model + 68])
+        struct.pack_into('<2I', r, 0, meshes + 64 * k - M.mo, 1)
+        struct.pack_into('<7f', r, 12, *hi, *lo, far)
+        d[models + 68 * k:models + 68 * k + 68] = r
+        for q in range(3):
+            all_lo[q], all_hi[q] = min(all_lo[q], lo[q]), max(all_hi[q], hi[q])
+    struct.pack_into('<6f', d, M.mo, *all_hi, *all_lo)
+    struct.pack_into('<2I', d, M.mo + 24, models - M.mo, nt)
+    struct.pack_into('<2I', d, 40, put(b''.join(struct.pack('<I', vdi + c) for c, *_ in where), 4), nt)
+    lod_at = put(bytes(36 * nt), 4)
+    prop_at = put(b''.join(struct.pack('<2I', k, 1) for k in range(nt)), 4)
+    inst = put(bytes(PLACE_REC * nt), 16)
+    tinst = bytearray(src[B + io:B + io + PLACE_REC])
+    struct.pack_into('<I', tinst, 96, 0)
+    struct.pack_into('<H', tinst, 102, 0)      # no entry of a condition table (below)
+    L, H = [math.inf] * 3, [-math.inf] * 3
+    spheres, dvs = [], []
+    cbox = [([math.inf] * 3, [-math.inf] * 3) for _ in chunks]     # each vertex data chunk's tiles
+    for k, ((lo, hi, _), t) in enumerate(zip(boxes, tiles)):
+        c = [f32((lo[q] + hi[q]) / 2) for q in range(3)]
+        h = [f32((hi[q] - lo[q]) / 2) for q in range(3)]
+        rad = f32(math.sqrt(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]))
+        struct.pack_into('<8fI', d, lod_at + 36 * k, *c, *h, rad, draw, k)
+        p = [f32(pos[q] + t[0][q]) for q in range(3)]
+        w = [f32(p[q] + c[q]) for q in range(3)]
+        struct.pack_into('<16f', tinst, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, *p, 1)
+        struct.pack_into('<7f', tinst, 64, *p, *w, rad)
+        struct.pack_into('<H', tinst, 92, k)
+        d[inst + PLACE_REC * k:inst + PLACE_REC * (k + 1)] = tinst
+        for q in range(3):
+            a0, a1, (cl, ch) = f32(p[q] + lo[q]), f32(p[q] + hi[q]), cbox[where[k][0]]
+            L[q], H[q], cl[q], ch[q] = min(L[q], a0), max(H[q], a1), min(cl[q], a0), max(ch[q], a1)
+        spheres.append((*w, rad))
+        far = float(draw) + rad     # as the game's leaves: drawn to the last LOD's distance from the sphere
+        dvs.append(f32(far * far))
+    nodes, total, top = _render_tree(d, put, B, spheres, dvs)
+    # a stream box per vertex data chunk: while the camera is within the draw distance of its tiles
+    nc, ntx = len(chunks), len(tex)
+    la = put(struct.pack('<%dH' % nc, *range(vdi, vdi + nc)), 4)
+    lb = put(struct.pack('<%dH' % ntx, *tex), 4)
+    ia_ = put(struct.pack('<%dH' % nc, *range(nc)), 4)
+    ib_ = put(struct.pack('<%dH' % ntx, *range(ntx)), 4)
+    sbox = put(bytes(PLACE_BOX * nc), 4)
+    for c, (cl, ch) in enumerate(cbox):
+        box = bytearray(src[B + c_off:B + c_off + PLACE_BOX])
+        for q in range(3):
+            struct.pack_into('<f', box, 4 * q, f32((cl[q] + ch[q]) / 2))
+            struct.pack_into('<f', box, 12 + 4 * q, f32((ch[q] - cl[q]) / 2 + draw))
+        k1, k2 = struct.unpack_from('<2I', box, 36)
+        struct.pack_into('<4I', box, 28, ia_ + 2 * c - B, ib_ - B, 1 << 16 | k1 & 0xffff, k2 & 0xffff0000 | ntx)
+        d[sbox + PLACE_BOX * c:sbox + PLACE_BOX * (c + 1)] = box
+    table = put(struct.pack('<7I', la - B, nc, lb - B, ntx, sbox - B, nc, nc), 4)
+    put(b'', 16)
+    struct.pack_into('<6I', d, B + 4, nt, prop_at - B, nt, lod_at - B, nt, inst - B)
+    struct.pack_into('<3I', d, B + 36, total, nodes - B, top)
+    if U(B + 56) == U(B + 76):   # as place_group
+        struct.pack_into('<I', d, B + 56, table - B)
+    struct.pack_into('<I', d, B + 76, table - B)
+    for wd in (7, 8, 15, 16, 17, 18):
+        struct.pack_into('<I', d, B + 4 * wd, 0)
+    if ok(B + 80, 4):
+        struct.pack_into('<I', d, B + 80, 0)
+    if ok(B + 88, 4):    # no condition table: the source's would hide the ground at some points of the story
+        struct.pack_into('<I', d, B + 88, 0)
+    return bytes(d), vds, L, H
 
 
 def zlib_stored(data):
@@ -2974,7 +3430,8 @@ def patch(blob, fixes):
 
 
 def cmd_verify(a):
-    heads, layout, report, gsize, built, _ = combine(a.game, [a.out])
+    sites = []
+    heads, layout, report, gsize, built, _ = combine(a.game, [a.out], sites)
     bad = 0
     for f, opt in (('wismhd', a.map), ('winvhe', a.nav)):
         if not opt:
@@ -2985,9 +3442,10 @@ def cmd_verify(a):
             t = T[name]
             c1, o1 = table_at(h, name)
             c2, o2 = table_at(mh, name)
-            if name == 'group':   # the place lines' sites are entries of their own after the edited header's
-                site = r'( placed from group \d+ at .* as group \d+| group \d+ draws nothing)$'
-                c1 -= sum(1 for r in report if re.search(site, r))
+            if name == 'group':   # the sites' entries, after the edited header's
+                c1 -= len(sites)
+            elif name == 'propvd':
+                c1 -= sum(t['ground']['nvd'] for t in sites if t['ground'])
             if c1 != c2:
                 print('FAIL %s %s: %d entries, the edited header has %d' % (f, name, c1, c2))
                 bad += 1
@@ -3098,10 +3556,39 @@ def cmd_combine(a):
                 w.write(data)
 
 
+def read_chunk(f, head, table, at):
+    """The chunk the (offset, size) pair at byte at of a header table's entries points at in data file f, unpacked;
+    None when it isn't a zlib xbc1 chunk."""
+    _, off = table_at(head, table)
+    f.seek(struct.unpack_from('<I', head, off + at)[0])
+    hd = f.read(48)
+    if len(hd) < 48 or hd[:4] != b'xbc1' or u32(hd, 4) != 1:
+        return None
+    return zlib.decompress(f.read(u32(hd, 12)))
+
+
+def ground_materials(src, vertex_data):
+    """The materials of prop group chunk src that suit ground: a ground line can name them (ground_layout) and their first
+    mesh is in the depth pass (one that isn't is see-through: water, mist). vertex_data(n): vertex data chunk n."""
+    out, seen = [], {}
+    for m in range(_Models(src).ac):
+        try:
+            mesh, _, v = ground_template(src, m)
+            if v not in seen:
+                seen[v] = vertex_data(v)
+            if seen[v] is not None and u32(src, mesh + 40):
+                ground_layout(src, seen[v], mesh, m)
+                out.append(m)
+        except GroundError:
+            pass
+    return out
+
+
 def cmd_props(a):
     """The props a place line can name: per prop group, each prop with an instance of its own, its instance count,
     the first instance's spot (what a copy starts from) and bounding radius; with --coli, the named collision files
-    that hold its own collision (place_coli's match: the body kinds a copy would get)."""
+    that hold its own collision (place_coli's match: the body kinds a copy would get). With --materials, the materials
+    that suit drawn ground instead."""
     head = readb(game_file(a.game, 'wismhd'))
     c, off = table_at(head, 'group')
     colis = []
@@ -3131,6 +3618,14 @@ def cmd_props(a):
                 prop = struct.unpack_from('<H', ch, r + 92)[0]
                 count[prop] = count.get(prop, 0) + 1
                 first.setdefault(prop, struct.unpack_from('<3f', ch, r + 64) + struct.unpack_from('<f', ch, r + 88))
+            if a.materials:
+                # ground in a group with an id at +36 or the flag 0x80000 stayed hidden in the game (3 such groups
+                # tried, 6 others showed it); what the two mean is not traced
+                odd = u32(head, off + 64 * e + 36) or u32(head, off + 64 * e + 60) & 0x80000
+                print('group %d: materials for drawn ground: %s%s' % (e, ', '.join(map(str, ground_materials(
+                    ch, lambda v: read_chunk(f, head, 'propvd', 8 * v)))) or 'none', ' (a group whose ground may stay '
+                    'hidden: take another)' if odd else ''))
+                continue
             print('group %d: %d props with instances, %d instances' % (e, len(first), ic))
             kinds = {}   # prop -> [(file, body kinds)]
             props = sorted(first)
@@ -3165,7 +3660,7 @@ def main():
         p.add_argument('--map', nargs=2, metavar=('HD', 'SRC'))
         p.add_argument('--nav', nargs=2, metavar=('HD', 'SRC'))
         p.add_argument('--coli', action='append', metavar='WIHKAR')
-        p.add_argument('--place', metavar='TXT', help='a file of place lines to write into pieces.txt')
+        p.add_argument('--place', metavar='TXT', help='a file of place and ground lines to write into pieces.txt')
     p = sub.add_parser('provenance')
     p.add_argument('out')
     p.add_argument('--game', required=True)
@@ -3173,6 +3668,7 @@ def main():
     p.add_argument('--game', required=True)
     p.add_argument('--group', type=int, action='append')
     p.add_argument('--coli', action='append', metavar='NAME', help='a collision file (mapcoli/<NAME>) to look up')
+    p.add_argument('--materials', action='store_true', help='list the materials that suit a ground line instead')
     p = sub.add_parser('combine')
     p.add_argument('--game', required=True)
     p.add_argument('mods', nargs='+')

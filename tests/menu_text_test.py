@@ -7,9 +7,14 @@ so a Russian text of the same length as its English one is about twice as long h
 
     python tests/menu_text_test.py
 """
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 import sys
 import unittest
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -49,9 +54,16 @@ def c_string(body):
     return bytes(out)
 
 
+def catalog_source():
+    runtime = ROOT / 'runtime'
+    return (runtime / 'ui_text.c').read_text(encoding='utf-8') + ''.join(
+        path.read_text(encoding='utf-8') for path in sorted((runtime / 'i18n').glob('*.inc')))
+
+
+@lru_cache(maxsize=1)
 def tables():
     """{language table name: {UI_ id: bytes}} for the text_<lang>[] tables of ui_text.c."""
-    src = (ROOT / 'runtime' / 'ui_text.c').read_text(encoding='utf-8')
+    src = catalog_source()
     out = {}
     for m in re.finditer(r'static const char \*const (text_\w+)\[UI_TEXT_COUNT\] = \{(.*?)\n\};', src, re.S):
         entries = {}
@@ -94,6 +106,25 @@ def text_ids():
 
 
 class MenuText(unittest.TestCase):
+    def test_runtime_selection(self):
+        cc = os.environ.get('XCX_CLANG') or ('C:/msys64/ucrt64/bin/clang.exe' if os.name == 'nt' else 'clang')
+        if not shutil.which(cc):
+            self.skipTest('requires clang')
+        with tempfile.TemporaryDirectory() as d:
+            exe = Path(d) / ('menu-check.exe' if os.name == 'nt' else 'menu-check')
+            # Simulate a new setting with no translation in an otherwise complete catalog.
+            src = (ROOT / 'runtime/ui_text.c').read_text(encoding='utf-8')
+            before, ru = src.split('static const char *const text_ru[UI_TEXT_COUNT]', 1)
+            ru, tail = ru.split('\n};', 1)
+            ru, count = re.subn(r'\[UI_MENU_CONTINUE\]\s*=\s*"[^"]+",', '', ru, count=1)
+            self.assertEqual(count, 1)
+            fixture = Path(d) / 'partial.c'
+            fixture.write_text(before + 'static const char *const text_ru[UI_TEXT_COUNT]' + ru + '\n};' + tail, encoding='utf-8')
+            subprocess.run([cc, '-std=gnu11', '-I', 'runtime', '-I', 'tools/runtime-layout',
+                            str(fixture), 'tests/menu_locale_check.c', '-o', str(exe)], cwd=ROOT, check=True)
+            subprocess.run([str(exe)], check=True)
+
+
     def test_descriptions_fit_the_pane(self):
         t = tables()
         self.assertIn('text_en', t)
@@ -111,12 +142,23 @@ class MenuText(unittest.TestCase):
                     too_long.append(f'{name} {key}: {len(text)} bytes, the pane leaves {PANE - 1 - note}')
         self.assertFalse(too_long, '\n'.join(too_long))
 
-    def test_menu_texts_in_en_ru_and_zh_hans(self):
-        # probe_menu_text (runtime/ov_probe.c) checks this only in xcx.exe --probe-services, which needs the game's
-        # files: every id from UI_MENU_FIRST to UI_MENU_LAST_ID has English, Russian and Simplified Chinese text.
-        # The Russian and Simplified Chinese tables also carry every other text English has, so a new one needs all
-        # three.
+    def test_menu_texts_in_all_languages(self):
+        # Keep the catalog and the live menu selector in sync, including the printf arguments.
         t = tables()
+        meta = (ROOT / 'runtime/cfg_rows/game.inc').read_text(encoding='utf-8')
+        codes = re.search(r'CFG_ROW\("MENU_LANG", "game", "", "([^"]+)"', meta).group(1).split('|')
+        self.assertEqual({name for name, entries in t.items() if entries.get("UI_MENU_TITLE")}, {'text_' + c.lower().replace('-', '_') for c in codes})
+        menu = (ROOT / 'runtime/ui/menu.cpp').read_text(encoding='utf-8')
+        selector = re.search(r'UiTextId langs\[\] = \{UI_MENU_MENU_LANG_AUTO,(.*?)\};', menu, re.S)
+        self.assertEqual(re.findall(r'UI_MENU_LANGNAME_(\w+)', selector.group(1)),
+                         [c.upper().replace('-', '_') for c in codes])
+        for lang, entries in t.items():
+            for key, source in t['text_en'].items():
+                if not entries.get(key):  # ui_text_in supplies the English format
+                    continue
+                places = rb'%[0-9.]*[dfsuX%]'
+                self.assertEqual(re.findall(places, source), re.findall(places, entries.get(key, b'')), (lang, key))
+                self.assertEqual(source.count(b'%'), entries.get(key, b'').count(b'%'), (lang, key))
         value, count = text_ids()
         self.assertGreater(count, 100)
         first = {}   # the name a failure shows for a value: the one the English table uses (an alias), else the first
@@ -124,26 +166,30 @@ class MenuText(unittest.TestCase):
             if name in t['text_en'] or v not in first:
                 first[v] = name
         # the language names come from the LANG_NAMES macro (through SWKBD), which tables() does not expand
-        src = (ROOT / 'runtime' / 'ui_text.c').read_text(encoding='utf-8')
+        src = catalog_source()
         macro = re.search(r'#define LANG_NAMES \\\n(.*?[^\\])\n', src, re.S)
         self.assertTrue(macro, 'ui_text.c: no LANG_NAMES macro')
         lang_names = {value[k] for k in re.findall(r'\[(UI_\w+)\]\s*=', macro.group(1))}
         bodies = dict(re.findall(r'static const char \*const (text_\w+)\[UI_TEXT_COUNT\] = \{(.*?)\n\};', src, re.S))
         have = {}
-        for name in ('text_en', 'text_ru', 'text_zh_hans'):
-            self.assertIn(name, t)
+        for name in t:
             unknown = sorted(k for k in t[name] if k not in value)
             self.assertFalse(unknown, f'{name} has id(s) the header does not define: {", ".join(unknown)}')
             have[name] = {value[k] for k in t[name] if t[name][k]}
             if re.search(r'\b(?:LANG_NAMES\b|SWKBD\()', bodies[name]):   # SWKBD(...) ends in LANG_NAMES
                 have[name] |= lang_names
         menu = range(value['UI_MENU_FIRST'], value['UI_MENU_LAST_ID'] + 1)
-        for name in ('text_en', 'text_ru', 'text_zh_hans'):
-            missing = [first[v] for v in menu if v not in have[name]]
-            self.assertFalse(missing, f'{name} lacks menu id(s): {", ".join(missing)}')
-        for name in ('text_ru', 'text_zh_hans'):
-            missing = [first[v] for v in sorted(have['text_en'] - have[name])]
-            self.assertFalse(missing, f'{name} lacks id(s) English has: {", ".join(missing)}')
+        missing = [first[v] for v in menu if v not in have['text_en']]
+        self.assertFalse(missing, f'English lacks menu id(s): {", ".join(missing)}')
+
+    def test_mod_status_texts_fit_a_line(self):
+        # runtime/mod_status.h: a status line is laid out into MOD_STATUS_TEXT (256) bytes; a text that does not fit
+        # with its numbers at their longest (11 characters, -2147483648) would be cut mid-sentence
+        for name, entries in tables().items():
+            for key, text in entries.items():
+                if key.startswith('UI_MODS_STATUS_'):
+                    longest = len(re.sub(rb'%(?:[1-4]\$)?d', b'x' * 11, text.replace(b'%%', b'%')))
+                    self.assertLess(longest, 256, f'{name} {key}: {longest} bytes laid out, at most 255')
 
     def test_battle_music_texts(self):
         t = tables()

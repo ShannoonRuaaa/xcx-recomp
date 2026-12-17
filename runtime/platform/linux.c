@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
@@ -693,6 +694,7 @@ int plat_full_path(const char *path, char *out, size_t cap) {
 void plat_file_mkdir_p(const char *path) {
     char tmp[PATH_MAX];
     if (snprintf(tmp, sizeof tmp, "%s", path) >= (int)sizeof tmp) return;
+    if (!mkdir(tmp, 0755) || errno == EEXIST) return;   // the folder itself first: usually there (see win32.c)
     for (char *p = tmp + 1; *p; p++) {
         if (*p == '/' || *p == '\\') {
             char c = *p;
@@ -803,6 +805,19 @@ int plat_file_write_atomic(const char *path, const void *data, size_t n) {
         sync_dir_of(path);
         return 1;
     }
+    unlink(tmp);
+    return 0;
+}
+
+int plat_file_write_shared(const char *path, const void *data, size_t n) {
+    char tmp[PATH_MAX + 48];
+    int len = snprintf(tmp, sizeof tmp, "%s.%u.%u.tmp", path, plat_process_id(), plat_thread_id());
+    if (len < 0 || len >= (int)sizeof tmp) return 0;
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) return 0;
+    int ok = write_all(fd, data, n);
+    ok = close(fd) == 0 && ok;
+    if (ok && !rename(tmp, path)) return 1;
     unlink(tmp);
     return 0;
 }
@@ -1439,6 +1454,22 @@ int plat_file_set_size(PlatFile *f, uint64_t size) { return ftruncate(fd_of(f), 
 
 int plat_file_fsync(PlatFile *f) { return fsync(fd_of(f)) == 0; }
 
+// flock: held by the open file, released when it closes or the process dies. Tried without waiting, then again after
+// a yield or a 1 ms sleep, until timeout_ms.
+int plat_file_lock(PlatFile *f, uint32_t timeout_ms) {
+    uint64_t until = plat_now_ms() + timeout_ms;
+    for (int tries = 0;; tries++) {
+        if (!flock(fd_of(f), LOCK_EX | LOCK_NB)) return PLAT_LOCK_OK;
+        if (errno == EINTR) continue;
+        if (errno == ENOLCK || errno == EOPNOTSUPP || errno == ENOSYS || errno == EINVAL) return PLAT_LOCK_NONE;
+        if (errno != EWOULDBLOCK || plat_now_ms() >= until) return PLAT_LOCK_TIMEOUT;
+        if (tries < 16) sched_yield();
+        else plat_sleep_ms(1);
+    }
+}
+
+void plat_file_unlock(PlatFile *f) { flock(fd_of(f), LOCK_UN); }
+
 int plat_temp_dir(char *out, size_t cap) {
     const char *t = getenv("TMPDIR");
     if (!t || !*t) t = "/tmp";
@@ -1907,20 +1938,29 @@ void plat_gpu_load(PlatLoad *l, float *load_pct, float *game_pct, float *vram_us
     if (read_u64_file(path, &v)) *vram_used_mb = (float)(v >> 20);
 }
 
+static uint64_t system_memory(uint64_t *total) {
+    FILE *f = fopen("/proc/meminfo", "r");
+    if (!f) return 0;
+    char line[128];
+    unsigned long long avail = 0, k;
+    while (fgets(line, sizeof line, f)) {
+        if (total && sscanf(line, "MemTotal: %llu kB", &k) == 1) *total = k;
+        if (sscanf(line, "MemAvailable: %llu kB", &avail) == 1 && (!total || *total)) break;
+    }
+    fclose(f);
+    return avail;
+}
+
+uint64_t plat_memory_available(uint64_t *commit) {
+    *commit = system_memory(NULL) << 10;
+    return *commit;
+}
+
 void plat_mem_info(float *used_mb, float *total_mb, float *proc_mb) {
     *used_mb = *total_mb = *proc_mb = -1;
-    FILE *f = fopen("/proc/meminfo", "r");
-    if (f) {
-        char line[128];
-        unsigned long long total = 0, avail = 0, k;
-        while (fgets(line, sizeof line, f)) {
-            if (sscanf(line, "MemTotal: %llu kB", &k) == 1) total = k;
-            else if (sscanf(line, "MemAvailable: %llu kB", &k) == 1) avail = k;
-        }
-        fclose(f);
-        if (total) *total_mb = (float)(total >> 10), *used_mb = (float)((total - avail) >> 10);
-    }
-    f = fopen("/proc/self/statm", "r");
+    uint64_t total = 0, avail = system_memory(&total);
+    if (total) *total_mb = (float)(total >> 10), *used_mb = (float)((total - avail) >> 10);
+    FILE *f = fopen("/proc/self/statm", "r");
     unsigned long long size, resident;
     if (f && fscanf(f, "%llu %llu", &size, &resident) == 2) *proc_mb = (float)(resident * (uint64_t)sysconf(_SC_PAGESIZE) >> 20);
     if (f) fclose(f);

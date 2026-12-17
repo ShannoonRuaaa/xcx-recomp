@@ -7,7 +7,10 @@
 //
 // Guest layouts (SDK 19.3.2): AudioOutBuffer {next, data, capacity, size} at +0, +8, +0x10, +0x18, filled by the SDK's
 // own SetAudioOutBufferInfo; AudioOutParameter {int32 sample rate, uint16 channel count, uint16 0xCAFE}, 0 meaning the
-// default. The AudioOut object itself is only a key here.
+// default; AudioOut header {uint32 sampleRate, uint32 channelCount, uint32 sampleFormat, uint32 state} at +0, +4, +8,
+// +0xc (sdk+0x1e73d0 OpenAudioOut). Wwise's CAkSinkSwitch::Term (main+0xb1de90) checks *(uint32_t *)audioOut != 0
+// (sampleRate) before calling StopAudioOut/CloseAudioOut, so leaving it zero caused Wwise to skip StopAudioOut and
+// CloseAudioOut on shutdown or sink reset.
 #include <SDL3/SDL.h>
 #include <math.h>
 #include <stdint.h>
@@ -62,6 +65,7 @@ static uint64_t consumed(const Out *o) {
         int queued = SDL_GetAudioStreamQueued(o->stream);
         return queued < 0 || (uint64_t)queued > o->appended ? o->consumed_at_stop : o->appended - (uint64_t)queued;
     }
+    if (suspended) return o->consumed_at_stop;
     uint64_t played = o->consumed_at_stop + (now_ns() - o->start_ns) * RATE / 1000000000 * frame_bytes(o);
     return played < o->appended ? played : o->appended;
 }
@@ -82,6 +86,7 @@ static void SDLCALL device_pull(void *user, SDL_AudioStream *s, int additional, 
 }
 
 static uint32_t open_out(Cpu *c, uint64_t guest, uint64_t event, const uint8_t *param) {
+    if (!guest) rt_fatal("nn::audio::OpenAudioOut: null AudioOut");
     int32_t rate = 0;
     uint16_t channels = 0;
     if (param) memcpy(&rate, param, 4), memcpy(&channels, param + 4, 2);
@@ -110,7 +115,11 @@ static uint32_t open_out(Cpu *c, uint64_t guest, uint64_t event, const uint8_t *
         x->consumed_at_stop = x->appended, x->start_ns = now_ns();
     }
     plat_mutex_unlock(&lock);
-    for (int i = 0; i < nstale; i++) SDL_DestroyAudioStream(stale[i]);
+    if (nstale) {
+        int away = kern_core_away();
+        for (int i = 0; i < nstale; i++) SDL_DestroyAudioStream(stale[i]);
+        kern_core_back(&away);
+    }
     plat_mutex_lock(&lock);
     for (int i = 0; i < OUT_MAX; i++) {
         Out *x = &outs[i];
@@ -133,6 +142,10 @@ static uint32_t open_out(Cpu *c, uint64_t guest, uint64_t event, const uint8_t *
             if (!SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(o->stream), &dev, NULL)) dev.channels = 0;
         }
     }
+    ST32(guest + 0x0, RATE);
+    ST32(guest + 0x4, channels);
+    ST32(guest + 0x8, FMT_PCM16);
+    ST32(guest + 0xc, STATE_STOPPED);
     int has_stream = o->stream != NULL;
     plat_mutex_unlock(&lock);
     char devch[48] = "";
@@ -162,24 +175,43 @@ static Out *need(Cpu *c, const char *fn) {
 static void ov_close(Cpu *c) {
     plat_mutex_lock(&lock);
     Out *o = need(c, "CloseAudioOut");
+    uint64_t guest = o->guest;
     SDL_AudioStream *s = o->stream;
     memset(o, 0, sizeof *o);
+    ST32(guest + 0x0, 0u);
+    ST32(guest + 0xc, STATE_STOPPED);
     plat_mutex_unlock(&lock);
-    if (s) SDL_DestroyAudioStream(s);
+    if (s) {
+        int away = kern_core_away();
+        SDL_DestroyAudioStream(s);
+        kern_core_back(&away);
+    }
 }
 
 // Out of focus (ov_system.c oe_set_focus): the device stops pulling every started stream, so the queued sound holds
-// and no buffer is released until the focus returns, as on a suspended console. A game that waits for a release then
-// waits in GetReleasedAudioOutBuffer's event, which gives its virtual core up.
+// and no buffer is released until the focus returns, as on a suspended console. Polling callers without a SystemEvent
+// (Wwise CAkSinkSwitch and XCX's movie audio player) park in GetReleasedAudioOutBuffer via oe_wait_focus() (which
+// releases their virtual core while waiting) so they neither trip hardware-hang watchdogs nor starve the render thread.
 void audio_out_suspend(int on) {
     plat_mutex_lock(&lock);
     if (on != suspended) {
-        suspended = on;
-        for (int i = 0; i < OUT_MAX; i++) {
-            Out *o = &outs[i];
-            if (!o->guest || !o->stream || o->state != STATE_STARTED) continue;
-            if (on) SDL_PauseAudioStreamDevice(o->stream);
-            else SDL_ResumeAudioStreamDevice(o->stream);
+        if (on) {
+            for (int i = 0; i < OUT_MAX; i++) {
+                Out *o = &outs[i];
+                if (!o->guest || o->state != STATE_STARTED) continue;
+                if (o->stream) SDL_PauseAudioStreamDevice(o->stream);
+                else o->consumed_at_stop = consumed(o);
+            }
+            suspended = 1;
+        } else {
+            suspended = 0;
+            uint64_t t = now_ns();
+            for (int i = 0; i < OUT_MAX; i++) {
+                Out *o = &outs[i];
+                if (!o->guest || o->state != STATE_STARTED) continue;
+                if (o->stream) SDL_ResumeAudioStreamDevice(o->stream);
+                else o->start_ns = t;
+            }
         }
     }
     plat_mutex_unlock(&lock);
@@ -192,6 +224,7 @@ static void ov_start(Cpu *c) {
     if (o->state != STATE_STARTED) {
         o->state = STATE_STARTED;
         o->start_ns = now_ns();
+        ST32(o->guest + 0xc, STATE_STARTED);
         if (o->stream && !suspended) SDL_ResumeAudioStreamDevice(o->stream);
     }
     plat_mutex_unlock(&lock);
@@ -205,6 +238,7 @@ static void ov_stop(Cpu *c) {
     if (o->state == STATE_STARTED) {
         o->consumed_at_stop = consumed(o);
         o->state = STATE_STOPPED;
+        ST32(o->guest + 0xc, STATE_STOPPED);
         if (o->stream) SDL_PauseAudioStreamDevice(o->stream);
     }
     plat_mutex_unlock(&lock);
@@ -269,16 +303,29 @@ static void ov_append(Cpu *c) {
     ret_x(c, (uint64_t)ok);
 }
 
+// Pop the oldest buffer if the device has finished it. Under exclusive `lock`.
+static uint64_t pop_released(Out *o) {
+    if (!o->nq || consumed(o) < o->q[0].end) return 0;
+    uint64_t buf = o->q[0].buf;
+    memmove(o->q, o->q + 1, (size_t)--o->nq * sizeof *o->q);
+    return buf;
+}
+
 // AudioOutBuffer *GetReleasedAudioOutBuffer(AudioOut *): the oldest buffer the device has finished, else NULL
 static void ov_released(Cpu *c) {
-    uint64_t buf = 0;
+    uint64_t guest = arg_x(c, 0);
     plat_mutex_lock(&lock);
     Out *o = need(c, "GetReleasedAudioOutBuffer");
-    if (o->nq && consumed(o) >= o->q[0].end) {
-        buf = o->q[0].buf;
-        memmove(o->q, o->q + 1, (size_t)--o->nq * sizeof *o->q);
-    }
+    uint64_t buf = pop_released(o);
+    int wait = !buf && suspended && o->state == STATE_STARTED && o->nq > 0 && !o->event;
     plat_mutex_unlock(&lock);
+    if (wait) {
+        oe_wait_focus();
+        plat_mutex_lock(&lock);
+        o = find(guest);
+        if (o) buf = pop_released(o);
+        plat_mutex_unlock(&lock);
+    }
     ret_x(c, buf);
 }
 
@@ -316,8 +363,18 @@ static void ov_channels(Cpu *c) {
     plat_mutex_unlock_shared(&lock);
     ret_x(c, n);
 }
-static void ov_rate(Cpu *c) { need(c, "GetAudioOutSampleRate"), ret_x(c, RATE); }
-static void ov_format(Cpu *c) { need(c, "GetAudioOutSampleFormat"), ret_x(c, FMT_PCM16); }
+static void ov_rate(Cpu *c) {
+    plat_mutex_lock_shared(&lock);
+    need(c, "GetAudioOutSampleRate");
+    plat_mutex_unlock_shared(&lock);
+    ret_x(c, RATE);
+}
+static void ov_format(Cpu *c) {
+    plat_mutex_lock_shared(&lock);
+    need(c, "GetAudioOutSampleFormat");
+    plat_mutex_unlock_shared(&lock);
+    ret_x(c, FMT_PCM16);
+}
 static void ov_buffer_count(Cpu *c) {
     plat_mutex_lock_shared(&lock);
     int n = need(c, "GetAudioOutBufferCount")->nq;

@@ -29,6 +29,13 @@ typedef struct {
     // from library.ini. The Mods tab lists an entry's parts together under one row that opens.
     char group[65];
     char group_name[96];
+    // Shipped with this build (builtin_mods_ships, runtime/builtin_mods.c): it can't be downloaded again, so it can
+    // be turned off but not removed.
+    int builtin;
+    // The mod's own description from its library.ini, in the other menu languages (description.ru,
+    // description.zh-Hans); description above holds the library's text, else library.ini's description.
+    char description_ru[800];     // wider: Cyrillic and CJK take two and three bytes a letter
+    char description_zh_hans[800];
 } ModLibRow;
 
 enum { MODLIB_IDLE, MODLIB_LOADING, MODLIB_WORKING };
@@ -67,7 +74,7 @@ typedef struct {
 void modlib_authors(ModLibAuthors *out);
 // Installs or updates a library mod; a mod that was on stays on, a new one starts off.
 void modlib_install(const char *id);
-// Turns the mod off and deletes its folder.
+// Turns the mod off and deletes its folder (not a built-in mod: those are only turned off).
 void modlib_remove(const char *id);
 // romfs mods switch while the game runs; Lua mods apply at the next start.
 void modlib_set_enabled(const char *id, int on);

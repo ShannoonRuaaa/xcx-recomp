@@ -11,8 +11,7 @@ typedef enum {
     UI_SWKBD_CANCEL,
     UI_SWKBD_PAD_HINT,       // how a controller answers
 
-    // Menu: window, tabs, bottom row. UI_MENU_FIRST..UI_MENU_LAST_ID carry English, Russian and Simplified Chinese
-    // texts, and so does every other text English has (probe_menu_text and tests/menu_text_test.py check both).
+    // Menu, tabs and bottom row. Each menu catalog covers every English ID.
     UI_MENU_FIRST,
     UI_MENU_TITLE = UI_MENU_FIRST,
     UI_MENU_TAB_DISPLAY, UI_MENU_TAB_GRAPHICS, UI_MENU_TAB_GAME, UI_MENU_TAB_SOUND, UI_MENU_TAB_CONTROLS,
@@ -62,6 +61,7 @@ typedef enum {
     UI_MENU_SIM_ACTIVITY_LIVELY, UI_MENU_SIM_ACTIVITY_OFF, UI_MENU_SIM_COOP_NOTE,
     UI_MENU_GRASS, UI_MENU_GRASS_DESC, UI_MENU_GRASS_ORIGINAL, UI_MENU_GRASS_15, UI_MENU_GRASS_2, UI_MENU_GRASS_3,
     UI_MENU_GRASS_FAR, UI_MENU_GRASS_FAR_DESC, UI_MENU_GRASS_FAR_FULL, UI_MENU_GRASS_FAR_LIGHTER, UI_MENU_GRASS_FAR_ORIGINAL,
+    UI_MENU_GRASS_BEND, UI_MENU_GRASS_BEND_DESC,
     UI_MENU_OBJECT_LOD, UI_MENU_OBJECT_LOD_DESC, UI_MENU_OBJECT_LOD_ORIGINAL,
     UI_MENU_OBJECT_LOD_STEP,   // "+%s m": one step of the object detail range, %s the metres
     UI_MENU_OBJECT_LOD_MODE, UI_MENU_OBJECT_LOD_MODE_DESC, UI_MENU_OBJECT_LOD_AUTO, UI_MENU_OBJECT_LOD_FIXED,
@@ -156,7 +156,7 @@ typedef enum {
 
     // Language names, each in its own language and the same in every row (game language and menu language lists)
     UI_MENU_LANGNAME_EN, UI_MENU_LANGNAME_JA, UI_MENU_LANGNAME_FR, UI_MENU_LANGNAME_DE, UI_MENU_LANGNAME_IT,
-    UI_MENU_LANGNAME_ES, UI_MENU_LANGNAME_NL, UI_MENU_LANGNAME_RU, UI_MENU_LANGNAME_ZH_HANS,
+    UI_MENU_LANGNAME_ES, UI_MENU_LANGNAME_NL, UI_MENU_LANGNAME_PT, UI_MENU_LANGNAME_RU, UI_MENU_LANGNAME_ZH_HANS,
     UI_MENU_LANGNAME_ZH_HANT, UI_MENU_LANGNAME_KO,
 
     // Advanced
@@ -245,9 +245,11 @@ typedef enum {
     UI_SWKBD_GRID_HINT, UI_SWKBD_PALETTE, UI_SWKBD_SPACE, UI_SWKBD_BACKSPACE, UI_SWKBD_UNBOUND, UI_SWKBD_SHIFT, UI_SWKBD_MOMENTARY_SHIFT,
     UI_MENU_TAB_MODS,
     // The Mods tab's game-file mods (runtime/ui/mods_page.cpp)
+    UI_MODS_STATUS_NO_SAVE,   // a status line's text at the title (runtime/mod_status.h)
     UI_MODS_LIBRARY, UI_MODS_LOADING, UI_MODS_DOWNLOADING, UI_MODS_WORKING, UI_MODS_REFRESH, UI_MODS_INSTALL,
-    UI_MODS_UPDATE, UI_MODS_REMOVE, UI_MODS_REMOVE_CONFIRM, UI_MODS_ON, UI_MODS_STATE_AVAILABLE, UI_MODS_STATE_ON,
-    UI_MODS_STATE_OFF, UI_MODS_STATE_UPDATE, UI_MODS_NEEDS, UI_MODS_NEEDS_BAD, UI_MODS_NUMBERED, UI_MODS_BY,
+    UI_MODS_UPDATE, UI_MODS_REMOVE, UI_MODS_REMOVE_CONFIRM, UI_MODS_BUILTIN, UI_MODS_ON, UI_MODS_STATE_AVAILABLE, UI_MODS_STATE_ON,
+    UI_MODS_STATE_OFF, UI_MODS_STATE_UPDATE, UI_MODS_NEEDS, UI_MODS_NEEDS_BAD, UI_MODS_NUMBERED,
+    UI_MODS_NOT_APPLIED, UI_MODS_WRONG_VERSION, UI_MODS_VERSIONS_BAD, UI_MODS_NOTICE_ONE, UI_MODS_NOTICE_MANY, UI_MODS_BY,
     UI_MODS_SOURCE, UI_MODS_KIND_ROMFS, UI_MODS_KIND_LUA,
     UI_MODS_EMPTY, UI_MODS_LUA, UI_MODS_NO_LUA, UI_MODS_STATE_PARTS, UI_MODS_HIDDEN,
     // Credits (credits.h): the line under a setting's description (ui/option_rows.cpp) and the Credits tab
@@ -275,7 +277,8 @@ typedef enum {
     UI_CHEATS_CHEST_NOTE,
     UI_CHEATS_CLASH_NOTE, UI_CHEATS_CLASH_MORE, UI_CHEATS_GROUP_CLASH,
     // The Cheats tab's rows for a group of built-in cheats (runtime/ui/menu.cpp kCheatGroups)
-    UI_CHEATS_GROUP_NOTE, UI_CHEATS_GROUP_NOW, UI_CHEATS_GROUP_SPEED, UI_CHEATS_GROUP_SOUL_VOICE, UI_CHEATS_GROUP_AFFINITY,
+    UI_CHEATS_GROUP_NOTE, UI_CHEATS_GROUP_NOW, UI_CHEATS_GROUP_SPEED, UI_CHEATS_GROUP_HOVER,
+    UI_CHEATS_GROUP_SOUL_VOICE, UI_CHEATS_GROUP_AFFINITY,
     UI_CHEATS_GROUP_CLASS_EXP, UI_CHEATS_GROUP_EXP, UI_CHEATS_GROUP_DAMAGE, UI_CHEATS_GROUP_ENEMY_STATS,
     UI_CHEATS_GROUP_CHESTS, UI_CHEATS_GROUP_DROPS, UI_CHEATS_GROUP_WEAPON_TYPE,
     UI_MODS_MAP_PIECES, UI_MODS_MAP_STALE,
@@ -300,8 +303,7 @@ int ui_text_defined(const char *lang, UiTextId id);
 // The catalog language for a Switch language code ("en-GB" -> "en", "zh-CN" -> "zh-Hans", ...).
 const char *ui_text_lang(const char *switch_code);
 
-// Menu text: ui_text_in(menu language, id). The menu language is XCX_MENU_LANG ("en" / "ru" / "zh-Hans"); unset,
-// the system UI language: Russian for "ru", Simplified Chinese for "zh", else English. Follows a live change.
+// Menu text follows XCX_MENU_LANG live, or the system UI locale when unset.
 const char *menu_text(UiTextId id);
 // menu language in effect, for the probe.
 const char *menu_lang(void);

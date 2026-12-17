@@ -55,6 +55,7 @@ __attribute__((weak)) void romfs_mods_check_files(void) { test_file_checks++; }
 __attribute__((weak)) int map_overlay_state(void) { return 0; }
 __attribute__((weak)) int map_overlay_line(int, char *, size_t, int *) { return 0; }
 __attribute__((weak)) int map_overlay_changed(void) { return 0; }
+__attribute__((weak)) int mod_status_line(const char *, char *out, size_t cap) { if (cap) out[0] = 0; return 0; }   // no status lines here
 static int test_ahead, premerges;   // romfs_mods_premerge_state; calls of romfs_mods_premerge
 static const char *test_next[4];
 static int test_nnext;
@@ -85,6 +86,8 @@ __attribute__((weak)) int romfs_mods_unmet(const char *id, char *why, size_t cap
     if (why && cap) snprintf(why, cap, "%s", unmet == 1 ? "globe" : unmet == ROMFS_MOD_NUMBERED ? "mod.json: the fix" : "");
     return unmet;
 }
+// The game version a mod made for other versions is compared with (runtime/mod_whole.c)
+__attribute__((weak)) const char *mod_whole_game_version(void) { return "2.0.0"; }
 __attribute__((weak)) int romfs_mods_auto_merge(void) { return test_auto; }
 __attribute__((weak)) void romfs_mods_set_auto_merge(int on) { test_auto = on; }
 __attribute__((weak)) int mod_ids_status(int, char *, size_t, int *) { return 0; }
