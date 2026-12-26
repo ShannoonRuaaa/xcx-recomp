@@ -418,6 +418,7 @@
 # mem_reserve_mib = 0
 
 # System memory to leave available when creating GPU buffer mirrors, in MiB (1 to 1048576).
+# This applies to shared-memory GPUs and to host fallback when a discrete GPU runs short of VRAM.
 # If free RAM or commit cannot fit the larger of the pool and preferred block above this floor,
 # or the reading fails, the pool stays imported. This can slow draws on discrete GPUs.
 # With synchronous replay, submissions using those imports can wait for the GPU to protect CPU writes.

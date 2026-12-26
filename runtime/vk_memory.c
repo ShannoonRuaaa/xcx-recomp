@@ -1328,6 +1328,7 @@ static int mirror_verify;
 static int mirror_snap = 1;            // XCX_MIRROR_SNAPSHOT: the prologue copies come from a CPU copy made at the submit
 static int mirror_snap_check;          // XCX_MIRROR_SNAPSHOT=check: at the fence, compare the copy with guest memory
 static uint64_t mirror_floor;
+static int mirror_discrete;
 static int floor_wait;
 static int mirror_gap = 2;             // pre-snap: hot pools at most this many 2 MiB regions apart share one query
 static PoolRec **mlist;                // pool_lock: mirrored pools by import_lo
@@ -1369,6 +1370,7 @@ static void mirror_mode(int discrete) {
     vk_mirror_on = mode > 0;
     coverage_on = vk_mirror_on && TEST_HOOKS_ON() && test_key_set("XCX_MIRROR_COVERAGE");
     mirror_verify = mode == 2;
+    mirror_discrete = discrete;
     int floor_mib = cfg_int("XCX_MEM_MIRROR_FLOOR_MIB");
     mirror_floor = floor_mib > 0 && floor_mib <= 1048576 ? (uint64_t)floor_mib << 20 : 0;
     const char *sn = cfg_get("XCX_MIRROR_SNAPSHOT");
@@ -1515,8 +1517,7 @@ static void mirror_create(PoolRec *r) {
         }
     }
     // TotK Recomp runtime/vk_memory.c mirror_fits allows for a whole new VMA block.
-    // The memory type is still undecided, so allow for both shared RAM and commit.
-    if (mirror_floor) {
+    if (mirror_floor && mirror_uses_system_memory(mirror_discrete, host)) {
         HeadroomBudget room;
         room.physical = plat_memory_available(&room.commit);
         uint64_t growth = n > c->heap_block ? n : c->heap_block;

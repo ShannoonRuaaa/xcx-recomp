@@ -16,6 +16,11 @@ int main(void) {
     int actions[] = {HR_GROW, HR_KEEP, HR_DROP, HR_KEEP, HR_GROW};
     for (unsigned i = 0; i < sizeof samples / sizeof *samples; i++)
         assert(headroom_action(samples[i], reserve, block) == actions[i]);
+    // Shared GPUs use RAM even when Vulkan calls the allocation device-local.
+    assert(mirror_uses_system_memory(0, 0));
+    assert(mirror_uses_system_memory(0, 1));
+    assert(!mirror_uses_system_memory(1, 0));
+    assert(mirror_uses_system_memory(1, 1));
     // A device-only allocation may proceed despite low physical memory, but it still
     // reduces commit for the next type. A shared allocation consumes both.
     HeadroomBudget b = {reserve - 1, reserve + block};

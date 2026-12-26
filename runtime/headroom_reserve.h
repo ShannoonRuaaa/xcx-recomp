@@ -9,6 +9,11 @@ static inline uint64_t headroom_left(HeadroomBudget b, int device_only) {
     return !device_only && b.physical < b.commit ? b.physical : b.commit;
 }
 
+// A discrete GPU uses system memory for mirrors only when the VRAM budget selects a host fallback.
+static inline int mirror_uses_system_memory(int discrete, int host) {
+    return !discrete || host;
+}
+
 // Charge only after a successful growth decision and a new block from VMA.
 static inline void headroom_charge(HeadroomBudget *b, int device_only, uint64_t block) {
     b->commit -= block;
