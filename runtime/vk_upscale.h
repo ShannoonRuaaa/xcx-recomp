@@ -13,13 +13,13 @@ typedef struct VkExec VkExec;
 // while the game runs, one applies after a restart: its device extensions can only be asked for at device creation.
 const char *vk_upscale_started(void);
 // vk_device.c: the backend's instance and device extensions join the lists (room for max names), and its device feature
-// structures join the chain at *tail before the driver fills it; vk_upscale_init after the device exists brings the
-// backend up and checks that it can run.
+// structures join the chain at *tail before the driver fills it. Only a game run enables backend initialization.
 void vk_upscale_instance_exts(const char **ext, uint32_t *n, uint32_t max);
 void vk_upscale_device_exts(const VkExtensionProperties *have, uint32_t nhave, const char **ext, uint32_t *n,
                             uint32_t max);
 void vk_upscale_device_features(const VkExtensionProperties *have, uint32_t nhave, void ***tail);
-void vk_upscale_init(void);
+void vk_upscale_enable(void);   // rt_boot, before prewarming
+void vk_upscale_init(void);     // vk_init, after device creation
 // vk_exec.c vk_exec_pass_begin, once the pass's targets are resolved and before its barrier: notes the scene's targets
 // and, at the game's scaling pass, runs the upscaler into that pass's target.
 void vk_upscale_pass(VkExec *ex);

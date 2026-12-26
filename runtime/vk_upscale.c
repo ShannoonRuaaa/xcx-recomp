@@ -55,9 +55,17 @@ void vk_upscale_device_features(const VkExtensionProperties *have, uint32_t nhav
     if (started() && B->device_features) B->device_features(have, nhave, tail);
 }
 
+// Probes and standalone shader preparation use the same device extensions as the game,
+// but have no scene to upscale. Keep backend startup out of those processes.
+static int enabled;
+void vk_upscale_enable(void) {
+    const char *gpu = rt_config()->gpu;
+    enabled = !gpu || strcmp(gpu, "null");
+}
+
 static int avail;   // the backend came up and can run (vk_upscale_init)
 void vk_upscale_init(void) {
-    if (!started()) return;
+    if (!enabled || !started()) return;
     B->init();
     avail = B->available();
 }
