@@ -403,7 +403,11 @@ static void vocabulary(void) {
     uint32_t seed = 0;
     mod_state_value("reef", "logic/_seed", &seed);
     WANT(seed != 0, "a seed made and kept");
+    // A new save's seed depends on the address of the logic. Use a fixed save for the
+    // sample below so a different address cannot put a valid run outside the expected range.
+    mod_state_set_value("reef", "logic/_seed", 1);
     loads++, mod_events_update();
+    WANT(logics[0]->seed == 1, "reloaded the saved seed");
     for (int i = 0; i < 1000; i++) fire(MOD_EV_ENEMY_DEFEATED, 77, 0, 0x1004d);
     const uint32_t luck1 = val("reef", "luck");
     loads++, mod_events_update();
