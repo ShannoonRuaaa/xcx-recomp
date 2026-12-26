@@ -303,11 +303,62 @@ static void handle(const SDL_Event *e) {
     }
 }
 
+// The portable SDL lists X11 first. Follow SDL 3.4's SDL_waylandvideo.c Wayland_IsPreferred:
+// prefer Wayland only when the compositor can pace the GPU with fifo-v1. Query the registry on a
+// separate connection. Loading the client at runtime keeps X11-only builds and installations working.
+#ifdef __linux__
+struct wl_display;
+struct wl_proxy;
+struct wl_interface;
+
+static void registry_global(void *data, struct wl_proxy *registry, uint32_t id, const char *name, uint32_t version) {
+    if (!strcmp(name, "wp_fifo_manager_v1")) *(int *)data = 1;
+}
+
+static void registry_remove(void *data, struct wl_proxy *registry, uint32_t id) {}
+
+static void prefer_wayland(void) {
+    const char *display = getenv("WAYLAND_DISPLAY");
+    // WAYLAND_SOCKET gives SDL one inherited connection. A probe would consume it.
+    if (!display || !*display || getenv("WAYLAND_SOCKET") || SDL_GetHint(SDL_HINT_VIDEO_DRIVER) ||
+        getenv("SDL_VIDEODRIVER")) return;
+    void *lib = plat_lib_open("libwayland-client.so.0");
+    if (!lib) return;
+    struct wl_display *(*connect_display)(const char *) = plat_lib_sym(lib, "wl_display_connect");
+    void (*disconnect)(struct wl_display *) = plat_lib_sym(lib, "wl_display_disconnect");
+    int (*roundtrip)(struct wl_display *) = plat_lib_sym(lib, "wl_display_roundtrip");
+    struct wl_proxy *(*request)(struct wl_proxy *, uint32_t, const struct wl_interface *, ...) =
+        plat_lib_sym(lib, "wl_proxy_marshal_constructor");
+    int (*listen)(struct wl_proxy *, void (**)(void), void *) = plat_lib_sym(lib, "wl_proxy_add_listener");
+    void (*destroy)(struct wl_proxy *) = plat_lib_sym(lib, "wl_proxy_destroy");
+    const struct wl_interface *iface = plat_lib_sym(lib, "wl_registry_interface");
+    if (connect_display && disconnect && roundtrip && request && listen && destroy && iface) {
+        struct wl_display *d = connect_display(display);
+        if (d) {
+            // wl_display.get_registry is request 1. The two events in wire order are global and global_remove.
+            struct wl_proxy *registry = request((struct wl_proxy *)d, 1, iface, NULL);
+            if (registry) {
+                void (*events[])(void) = {(void (*)(void))registry_global, (void (*)(void))registry_remove};
+                int fifo = 0;
+                if (!listen(registry, events, &fifo) && roundtrip(d) >= 0 && fifo)
+                    SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "wayland,x11", SDL_HINT_DEFAULT);
+                destroy(registry);
+            }
+            disconnect(d);
+        }
+    }
+    plat_lib_close(lib);
+}
+#endif
+
 static void window_main(void *arg) {
     (void)arg;
     g_window_tid = plat_thread_id();
     SDL_SetHint(SDL_HINT_APP_ID, "xcx-recomp");   // Wayland's app id: the desktop file and the taskbar match it
     SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "0");
+#ifdef __linux__
+    prefer_wayland();
+#endif
     g_video_ok = SDL_Init(SDL_INIT_VIDEO);
     if (!g_video_ok) rt_log("gfx: SDL video init failed (%s)", SDL_GetError());
     // SDL's Vulkan queries need its Vulkan loader, which a window would load at creation: the instance and the device
