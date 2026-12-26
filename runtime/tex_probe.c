@@ -1300,6 +1300,18 @@ static int test_gpu(void) {
                    .size = 0x40000, .game_mem = h + 0x800000, .span = 0x40000};
     pool_t virt = {.magic = NVN_POOL_MAGIC, .flags = 0x2a1, .mem = (uint8_t *)(uintptr_t)(RT_GPU_VA_BASE + 0x200000000ull),
                    .size = 0x80000, .span = 0x80000};
+    // Straddle a 2 MiB generation boundary in the unused top half of the heap.
+    uint64_t edge = (heap + (12ull << 20)) & ~((2ull << 20) - 1);
+    uint32_t base, now;
+    GCHECK(vk_mem_changed(edge - 0x2000, 0x4000, 0, &base) >= 0, "boundary pages are untracked");
+    vk_guest_written(edge + 0x1000, 1);
+    GCHECK(vk_mem_changed(edge - 1, 2, base, &now) == 0, "a neighbouring page dirtied the range");
+    vk_guest_written(edge, 1);
+    GCHECK(vk_mem_changed(edge - 1, 2, base, &now) == 1, "missed a write in the second region");
+    base = now;
+    vk_guest_written(edge - 1, 1);
+    GCHECK(vk_mem_changed(edge - 1, 2, base, &now) == 1, "missed a write in the first region");
+    g_gpu_checks += 4;
     if (test_import(&pool) || test_readfile(pool.mem + 0x38000) || test_virtual(&phys, &virt)) return 1;
     GCHECK(vk_pool_init(&tpool), "vk_pool_init of the texture pool");
     if (test_textures(&tpool, &phys)) return 1;
