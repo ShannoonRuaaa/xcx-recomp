@@ -115,6 +115,13 @@ Every guest thread is a host thread. XCX assumes Horizon's scheduler: three appl
 - Vulkan 1.3 back end in place of MacNativeGames' Metal one. At `QueueSubmitCommands` the recorded NVN commands are replayed into Vulkan command buffers (`vk_exec*.c`).
 - Memory pools. Apple's unified memory let MacNativeGames use the game's pools zero-copy. The back end imports the pools as host memory (`VK_EXT_external_memory_host`). On a discrete GPU, pools bound as buffers are mirrored in device-local memory and the pages the CPU wrote (write watch, above) are uploaded before a replay; idle pool regions are made read-only so the write-watch queries skip them (`vk_memory.c`). GPU-rendered textures are written back when the CPU reads them: on a pool invalidate, on a CPU copy, and for small targets once the CPU waits for a fence (`vk_texture.c`).
 - Replay thread. `replay_async = 1` (*GPU frame prep on its own thread* on the Advanced tab) moves the replay off the submitting thread onto a queue at most one frame behind the game; reads of GPU results wait for the newest writer instead of draining the queue (`vk_backend.c`). It is off by default, except in the Steam Deck's device profile: there, where the game thread's CPU work is the limit, it raises the frame rate by about 36 to 39% with the limit at 60 ([steam-deck.md](steam-deck.md)).
+- Mirror recovery. Set `XCX_MEM_MIRROR_RETRY=1` before startup to retry a mirror that could not fit the
+  budget or ran out of memory. By default the pool stays imported. In mirror and verify modes the first
+  retry waits 30 presented frames. Each refusal doubles the wait up to 1920 frames. Only a later buffer
+  binding can retry, after GPU writes to the import complete. Overlapping and untracked pools stay imported.
+  Each 30-frame window allows 32 attempts and 64 MiB in total, except that a larger pool can go first
+  and use the window alone. Recovery copies the entire pool and may stall a frame or increase memory use.
+  Existing host mirrors and pools already in device memory are left alone.
 - Snapshot at submit. With async replay the game can reuse vertex and storage data before replay reads it.
   This can stretch models into spikes during camera pans in crowds. Enable *Snapshot GPU data at submit* under
   *GPU frame prep on its own thread* on the Advanced tab (`XCX_MIRROR_COW=1`, off by default) and restart.
