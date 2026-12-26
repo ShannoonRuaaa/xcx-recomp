@@ -59,8 +59,8 @@ typedef struct PoolRec {
     // VRAM mirror (POOL_IMPORT, "VRAM mirror" below). mstate and mbuf change on the replay thread only.
     uint64_t import_write;             // last fence writing the imported buffer before mirror creation
     uint8_t mstate;                    // MS_NONE until the first safe binding, then MS_ON or MS_REFUSED
-    uint8_t below_floor;               // stays imported because a mirror would cross the host memory floor
     uint8_t mhost;                     // MS_ON: the mirror is in host memory (it did not fit the VRAM budget)
+    uint8_t below_floor;               // stays imported because a mirror would cross the host memory floor
     VkBuffer mbuf;                     // MS_ON: copy of [import_lo, import_hi), same offsets as buf
     VmaAllocation malloc_;
     uint32_t acc_sub;                  // replay: the last submission that synced the mirror (mirror_sync)
@@ -1325,10 +1325,10 @@ enum { MR_BUDGET, MR_UNTRACKED, MR_OVERLAP, MR_ALLOC, MR_N };
 
 int vk_mirror_on;
 static int mirror_verify;
-static uint64_t mirror_floor;
-static int floor_wait;
 static int mirror_snap = 1;            // XCX_MIRROR_SNAPSHOT: the prologue copies come from a CPU copy made at the submit
 static int mirror_snap_check;          // XCX_MIRROR_SNAPSHOT=check: at the fence, compare the copy with guest memory
+static uint64_t mirror_floor;
+static int floor_wait;
 static int mirror_gap = 2;             // pre-snap: hot pools at most this many 2 MiB regions apart share one query
 static PoolRec **mlist;                // pool_lock: mirrored pools by import_lo
 static int nm, mcap;
@@ -1562,6 +1562,7 @@ static void mirror_create(PoolRec *r) {
     r->acc_sub = msub;
     r->esnap_gen = r->mgen;
     r->esnap_seen_gen = 0;
+    r->below_floor = 0;
     r->mstate = MS_ON;
     plat_mutex_unlock(&pool_lock);
     range_add(&pend, &npend, &cpend, r, 0, n);
