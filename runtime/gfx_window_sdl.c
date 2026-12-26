@@ -311,11 +311,17 @@ struct wl_display;
 struct wl_proxy;
 struct wl_interface;
 
+typedef struct { uint32_t id; int present; } FifoGlobal;
+
 static void registry_global(void *data, struct wl_proxy *registry, uint32_t id, const char *name, uint32_t version) {
-    if (!strcmp(name, "wp_fifo_manager_v1")) *(int *)data = 1;
+    if (!strcmp(name, "wp_fifo_manager_v1")) *(FifoGlobal *)data = (FifoGlobal){id, 1};
 }
 
-static void registry_remove(void *data, struct wl_proxy *registry, uint32_t id) {}
+static void registry_remove(void *data, struct wl_proxy *registry, uint32_t id) {
+    // A global can disappear before the initial roundtrip completes.
+    FifoGlobal *fifo = data;
+    if (fifo->id == id) fifo->present = 0;
+}
 
 static void prefer_wayland(void) {
     const char *display = getenv("WAYLAND_DISPLAY");
@@ -339,8 +345,8 @@ static void prefer_wayland(void) {
             struct wl_proxy *registry = request((struct wl_proxy *)d, 1, iface, NULL);
             if (registry) {
                 void (*events[])(void) = {(void (*)(void))registry_global, (void (*)(void))registry_remove};
-                int fifo = 0;
-                if (!listen(registry, events, &fifo) && roundtrip(d) >= 0 && fifo)
+                FifoGlobal fifo = {0};
+                if (!listen(registry, events, &fifo) && roundtrip(d) >= 0 && fifo.present)
                     SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "wayland,x11", SDL_HINT_DEFAULT);
                 destroy(registry);
             }
