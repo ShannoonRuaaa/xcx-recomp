@@ -1489,14 +1489,17 @@ static int retry_due(PoolRec *r) {
     return 1;
 }
 
-static void refuse(PoolRec *r, int why, const char *what, int temporary) {
+static void retry_later(PoolRec *r) {
+    if (!mirror_retry) return;
+    r->mstate = MS_RETRY;
+    r->retry_at = retry_frame + (30u << r->backoff);
+    if (r->backoff < 6) r->backoff++;
+}
+
+static void refuse(PoolRec *r, int why, const char *what) {
     r->mstate = MS_REFUSED;
     uint64_t n = r->import_hi - r->import_lo;
-    if (mirror_retry && temporary) {
-        r->mstate = MS_RETRY;
-        r->retry_at = retry_frame + (30u << r->backoff);
-        if (r->backoff < 6) r->backoff++;
-    }
+    if (why == MR_BUDGET) retry_later(r);
     if (plat_inc64(&m_refused_n[why]) <= 4) {
         char f[160];
         flag_names(r->flags, f, sizeof f);
@@ -1520,14 +1523,14 @@ static void mirror_create(PoolRec *r) {
                 (i + 1 == pool_index.n || pool_index.e[i + 1].lo >= pool_index.e[i].hi);
     plat_mutex_unlock_shared(&pool_lock);
     if (i < 0) return;   // finalized meanwhile
-    if (!alone) return refuse(r, MR_OVERLAP, "it overlaps another pool", 0);
+    if (!alone) return refuse(r, MR_OVERLAP, "it overlaps another pool");
     uint64_t r0 = r->import_lo >> SNAP_SHIFT, r1 = (r->import_hi - 1) >> SNAP_SHIFT;
-    if (r1 >= SNAP_REGIONS) return refuse(r, MR_UNTRACKED, "outside the write-watched address space", 0);
+    if (r1 >= SNAP_REGIONS) return refuse(r, MR_UNTRACKED, "outside the write-watched address space");
     uint64_t used, budget;
     int exact, host = vk_mem_vram(&used, &budget, &exact) && used + n + budget / 8 > budget;
     uint32_t host_types = 0;
     // A retry should not turn a temporary VRAM shortage into a permanent second host copy.
-    if (host && r->backoff) return refuse(r, MR_BUDGET, "still short of device memory", 1);
+    if (host && r->backoff) return refuse(r, MR_BUDGET, "still short of device memory");
     if (host) {
         for (uint32_t t = 0; t < c->mem_props.memoryTypeCount; t++)
             if (!(c->mem_props.memoryTypes[t].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) host_types |= 1u << t;
@@ -1535,7 +1538,7 @@ static void mirror_create(PoolRec *r) {
             char why[128];
             snprintf(why, sizeof why, "its %.1f MiB mirror does not fit the VRAM budget (%.0f of %.0f MiB in use)",
                      n / 1048576.0, used / 1048576.0, budget / 1048576.0);
-            return refuse(r, MR_BUDGET, why, 1);
+            return refuse(r, MR_BUDGET, why);
         }
     }
     plat_mutex_lock(&gen_lock);
@@ -1544,7 +1547,7 @@ static void mirror_create(PoolRec *r) {
     for (uint64_t k = r0; k <= r1; k++) untracked |= snap_untracked[k];
     r->mgen = gen_now;   // the whole-range copy below holds every write observed so far
     plat_mutex_unlock(&gen_lock);
-    if (untracked) return refuse(r, MR_UNTRACKED, "its range is not write-watched", 0);
+    if (untracked) return refuse(r, MR_UNTRACKED, "its range is not write-watched");
     VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = n, .usage = pool_usage(c),
                              .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
     VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
@@ -1556,7 +1559,9 @@ static void mirror_create(PoolRec *r) {
         char why[96];
         snprintf(why, sizeof why, "%s allocation of %.1f MiB failed (%d)", host ? "host" : "device-local",
                  n / 1048576.0, (int)res);
-        return refuse(r, MR_ALLOC, why, res == VK_ERROR_OUT_OF_DEVICE_MEMORY || res == VK_ERROR_OUT_OF_HOST_MEMORY);
+        refuse(r, MR_ALLOC, why);
+        if (res == VK_ERROR_OUT_OF_DEVICE_MEMORY || res == VK_ERROR_OUT_OF_HOST_MEMORY) retry_later(r);
+        return;
     }
     if (coverage_on) r->coverage = mirror_coverage_new(n);
     r->mhost = (uint8_t)host;
@@ -2777,9 +2782,8 @@ void vk_mem_use(VkMemSpan *sp, uint64_t bytes, int remainder) {
         // A transfer can write the imported buffer before its first binding. The prologue runs before
         // that transfer, and a CPU snapshot can also miss a write from a previous submission still in
         // flight. Keep using the import until the write completes, without waiting on the replay thread.
-        if (r->import_write && r->import_write > vk_sync_fence_done()) return;
-        if (r->mstate == MS_RETRY && !retry_due(r)) return;
-        mirror_create(r);
+        int pending = r->import_write && r->import_write > vk_sync_fence_done();
+        if (!pending && (r->mstate == MS_NONE || retry_due(r))) mirror_create(r);
     }
     if (r->mstate != MS_ON) return;
     if (r->acc_sub != msub) mirror_sync(r);
