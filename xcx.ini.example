@@ -342,8 +342,8 @@
 # shadow_vram = 0
 # The keys of this section and of [diagnostics] are for testing and troubleshooting, and take effect at the next start
 # (except tutorials in [diagnostics], which is live). The Advanced tab of the settings menu (F1) shows them except
-# shadow_vram, vma_block_mib, mem_reserve_mib, split_us, wb_fence_limit, state_log and tutorials (ap_first_us shows only
-# when async_preempt is 1, and mirror_cow only when replay_async = 1).
+# shadow_vram, vma_block_mib, mem_reserve_mib, mem_mirror_floor_mib, split_us, wb_fence_limit, state_log and tutorials
+# (ap_first_us shows only when async_preempt is 1, and mirror_cow only when replay_async = 1).
 
 # Scheduling.
 # A thread waiting for a virtual core interrupts the owner when it runs game code: 1 = on, 2 = priority inheritance
@@ -416,6 +416,15 @@
 # This can cause more hitches. It has no effect with vram_headroom off and does not cap game memory.
 # 0 disables the system check. Restart required.
 # mem_reserve_mib = 0
+
+# System memory to leave available when creating GPU buffer mirrors, in MiB (1 to 1048576).
+# If free RAM or commit cannot fit the larger of the pool and preferred block above this floor,
+# or the reading fails, the pool stays imported. This can slow draws on discrete GPUs.
+# With synchronous replay, submissions using those imports can wait for the GPU to protect CPU writes.
+# Ignored with asynchronous mirror copy-on-write. Does not evict mirrors or cap process memory.
+# 0 disables the check. No effect in import mode. Restart required.
+# mem_mirror_floor_mib = 0
+
 # A new texture created over a live texture's memory starts with that content instead of empty (when compatible and
 # GPU-written).
 # tex_alias = 1

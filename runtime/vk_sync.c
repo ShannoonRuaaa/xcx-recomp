@@ -398,7 +398,9 @@ uint64_t vk_sync_submit(const uint64_t *handles, int n) {
     plat_mutex_unlock(&st_lock);
     static unsigned subs;
     if (++subs % 4096 == 0) rec_stats_log();
+    int wait_import = n && vk_mem_floor_wait();
     plat_mutex_unlock(&sub_lock);
+    if (wait_import) vk_sync_fence_wait(fence, UINT64_MAX);
     return fence;
 }
 

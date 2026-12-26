@@ -241,6 +241,7 @@ void vk_mvprev_want(uint32_t index_mask);   // also keep these binding indices' 
 int vk_mvprev_find(int index, uint64_t addr, uint64_t size, uint64_t *prev, int *how);
 void vk_mvprev_frame(void);   // each present, beside vk_upscale_frame
 void vk_mem_mirror_begin(void);
+int vk_mem_floor_wait(void);
 // With async replay the game thread captures dirty pages or protects blocks at submit.
 // Replay selects the resulting snapshot by number (0 for none) and releases it after recording.
 uint32_t vk_mem_cow_submit(void);
