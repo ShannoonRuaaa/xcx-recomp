@@ -5,8 +5,8 @@ recompiled only when it, a header it includes or its flags change.
 
 On Linux the same steps make build/<version>/xcx with the clang, lld and ninja on PATH (or the clang and lld in --toolchain DIR/bin): the
 runtime's *_sdl.* and platform/linux.c take the place of its *_win.*, platform/win32.c and xcx.rc, the libraries are
-the system's (Vulkan, SDL3, Opus, libvpx, zstd; libstdc++ static), and the executable finds a libSDL3.so.0 beside it
-first (rpath $ORIGIN). docs/building.md lists the packages.
+the system's (Vulkan, SDL3, Opus, libvpx, zstd; libstdc++ static). Builds with --deps or --sysroot look for
+libSDL3.so.0 beside the executable first (rpath $ORIGIN). docs/building.md lists the packages.
 
     .venv\\Scripts\\python tools\\build_game.py                     # generated/upd -> build/upd/xcx.exe
     .venv\\Scripts\\python tools\\build_game.py --modules subsdk0   # one module (links if it has no calls into others)
@@ -310,9 +310,8 @@ if WIN:
     VMA_INCLUDE = UCRT.parent / 'include' / 'vma'   # vk_mem_alloc.h; MSYS2 package vulkan-memory-allocator
 else:
     # -no-pie: the lifted modules' function tables (hundreds of thousands of pointers) need no load-time relocation.
-    # $ORIGIN: a libSDL3.so.0 next to xcx comes before the system's (the release's portable folder).
     LINK_FLAGS = ['-fuse-ld=lld', '-no-pie', '-Wl,-z,noexecstack', '-Wl,-z,keep-text-section-prefix',
-                  "'-Wl,-rpath,$$ORIGIN'", '"-Wl,-Map=$builddir/xcx.map"']
+                  '"-Wl,-Map=$builddir/xcx.map"']
     LINK_LIBS = ['-lvulkan', '-lSDL3', '-lopus', '-lvpx', '-lzstd', '-l:libstdc++.a', '-lm', '-lpthread', '-ldl']
     VMA_INCLUDE = Path('/usr/include')   # vk_mem_alloc.h; Arch (AUR) vulkan-memory-allocator, Debian libvulkan-memory-allocator-dev
 # Without a system vk_mem_alloc.h, the header the Windows release pins (tools/make_release.py, VMA 3.4.0) is fetched once
@@ -1089,6 +1088,10 @@ def main():
         # the libSDL3.so.0 beside it
         for lib in ('opus', 'vpx', 'zstd'):
             LINK_LIBS[LINK_LIBS.index(f'-l{lib}')] = f'-l:lib{lib}.a'
+    if not WIN and (args.deps or args.sysroot):
+        # The portable game ships SDL beside xcx. A host build installed in that same folder needs the system SDL
+        # it linked against, even when the folder still holds the release's libSDL3.so.0.
+        LINK_FLAGS.append("'-Wl,-rpath,$$ORIGIN'")
     if args.sysroot and not WIN:
         # Every compile and the link: the game then needs no newer glibc than the sysroot's (the Steam Runtime's)
         sysroot = ['--target=x86_64-linux-gnu', f'--sysroot={cmd_path(args.sysroot.resolve())}']

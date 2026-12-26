@@ -254,7 +254,10 @@ Requirements:
 
 The steps are the Windows ones with POSIX paths: `.venv/bin/python` in place of `.venv\Scripts\python`, and `xcx` in
 place of `xcx.exe`. `build_game.py` takes clang, lld and Ninja from PATH (or the ones in `<dir>/bin` with
-`--toolchain <dir>`) and links against the system libraries, with `libstdc++` static and an `$ORIGIN` rpath;
+`--toolchain <dir>`) and links against the system libraries, with `libstdc++` static. A host build uses
+the system SDL3 even when installed in a game folder that has its own `libSDL3.so.0`. Builds with `--deps` or
+`--sysroot` keep the `$ORIGIN` rpath so the portable game finds the SDL3 beside it.
+
 `build_hactool.py` builds `hactool` with make. `tools/prepare_shaders.py` needs no shader list for XCX (the census is
 the seed); when `refs/MacNativeGames` is there, it reads that list at `origin/HEAD`, which must then be the pinned
 commit with its history (the list format changed later).
