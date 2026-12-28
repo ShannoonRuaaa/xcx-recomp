@@ -339,6 +339,9 @@
 # background, instead of waiting for Merge now in the Mods tab (docs/bdat-merge.md). Changes take effect at once.
 # Default: 0.
 # bdat_merge_auto = 0
+# The mods folder (absolute path). Default: mods beside xcx.exe. The XCX_MOD_DIR environment variable wins over
+# this. Read once, at the first mods lookup.
+# mod_dir =
 
 [performance]
 # Low memory (restart): smaller Vulkan blocks (16 MiB), upload blocks (4 MiB), a fixed 16 MiB budget for reloadable

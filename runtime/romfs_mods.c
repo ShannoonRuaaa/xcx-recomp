@@ -134,7 +134,7 @@ static int in_world = -1;                  // romfs_game_in_world: -1 not known 
 static int mods_root(void) {
     if (root_state) return root_state > 0;
     root_state = -1;
-    const char *configured = getenv("XCX_MOD_DIR");
+    const char *configured = cfg_get("XCX_MOD_DIR");   // the environment first, then xcx.ini, then mods beside xcx.exe
     if (configured && *configured) {
         if (strlen(configured) >= sizeof root - 64) return 0;
         strcpy(root, configured);
