@@ -253,8 +253,8 @@ static void discord_main(void *arg) {
         if (v != seen) {   // the settings changed (the menu writes them): pick the new ones up at once
             seen = v;
             char previous[APP_ID_CAP], old_image[IMAGE_KEY_CAP];
-            strcpy(previous, app_id);
-            strcpy(old_image, image);
+            snprintf(previous, sizeof previous, "%s", app_id);
+            snprintf(old_image, sizeof old_image, "%s", image);
             have_app = read_setting("XCX_DISCORD_APP_ID", app_id, sizeof app_id, valid_app_id);
             read_setting("XCX_DISCORD_IMAGE", image, sizeof image, valid_image_key);
             if (strcmp(previous, app_id)) {
