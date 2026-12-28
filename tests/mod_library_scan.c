@@ -337,8 +337,9 @@ void cfg_set(const char *name, const char *value) { (void)name; (void)value; }
 int cfg_save(void) { return 1; }
 
 const char *romfs_mount_name(void) { return "rom"; }
-// romfs_mods.c's diagnostics (XCX_TRACE=fs) call into the runtime; never on in this test.
-const char *cfg_get(const char *name) { (void)name; return NULL; }
+// romfs_mods.c's diagnostics (XCX_TRACE=fs) call into the runtime; never on in this test. The mods folder is
+// XCX_MOD_DIR from the environment, as mods_root reads it through cfg_get.
+const char *cfg_get(const char *name) { return getenv(name); }
 void fs_trace(const char *what, const char *path) { (void)what; (void)path; }
 const RtLoaded *ldr_module(int i) { (void)i; return NULL; }
 int ldr_count(void) { return 0; }
