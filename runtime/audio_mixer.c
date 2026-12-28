@@ -177,7 +177,11 @@ int audio_output_devices(char (*names)[AUDIO_DEVICE_NAME_MAX], int max) {
     SDL_AudioDeviceID *ids = SDL_GetAudioPlaybackDevices(&n);
     for (int i = 0; ids && i < n && k < max; i++) {
         const char *name = SDL_GetAudioDeviceName(ids[i]);
-        if (name && *name && strlen(name) < AUDIO_DEVICE_NAME_MAX) snprintf(names[k++], AUDIO_DEVICE_NAME_MAX, "%s", name);
+        if (device_is_default(name) || strlen(name) >= AUDIO_DEVICE_NAME_MAX) continue;
+        // The setting identifies a device by name. Repeating one traps the menu on its first occurrence.
+        int j = 0;
+        while (j < k && strcmp(names[j], name)) j++;
+        if (j == k) snprintf(names[k++], AUDIO_DEVICE_NAME_MAX, "%s", name);
     }
     SDL_free(ids);
     return k;
@@ -199,6 +203,11 @@ static void output_open(Mixer *m, int rate) {
     if (!found) rt_log("audio: XCX_AUDIO_DEVICE '%s' is not connected: the system default plays", want);
     SDL_AudioSpec spec = {SDL_AUDIO_F32, 2, rate};
     m->stream = SDL_OpenAudioDeviceStream(id, &spec, sdl_pull, m);
+    if (!m->stream && id != SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK) {
+        rt_log("audio: cannot open '%s' (%s), trying the default output", want, SDL_GetError());
+        id = SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
+        m->stream = SDL_OpenAudioDeviceStream(id, &spec, sdl_pull, m);
+    }
     if (!m->stream) {
         rt_log("audio: no output device (%s): mixing without sound", SDL_GetError());
         return;
