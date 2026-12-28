@@ -80,6 +80,13 @@ int main(void) {
           "the list keeps SDL's order and repeats");
     CHECK(audio_output_devices(names, 2) == 2 && !strcmp(names[1], "Headphones"), "the list stops at max");
 
+    CHECK(!device_switch_needed(1, 0, 1), "the worker stays on the device it plays on");
+    CHECK(device_switch_needed(1, 0, 2), "the worker moves to a different device");
+    CHECK(!device_switch_needed(1, 2, 2), "the worker does not retry a device that just failed to open");
+    CHECK(device_switch_needed(1, 2, 3), "the worker moves on when the list leads elsewhere");
+    CHECK(device_switch_needed(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, 0, 2),
+          "the worker moves off the system default to a chosen device");
+
     printf("Audio device pick: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

@@ -33,7 +33,7 @@ class AudioDevice(unittest.TestCase):
         end = source.index('static void output_open', start)
         prefix = source[start:end]
         for signature in ('static int device_is_default(', 'static SDL_AudioDeviceID device_pick(',
-                          'int audio_output_devices('):
+                          'static int device_switch_needed(', 'int audio_output_devices('):
             if prefix.count(signature) != 1:
                 raise RuntimeError('Complete production device pick missing')
         env = dict(os.environ)

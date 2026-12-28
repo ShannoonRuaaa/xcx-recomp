@@ -1195,7 +1195,7 @@ static void tab_game(float scale) {
 // The output device row: System default (XCX_AUDIO_DEVICE unset) and the playback devices SDL lists, by name. The list
 // is read again when the tab comes into view and once a second while it shows, so a device plugged in or out appears
 // without reopening the menu. A chosen device that is unplugged keeps its name as the value; the mixer plays on the
-// system default meanwhile (audio_mixer.c output_open). The row takes effect at the next start.
+// system default meanwhile (audio_mixer.c output_worker) and returns to it when it comes back.
 enum { MAX_AUDIO_DEVICES = 16 };
 static char g_audio_names[MAX_AUDIO_DEVICES][AUDIO_DEVICE_NAME_MAX];
 static int g_audio_n;
