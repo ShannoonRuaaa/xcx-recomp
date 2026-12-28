@@ -136,7 +136,7 @@ const char *cfg_value(const char *) { return "en"; }
 unsigned cfg_version(void) { return 1; }
 const char *ov_language(void) { return "en-US"; }
 const char *plat_ui_language(void) { return "en"; }
-int plat_font_path(const char *, char *, size_t) { return 0; }
+int plat_font_path(const char *, char *, size_t, int) { return 0; }
 int64_t plat_file_size(const char *) { return -1; }
 }
 // option_rows.cpp's section heading, as the Classic menu style draws it (the page's layout is what this checks)

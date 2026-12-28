@@ -2064,6 +2064,12 @@ const char *ui_text_in(const char *lang, UiTextId id) {
 
 const char *ui_text(UiTextId id) { return ui_text_in(ui_text_lang(ov_language()), id); }
 
+// Keep settings in the UI. Standalone tools also link the platform layer without the game configuration.
+int menu_font_path(const char *lang, char *out, size_t cap) {
+    const char *setting = cfg_value("XCX_MENU_FONT_FONTCONFIG");
+    return plat_font_path(lang, out, cap, !setting || strcmp(setting, "0") != 0);
+}
+
 // A menu can change while the game runs. Return only stable catalog pointers, never the
 // setting buffer or a temporary normalized tag. Keep the user's selection if a font is missing.
 static const char *resolve_menu_lang(void) {
@@ -2074,7 +2080,7 @@ static const char *resolve_menu_lang(void) {
     if (!row || !row->text[UI_MENU_TITLE]) return "en";
     if (!strcmp(tag.lang, "zh") || !strcmp(code, "ja") || !strcmp(code, "ko")) {
         char path[512];
-        if (!plat_font_path(code, path, sizeof path) || plat_file_size(path) <= 100) return "en";
+        if (!menu_font_path(code, path, sizeof path) || plat_file_size(path) <= 100) return "en";
     }
     return row->lang;
 }

@@ -18,7 +18,6 @@
 #include "platform/platform.h"
 
 // the rest of the game's one call into the platform file's exit path
-int cfg_bool(const char *name) { (void)name; return 0; }   // platform/linux.c font lookup
 void rt_mods_shutdown(void) {}
 
 static int failures, checks;

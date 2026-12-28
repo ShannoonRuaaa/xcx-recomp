@@ -28,6 +28,7 @@ extern "C" {
 #include "ov.h"
 #include "platform/platform.h"
 #include "spoils_list.h"
+#include "ui_text.h"
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 int rt_battle_spoils_on(void);
 void gfx_fit_rect(int cw, int ch, int dw, int dh, int out[4]);
@@ -108,7 +109,7 @@ static void names_font(ImFontAtlas *fa, float px, const void *latin, int latin_s
     const char *lang = !strncmp(code, "ko", 2) ? "ko" : strncmp(code, "zh", 2) ? "ja" : hans ? "zh-Hans" : "zh-Hant";
     char path[512];
     uint64_t size = 0;
-    uint8_t *data = plat_font_path(lang, path, sizeof path) ? (uint8_t *)plat_file_read(path, &size) : NULL;
+    uint8_t *data = menu_font_path(lang, path, sizeof path) ? (uint8_t *)plat_file_read(path, &size) : NULL;
     if (data && size > 100) {   // ImGui rejects font data this small
         ImFontConfig sc;
         sc.MergeMode = true;

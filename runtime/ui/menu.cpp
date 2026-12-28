@@ -448,7 +448,7 @@ static int fonts_up(float scale) {
         const char *code = kCjk[i].lang;
         char path[512];
         uint64_t size = 0;
-        if (!plat_font_path(code, path, sizeof path) || !(data[i] = plat_file_read(path, &size))) continue;
+        if (!menu_font_path(code, path, sizeof path) || !(data[i] = plat_file_read(path, &size))) continue;
         if (size <= 100) { free(data[i]); data[i] = NULL; continue; }
         merged++;
         ImFontGlyphRangesBuilder b;

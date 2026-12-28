@@ -11,7 +11,6 @@
 // another thread makes the merge of all of them ahead again and again ("ahead <made> of <asked>").
 #include "../runtime/bdat_merge_serve.c"
 
-int cfg_bool(const char *name) { (void)name; return 0; }   // platform/linux.c font lookup
 static uint8_t *ard, arh_file[32];
 static uint64_t ard_n;
 static char profile[1024], log_text[1 << 16];

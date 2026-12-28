@@ -1,6 +1,7 @@
 // Text the host shows the player (runtime/ui_text.c): one catalog, keyed by stable ids. The software keyboard reads it
 // in the game's language (ui_text); the menu and the performance overlay read it in the menu language (menu_text).
 #pragma once
+#include <stddef.h>
 
 typedef enum {
     // Software keyboard
@@ -533,6 +534,9 @@ const char *ui_text_in(const char *lang, UiTextId id);
 int ui_text_defined(const char *lang, UiTextId id);
 // The catalog language for a Switch language code ("en-GB" -> "en", "zh-CN" -> "zh-Hans", ...).
 const char *ui_text_lang(const char *switch_code);
+
+// Resolve the same system font for language detection, the menu and the spoils panel.
+int menu_font_path(const char *lang, char *out, size_t cap);
 
 // Menu text follows XCX_MENU_LANG live, or the system UI locale when unset.
 const char *menu_text(UiTextId id);

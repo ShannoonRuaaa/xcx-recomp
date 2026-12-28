@@ -7,16 +7,21 @@
 
 static const char *setting = "", *system_lang = "en-US";
 static unsigned version;
-static int font = 1;
+static int font = 1, lookup = 1, requested;
 
 unsigned cfg_version(void) { return version; }
 const char *cfg_value(const char *name) {
     if (!strcmp(name, "XCX_MENU_LANG")) return setting;
+    if (!strcmp(name, "XCX_MENU_FONT_FONTCONFIG")) return lookup ? "1" : "0";
     return "game";
 }
 const char *plat_ui_language(void) { return system_lang; }
 const char *ov_language(void) { return "de"; }
-int plat_font_path(const char *lang, char *out, size_t cap) { snprintf(out, cap, "%s", lang); return font; }
+int plat_font_path(const char *lang, char *out, size_t cap, int use_fc) {
+    requested = use_fc;
+    snprintf(out, cap, "%s", lang);
+    return font;
+}
 int64_t plat_file_size(const char *path) { return 1024; }
 const char *cfg_get(const char *name) { return NULL; }
 void rt_log(const char *fmt, ...) {}
@@ -51,6 +56,11 @@ int main(void) {
     check_lang("pt_BR.UTF-8", "pt");
     check_lang("unknown", "en");
     check_lang("ru", "en");   // a setting from before Russian was removed
+    check_lang("ja", "ja");
+    assert(requested);
+    lookup = 0;
+    check_lang("ja", "ja");
+    assert(!requested);
     font = 0;
     check_lang("zh-TW", "en");
     check_lang("ko", "en");
