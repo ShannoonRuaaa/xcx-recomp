@@ -13,8 +13,7 @@
 // re-reads the settings when cfg_version changes (a menu change reaches it within half a second), connects to the
 // first of Discord's discord-ipc-0..9 pipes that answers, and writes the activity again every 60 s: that write is
 // the keep-alive, and one that fails closes the connection and tries again 15 s later. Discord clears the status by
-// itself when the process ends and the pipe closes, so there is no shutdown path. Every answer frame is read and
-// discarded: unread, they would fill the pipe's buffer and block the client's writes.
+// itself when the process ends and the pipe closes, so there is no shutdown path. Each update waits for its reply.
 //
 // The protocol is the documented IPC one (discord-rpc's src/rpc_connection.h): a frame is <opcode u32 little
 // endian><length u32><length bytes of JSON>, with Handshake 0, Frame 1, Close 2, Ping 3 and Pong 4. The handshake
@@ -28,6 +27,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "folder_json.h"
 #include "host.h"
 #include "platform/platform.h"
 
@@ -152,6 +152,25 @@ static int read_frame(PlatIpc *p, uint32_t *op, char *buf, size_t cap, uint32_t 
     }
 }
 
+// Ready, command replies and errors all use OP_FRAME. Only a reply for our command and nonce confirms the update.
+static int read_reply(PlatIpc *p, const char *nonce) {
+    uint32_t op;
+    char answer[ANSWER_CAP];
+    if (read_frame(p, &op, answer, sizeof answer, 2000) != 1 || op != OP_FRAME) return 0;
+    FolderJson j = folder_json(answer, strlen(answer));
+    char key[32], cmd[32] = "", evt[32] = "", id[32] = "";
+    for (folder_json_open(&j, '{'); folder_json_member(&j, key, sizeof key);) {
+        if (!strcmp(key, "cmd")) folder_json_string(&j, cmd, sizeof cmd);
+        else if (!strcmp(key, "evt") && folder_json_peek(&j) != 'n') {
+            if (!folder_json_string(&j, evt, sizeof evt)) return 0;
+        } else if (!strcmp(key, "nonce")) folder_json_string(&j, id, sizeof id);
+        else folder_json_skip(&j);
+    }
+    if (!folder_json_end(&j)) return 0;
+    if (!nonce) return !strcmp(cmd, "DISPATCH") && !strcmp(evt, "READY");
+    return !*evt && !strcmp(cmd, "SET_ACTIVITY") && !strcmp(id, nonce);
+}
+
 // The first of Discord's pipes that completes a handshake. NULL when no client is running or none answered in time;
 // the caller tries again later.
 static PlatIpc *connect_client(const char *app_id) {
@@ -179,9 +198,7 @@ static PlatIpc *connect_client(const char *app_id) {
             plat_ipc_close(p);
             continue;
         }
-        uint32_t op = 0;
-        char answer[ANSWER_CAP];
-        if (read_frame(p, &op, answer, sizeof answer, 2000) == 1 && op == OP_FRAME) return p;   // the Ready event
+        if (read_reply(p, NULL)) return p;
         plat_ipc_close(p);   // this pipe answered but not with a Ready frame in 2 s: the next may belong to a client
     }
     return NULL;
@@ -195,11 +212,11 @@ static uint32_t next_nonce(void) {
 // The activity as one SET_ACTIVITY frame: the game and port versions as the details line ("Game 2.0.0 · Recomp
 // 0.3.7": the port version without its +commit suffix, the art's hover text keeps the full one; the dot goes as a
 // JSON escape), the process's start as the timestamp Discord counts the elapsed time from, and the application's
-// art asset when one is set. 1 when the client answered or no answer bytes arrived before the 2 s deadline (the
-// next drain can take a later whole frame), 0 when the connection broke or a partial answer timed out and lost its
-// frame boundary.
+// art asset when one is set. Returns 1 once the client acknowledges this request.
 static int send_activity(PlatIpc *p, const char *image) {
-    char json[768];
+    char json[768], nonce[16];
+    unsigned request = next_nonce();
+    snprintf(nonce, sizeof nonce, "%u", request);
     uint64_t start = (plat_unix_time_ns() - plat_process_uptime_ns()) / 1000000000ull;
     int port_len = (int)strcspn(rt_port_version, "+");
     if (*image) {
@@ -207,19 +224,17 @@ static int send_activity(PlatIpc *p, const char *image) {
                  "{\"cmd\":\"SET_ACTIVITY\",\"nonce\":\"%u\",\"args\":{\"pid\":%lu,\"activity\":{\"details\":\"Game "
                  "%s \\u00b7 Recomp %.*s\",\"timestamps\":{\"start\":%llu},\"assets\":{\"large_image\":\"%s\","
                  "\"large_text\":\"XCX Recomp %s\"}}}}",
-                 next_nonce(), (unsigned long)plat_process_id(), rt_game_name, port_len, rt_port_version,
+                 request, (unsigned long)plat_process_id(), rt_game_name, port_len, rt_port_version,
                  (unsigned long long)start, image, rt_port_version);
     } else {
         snprintf(json, sizeof json,
                  "{\"cmd\":\"SET_ACTIVITY\",\"nonce\":\"%u\",\"args\":{\"pid\":%lu,\"activity\":{\"details\":\"Game "
                  "%s \\u00b7 Recomp %.*s\",\"timestamps\":{\"start\":%llu}}}}",
-                 next_nonce(), (unsigned long)plat_process_id(), rt_game_name, port_len, rt_port_version,
+                 request, (unsigned long)plat_process_id(), rt_game_name, port_len, rt_port_version,
                  (unsigned long long)start);
     }
     if (!write_frame(p, OP_FRAME, json)) return 0;
-    uint32_t op = 0;
-    char answer[ANSWER_CAP];
-    return read_frame(p, &op, answer, sizeof answer, 2000) >= 0;
+    return read_reply(p, nonce);
 }
 
 // ---- the presence thread
@@ -237,11 +252,17 @@ static void discord_main(void *arg) {
         unsigned v = cfg_version();
         if (v != seen) {   // the settings changed (the menu writes them): pick the new ones up at once
             seen = v;
+            char previous[APP_ID_CAP], old_image[IMAGE_KEY_CAP];
+            strcpy(previous, app_id);
+            strcpy(old_image, image);
             have_app = read_setting("XCX_DISCORD_APP_ID", app_id, sizeof app_id, valid_app_id);
             read_setting("XCX_DISCORD_IMAGE", image, sizeof image, valid_image_key);
-            if (ipc) plat_ipc_close(ipc), ipc = NULL;   // the new app id needs a new handshake; the image is resent
-            said_no_client = 0;
-            said_no_app = 0;
+            if (strcmp(previous, app_id)) {
+                if (ipc) plat_ipc_close(ipc), ipc = NULL;
+                retry_at = 0;
+                said_no_client = said_no_app = 0;
+            }
+            if (strcmp(old_image, image)) send_at = 0;
         }
         if (!cfg_bool("XCX_DISCORD_RPC")) {
             if (ipc) plat_ipc_close(ipc), ipc = NULL;
@@ -269,10 +290,12 @@ static void discord_main(void *arg) {
             }
         }
         if (ipc && plat_now_ms() >= send_at) {
+            // The player may have disabled presence or changed the app while the handshake was pending.
+            if (cfg_version() != seen || !cfg_bool("XCX_DISCORD_RPC")) continue;
             if (send_activity(ipc, image)) {
                 send_at = plat_now_ms() + 60000;
             } else {
-                rt_log("discord: the connection broke; reconnecting");
+                rt_log("discord: activity was not confirmed; reconnecting");
                 plat_ipc_close(ipc);
                 ipc = NULL;
                 retry_at = plat_now_ms() + 15000;
@@ -304,8 +327,10 @@ int probe_discord(void) {
     }
     fprintf(stderr, "discord: connected (app %s)\n", app_id);
     CHECK(send_activity(p, image), "SET_ACTIVITY written and answered");
-    fprintf(stderr, "discord: activity set; the status shows it for ten seconds, then the connection closes\n");
-    plat_sleep_ms(10000);
+    if (!fails) {
+        fprintf(stderr, "discord: activity set; the connection closes in ten seconds\n");
+        plat_sleep_ms(10000);
+    }
     plat_ipc_close(p);
     fprintf(stderr, "discord: probe %s\n", fails ? "FAILED" : "passed");
     return fails != 0;

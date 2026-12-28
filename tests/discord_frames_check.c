@@ -184,7 +184,23 @@ static void check_read_setting(void) {
           "an asset key with spaces or punctuation is refused");
 }
 
+static void check_replies(void) {
+    PlatIpc p = {.chunk = 3};
+    append_frame(&p, OP_FRAME, "{\"cmd\":\"DISPATCH\",\"evt\":\"ERROR\"}");
+    append_frame(&p, OP_FRAME, "{\"cmd\":\"DISPATCH\",\"evt\":\"READY\",\"data\":{\"v\":1}}");
+    append_frame(&p, OP_FRAME, "{\"cmd\":\"SET_ACTIVITY\",\"nonce\":\"7\",\"evt\":\"ERROR\"}");
+    append_frame(&p, OP_FRAME, "{\"cmd\":\"SET_ACTIVITY\",\"nonce\":\"6\"}");
+    append_frame(&p, OP_FRAME, "{\"evt\":null,\"cmd\":\"SET_ACTIVITY\",\"nonce\":\"7\"}");
+    CHECK(!read_reply(&p, NULL), "a rejected handshake is not Ready");
+    CHECK(read_reply(&p, NULL), "Ready with nested data");
+    CHECK(!read_reply(&p, "7"), "a command error does not confirm the activity");
+    CHECK(!read_reply(&p, "7"), "a stale reply does not confirm the activity");
+    CHECK(read_reply(&p, "7"), "the matching reply confirms the activity");
+    CHECK(!read_reply(&p, "8"), "silence does not confirm the activity");
+}
+
 int main(void) {
+    check_replies();
     check_fragmented_payload();
     check_fragmented_ping();
     check_oversized_frame();

@@ -46,7 +46,8 @@ class DiscordFrames(unittest.TestCase):
             exe = folder / ('check.exe' if os.name == 'nt' else 'check')
             subprocess.run([cc, '-O2', '-std=gnu11', '-Wall', '-Wno-unused-function', '-ffunction-sections',
                             '-fdata-sections', '-Wl,--gc-sections', '-I', str(ROOT / 'runtime'),
-                            '-I', str(folder), str(ROOT / 'tests' / 'discord_frames_check.c'), '-o', str(exe)],
+                            '-I', str(folder), str(ROOT / 'tests' / 'discord_frames_check.c'),
+                            str(ROOT / 'runtime' / 'folder_json.c'), '-o', str(exe)],
                            check=True, env=env, cwd=ROOT)
             r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30, env=env)
             print(r.stdout.strip().splitlines()[-1] if r.stdout.strip() else '')
