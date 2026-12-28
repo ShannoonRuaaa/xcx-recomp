@@ -777,4 +777,6 @@ static const char *const text_ja[UI_TEXT_COUNT] = {
     [UI_UPD_CARD_READY] = "XCX Recomp %s の準備ができました",
     [UI_UPD_CARD_READY_LINE] = "終了時に数秒で切り替わります",
     [UI_UPD_CARD_READY_PRESS] = "%s で今すぐアップデート",
+    [UI_MENU_DISCORD_RPC] = "Discord Rich Presence",
+    [UI_MENU_DISCORD_RPC_DESC] = "ゲームの実行中、Discord のステータスにプレイ時間付きで \"XCX Recomp をプレイ中\" と表示します。XCX Recomp には独自の Discord アプリケーションがありません。xcx.ini の discord_app_id と discord_image で登録したアプリケーションを指定します。",
 };

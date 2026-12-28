@@ -141,6 +141,7 @@ TESTS = [
     (['tests/party_slots_test.py', '-v'], BOTH, [], 'party entries held by a co-op add-on'),
     (['tests/plan_log_test.py', '-v'], BOTH, [], "the test plan's log: condition: lines written after the wait began, on made-up log lines"),
     (['tests/screenshot_test.py', '-v'], BOTH, [], "the F12 screenshot's PNG file: its pixels, its name and what a failed one reports"),
+    (['tests/discord_frames_check.py', '-v'], BOTH, [], "the Discord Rich Presence frame reader (runtime/discord_rpc.c) with in-memory IPC, no client"),
     (['tests/binds_reset_test.py', '-v'], BOTH, [], "the Controls tab's resets: the keys or the controller's buttons, never both"),
     (['tests/menu_nav_test.py', '-v'], BOTH, [], "the F1 menu's keyboard after a button of the controller (needs clang)"),
     (['tests/controls_pages_test.py', '-v'], BOTH, [], "the Controls tab's rows: each one's page is known where the cursor is sent to a row"),

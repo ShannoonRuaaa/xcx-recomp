@@ -18,6 +18,7 @@ typedef enum {
     UI_MENU_TAB_ADVANCED,
     UI_MENU_CONTINUE, UI_MENU_QUIT,
     UI_MENU_STYLE, UI_MENU_STYLE_DESC, UI_MENU_STYLE_GAME, UI_MENU_STYLE_CLASSIC,   // Menu style (Game tab)
+    UI_MENU_DISCORD_RPC, UI_MENU_DISCORD_RPC_DESC,   // Discord Rich Presence (Game tab, discord_rpc.c)
     UI_MENU_HINT_CHANGE, UI_MENU_HINT_BACK, UI_MENU_HINT_TABS,   // the F1 menu's button hints, after the game's
     UI_QUIT_CONFIRM, UI_QUIT_YES, UI_QUIT_NO,   // the Quit Game prompt (L+R+ZL+ZR held)
     // the prompt that asks which controller plays on which half of a split screen

@@ -154,6 +154,14 @@
 # patches (not restore-only blocks) stay active. Regular selections are kept for next time; "until restart" (session)
 # cheats are dropped at startup. Takes effect at once.
 # cheats = 0
+# Discord Rich Presence (the Game tab's Discord row): 1 (default 0) shows "Playing XCX Recomp" with the elapsed
+# time in the player's Discord status, through the local IPC of a running Discord client. XCX Recomp has no
+# Discord application of its own, so discord_app_id names the application a player registered at
+# discord.com/developers (a snowflake, digits only) and discord_image the key of its uploaded art asset; without an
+# app id nothing connects. Takes effect at once.
+# discord_rpc = 0
+# discord_app_id =
+# discord_image =
 # Language: locale takes a BCP 47 tag such as de-DE; lang takes an exact Switch language code (en-US, ja, zh-Hant, ...)
 # and overrides locale (putting a regional tag such as de-DE in lang aborts startup). Unset follows the system locale
 # (Windows or Linux). The game cannot start in Russian: ru, from either key or the system locale, plays in English

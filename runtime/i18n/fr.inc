@@ -730,4 +730,6 @@ static const char *const text_fr[UI_TEXT_COUNT] = {
     [UI_CREATOR_FORWARD] = "Arrière / Avant",
     [UI_CREATOR_TILT] = "Inclinaison",
     [UI_CREATOR_RESET] = "Réinitialiser",
+    [UI_MENU_DISCORD_RPC] = "Discord Rich Presence",
+    [UI_MENU_DISCORD_RPC_DESC] = "Affiche \"Joue à XCX Recomp\" avec le temps de jeu dans votre statut Discord pendant que le jeu tourne. XCX Recomp n'a pas d'application Discord propre : discord_app_id et discord_image dans xcx.ini désignent l'application que vous avez enregistrée.",
 };

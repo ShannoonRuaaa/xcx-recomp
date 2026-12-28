@@ -777,4 +777,6 @@ static const char *const text_zh_hant[UI_TEXT_COUNT] = {
     [UI_CREATOR_FORWARD] = "前後",
     [UI_CREATOR_TILT] = "傾斜",
     [UI_CREATOR_RESET] = "重設",
+    [UI_MENU_DISCORD_RPC] = "Discord Rich Presence",
+    [UI_MENU_DISCORD_RPC_DESC] = "遊戲執行時，在 Discord 狀態中顯示「正在玩 XCX Recomp」及遊戲時間。XCX Recomp 沒有自己的 Discord 應用程式：xcx.ini 中的 discord_app_id 與 discord_image 指定你註冊的應用程式。",
 };

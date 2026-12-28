@@ -1092,9 +1092,9 @@ static void tab_graphics(float scale) {
     opt_end();
 }
 
-// Game: Menu style (this menu's look), Cheats, the text languages (the game's and this menu's; the voices are on the
-// Sound tab), the in-game clock's Day and night rows, Battle (Battle results, Battle spoils), and the Online group
-// (simulated online).
+// Game: Menu style (this menu's look), Cheats, Discord Rich Presence, the text languages (the game's and this
+// menu's; the voices are on the Sound tab), the in-game clock's Day and night rows, Battle (Battle results, Battle
+// spoils), and the Online group (simulated online).
 static void tab_game(float scale) {
     opt_begin("##game", scale);
     static const char *const style_values[] = {"game", "classic"};   // this menu's look (ui/menu_look.h)
@@ -1102,6 +1102,7 @@ static void tab_game(float scale) {
     opt_choice_list("XCX_MENU_STYLE", UI_MENU_STYLE, style_values, style_names, sizeof style_values / sizeof *style_values,
                     UI_MENU_STYLE_DESC);
     opt_toggle("XCX_CHEATS", UI_MENU_CHEATS, UI_MENU_CHEATS_DESC);
+    opt_toggle("XCX_DISCORD_RPC", UI_MENU_DISCORD_RPC, UI_MENU_DISCORD_RPC_DESC);
     opt_group(UI_MENU_LANG_GROUP);
     row_game_lang();
     static const UiTextId langs[] = {UI_MENU_MENU_LANG_AUTO, UI_MENU_LANGNAME_EN,

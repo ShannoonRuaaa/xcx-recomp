@@ -777,4 +777,6 @@ static const char *const text_ko[UI_TEXT_COUNT] = {
     [UI_CREATOR_FORWARD] = "앞뒤",
     [UI_CREATOR_TILT] = "기울기",
     [UI_CREATOR_RESET] = "초기화",
+    [UI_MENU_DISCORD_RPC] = "Discord Rich Presence",
+    [UI_MENU_DISCORD_RPC_DESC] = "게임이 실행되는 동안 Discord 상태에 플레이 시간과 함께 \"XCX Recomp 플레이 중\"을 표시합니다. XCX Recomp에는 자체 Discord 애플리케이션이 없으므로, xcx.ini의 discord_app_id와 discord_image로 등록한 애플리케이션을 지정합니다.",
 };

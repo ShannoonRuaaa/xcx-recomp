@@ -64,6 +64,10 @@ MacNativeGames cannot run on x86-64 as is: its CPU path executes ARM64 code nati
 - Settings and menu: every key with its default is in one table (`cfg.c`), collected from one row file per area or
   feature (`runtime/cfg_rows/`, its README; `tools/cfg_rows.py` writes the list of them the build includes), read from `xcx.ini` and `XCX_*` variables and written back when the in-game menu changes it. The menu and the performance overlay are Dear ImGui,
   drawn into the swapchain image (`runtime/ui/`); their text is in `ui_text.c` and `runtime/i18n/`.
+- Discord Rich Presence (`discord_rpc.c`, after TotK Recomp's; [discord.md](discord.md)). A host thread speaks the
+  documented IPC protocol over `plat_ipc_*` to the first `discord-ipc-0..9` pipe that answers, sending the game and
+  port versions and the process's start, every 60 s. Off by default and inert without a player-registered
+  application id (`XCX_DISCORD_APP_ID`); the frame reader is checked by `tests/discord_frames_check.py`.
 - OS calls the host makes go through `runtime/platform/` (`platform.h`, `win32.c`), so a Linux or macOS host adds one file instead of touching the rest. The split is not finished: `tools/check_platform.py` lists the Win32 uses left in the other files.
 
 #### Threads and cores
