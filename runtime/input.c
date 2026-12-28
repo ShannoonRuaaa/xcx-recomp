@@ -1114,9 +1114,10 @@ static int sensors_ready(void) {
     // decides whether motion_feed subtracts it, so turning it on mid-run applies the saved bias.
     motion_bias_reset(motion_global());
     const char *saved = cfg_get("XCX_GYRO_BIAS_PAD");
-    if (saved && !strcmp(saved, SDL_GetGamepadName(pad))) {
+    const char *name = SDL_GetGamepadName(pad);
+    if (saved && *saved && name && !strcmp(saved, name)) {
         motion_bias_load(motion_global());
-        rt_log("input: gyro bias loaded from xcx.ini for %s", SDL_GetGamepadName(pad));
+        rt_log("input: gyro bias loaded from xcx.ini for %s", name);
     }
     // Nothing drains the SDL event queue: no event per sample (the data still updates, SDL_SendJoystickSensor)
     SDL_SetEventEnabled(SDL_EVENT_GAMEPAD_SENSOR_UPDATE, false);
@@ -1132,8 +1133,8 @@ static int sensors_ready(void) {
 }
 
 int input_motion_enabled(void) {
-    static int on = -1;
-    static unsigned seen;
+    static _Thread_local int on = -1;
+    static _Thread_local unsigned seen;
     unsigned v = cfg_version();
     if (on < 0 || v != seen) {
         seen = v;
@@ -1202,7 +1203,13 @@ int input_motion_calibrate(void) {
         plat_mutex_unlock(&lock);
         return 0;
     }
-    snprintf(calib_pad_name, sizeof calib_pad_name, "%s", SDL_GetGamepadName(pad));
+    const char *name = SDL_GetGamepadName(pad);
+    if (!name || !*name || strlen(name) >= sizeof calib_pad_name) {
+        rt_log("input: cannot identify the controller for a saved gyro calibration");
+        plat_mutex_unlock(&lock);
+        return 0;
+    }
+    snprintf(calib_pad_name, sizeof calib_pad_name, "%s", name);
     motion_calibrate_start(motion_global(), calib_pad_name, kern_now_ns());
     rt_log("input: gyro calibration started on %s", calib_pad_name);
     plat_mutex_unlock(&lock);
