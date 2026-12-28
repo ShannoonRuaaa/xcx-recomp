@@ -7,6 +7,7 @@
 #include "mod_internal.h"
 #include "mod_rules.h"
 #include "mod_state.h"
+#include "mod_tutorials.h"
 #include "romfs_mods.h"
 #include "platform/platform.h"
 #include "test_hooks.h"
@@ -84,6 +85,7 @@ void mod_game_answers_drop(const char *owner) { mod_rules_script_drop(owner); }
 int mod_game_flag(const char *owner, const char *name, uint32_t value) { return mod_action_flag(owner, name, value); }
 int mod_game_give(const char *owner, uint32_t type, uint32_t id, uint32_t count) { return mod_action_item(owner, type, id, count); }
 int mod_game_toast(const char *owner, const char *text) { return mod_action_toast(owner, text); }
+int mod_game_tutorial(const char *owner) { return mod_tutorials_ask(owner); }
 
 int mod_game_there(const char *owner) {
     char why[ROMFS_MOD_WHY];

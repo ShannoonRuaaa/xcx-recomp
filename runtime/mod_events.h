@@ -17,7 +17,8 @@ extern "C" {
 typedef enum {
     MOD_EV_ENEMY_DEFEATED = 1,   // "enemy.defeated": a[0] = the enemy's CHR_EnList row (row), a[1] = its family (the
                                  // play statistic id 512-1023 the game counts it under; 0: none) (family), a[2] = its
-                                 // kind: the family, or 0x10000 + the row without one (kind). The game thread, at the
+                                 // kind: the family, or 0x10000 + the row without one (kind), a[3] = 1, or 0 for a
+                                 // defeat the game doesn't count for this player in a session (own). The game thread, at the
                                  // game's own defeat report (recomp/field.py; the family from game_watch.c), every defeat the squad tasks hear of.
     MOD_EV_SAVE_LOADED,          // "save.loaded": a[0] = mod_state_save_loads() for it. The present thread, once the world is
                                  // up with that save's mod state (a New Game counts as a load).
@@ -31,6 +32,9 @@ typedef enum {
                                  // a[0] = the zone, a[1] = the zone it started in
     MOD_EV_CITY_ENTERED,         // "city.entered": the party came into New LA from the field (on foot, by Skell, flying):
                                  // a[0] = the district, a[1] = the zone before
+    MOD_EV_CHEST_DROPPED,        // "chest.dropped": a defeated enemy leaves a chest: a[0] = the enemy's CHR_EnList row (row),
+                                 // a[1] = its rank, 1 gold, 2 silver, 3 bronze (rank). The game thread, as the game rolls the
+                                 // chest (recomp/field.py), after that enemy's defeat; an enemy can leave several, one event each
     MOD_EV_KINDS
 } ModEventKind;
 
@@ -46,7 +50,7 @@ typedef void (*ModEventFn)(const ModEvent *e, void *user);
 
 const char *mod_event_name(uint32_t kind);   // "enemy.defeated"; NULL for an unknown kind
 int mod_event_kind(const char *name);        // the kind of a name; 0 for an unknown one
-// The name of an event's field i, at a[i] ("row", "family", "kind"; "zone", "from"); NULL past its last field.
+// The name of an event's field i, at a[i] ("row", "family", "kind", "own"; "zone", "from"; "row", "rank"); NULL past its last field.
 const char *mod_event_field(uint32_t kind, int i);
 // Adds a listener for one kind; call it at start-up, before the world loads (a later one works but may miss events).
 // 1 when added; 0 for an unknown kind or with MOD_EV_LISTENERS already there.

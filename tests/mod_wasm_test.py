@@ -66,7 +66,7 @@ class ModWasm(unittest.TestCase):
         core = [p for p in lua.glob('*.c') if p.name not in ('lua.c', 'luac.c', 'linit.c') and (not p.name.endswith('lib.c') or p.name in libs)]
         R = ROOT / 'runtime'
         cls.exe = cls.root / 'check.exe'
-        names = ('mod_package', 'mod_wasm', 'wasm_lib', 'wasm_key', 'wasm_kit', 'mod_page', 'mod_menu', 'mod_native_ui', 'mod_provider', 'mod_provider_platform', 'sha256',
+        names = ('mod_package', 'mod_wasm', 'mod_store', 'wasm_lib', 'wasm_key', 'wasm_kit', 'mod_page', 'mod_menu', 'mod_native_ui', 'mod_provider', 'mod_provider_platform', 'sha256',
                  'mod_settings', 'platform/common', 'platform/win32' if WIN else 'platform/linux')
         env = dict(os.environ, PATH=str(Path(CC).parent) + os.pathsep + os.environ['PATH'])
         wasm2c = os.environ.get('XCX_WASM2C') or build_wasm2c.build(Path(CC).with_name('clang++' + build_wasm2c.EXE), cls.root / ('wasm2c' + build_wasm2c.EXE))
@@ -85,6 +85,7 @@ class ModWasm(unittest.TestCase):
                     'show': pool.submit(built, 'show', (), HERE / 'show.c'),
                     'show-stops': pool.submit(built, 'show-stops', ('-DSTOPS',), HERE / 'show.c'),
                     'counter': pool.submit(built, 'counter', (), ROOT / 'examples' / 'mods' / 'draw-counter' / 'main.c'),
+                    'zone-tally': pool.submit(built, 'zone-tally', (), ROOT / 'examples' / 'mods' / 'zone-tally' / 'main.c'),
                     'same-kind': pool.submit(built, 'same-kind', (), ROOT / 'examples' / 'mods' / 'same-kind' / 'main.c'),
                     'tally': pool.submit(built, 'tally', (), ROOT / 'examples' / 'mods' / 'tally-c' / 'main.c')}
             made |= {f'bad{k}': pool.submit(built, f'bad{k}', (f'-DBAD={k}',)) for k in range(7)}
@@ -192,6 +193,36 @@ class ModWasm(unittest.TestCase):
         self.assertEqual((code, stay, [bytes(s.text[:s.len]) for s in shapes]), (0, 1, [b'', b'{label}', b'12345']))
         self.assertLess(api.steps_of(L.DRAWS), 1000)
 
+    def test_the_example_that_keeps_and_shares(self):
+        """Its script counts by zone in the store and shares what the box shows; with a load every now and then, and beside another mod."""
+        self.add('zone-tally', 'zone-tally')
+        self.add('calls-c', 'calls')
+        out = self.run_mods(20000, SWITCHES='3')
+        self.assertNotIn(' error ', out)
+        held = {k: int(v) for who, k, v in re.findall(r'^held: (\S+) store/(\S+) (\d+)$', out, re.M) if who == 'zone-tally'}
+        everything = held.pop('all')
+        self.assertAlmostEqual(everything, 0.8 * 20600, delta=300)   # every defeat: 8 of 10 events, of 20,000 and the 3 x 200 between the switches
+        self.assertLess(sum(held.values()), everything)   # after a load the zone comes with an event of its own
+        self.assertEqual(set(held), {f'zone/{1500 + k}' for k in range(7)})
+        self.assertGreater(min(held.values()), 100)
+        self.assertRegex(out, rf'tally: 0 8 \d+ {everything}\b')   # what its script shared last
+        self.assertRegex(out, r'tally: 1 0 0 0')   # its script is gone, and what it shared
+        api, size, asked = self.library('zone-tally'), 8, []
+
+        def keep(mod, ask, got):
+            k = ask.contents
+            asked.append((mod, k.what, k.side, ctypes.string_at(k.name, k.len), k.n))
+            ctypes.memmove(k.to, struct.pack('<II', 12, 345), size)
+            got[0] = size
+        keep = L.KEEP(keep)
+        api.keep_host(L.DRAWS, keep, 5)
+        self.assertEqual(api.start_side(L.DRAWS, 1000000), 0)
+        code, stay, shapes = self.draw(api)
+        self.assertEqual((code, stay, [bytes(s.text[:s.len]) for s in shapes]), (0, 1, [b'', b'Beaten here', b'12', b'In all', b'345']))
+        self.assertEqual(asked, [(5, L.SHARED, L.DRAWS, b'tally', 8)])
+        size = 0
+        self.assertEqual(self.draw(api)[:2], (0, 0))
+
     def test_the_example_with_a_target(self):
         api = self.library('same-kind')
         self.assertEqual((api.start_side(L.DRAWS, 1000000), self.draw(api, row=1, family=600)), (0, (0, 0, [])))
@@ -213,7 +244,7 @@ class ModWasm(unittest.TestCase):
         lua = set(re.findall(r'"host\.([\w.]+)"', (ROOT / 'runtime' / 'mod_runtime.c').read_text(encoding='utf-8')))
         alone = {'started', 'answer.set', 'api', 'id', 'limits', 'settings.register', 'settings.get', 'provider.status', 'provider.submit', 'ui.status', 'ui.enable', 'menu.register',
                  'native_ui.report', 'native_ui.details_status', 'native_ui.toast', 'online.register_addon'}
-        self.assertEqual({x.replace('.', '_') for x in lua - alone}, {c['name'] for c in listed['calls'] if not c['say'].startswith('draw:')} - {'show', 'limit', 'setting', 'event_get'})
+        self.assertEqual({x.replace('.', '_') for x in lua - alone}, {c['name'] for c in listed['calls'] if not c['say'].startswith(('draw', 'screen:'))} - {'show', 'limit', 'setting', 'event_get', 'store_get', 'store_set', 'share', 'shared'})
 
     def test_author_mode(self):
         self.three()
@@ -250,7 +281,7 @@ class ModWasm(unittest.TestCase):
                 self.assertEqual(out.count('before the game has started'), 1 if early else 0)
                 self.assertEqual(out.count('asks for "no such", which its mod.json does not have'), 1)
                 self.assertNotIn('nor this', out)   # said once a mod
-                self.assertTrue(self.did['early'].startswith('1 calls' if early else '8 calls'), self.did)
+                self.assertTrue(self.did['early'].startswith('1 calls' if early else '10 calls'), self.did)
 
     def test_lua_mods_share_among_themselves(self):
         """What two Lua mods that ask for too much get is the same with WebAssembly mods beside them."""

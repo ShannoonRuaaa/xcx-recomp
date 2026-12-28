@@ -14,7 +14,7 @@
 // only with their agreement.
 
 CREDIT_COLLABORATOR("jmars125", "Started XCX Recomp and leads it: the recompiler and the Vulkan renderer, DLSS and the "
-                    "upscalers, HDR, ultrawide, XCX Setup (installs from NSP, NSZ or a game folder, updates, Play), "
+                    "upscalers, HDR, ultrawide, XCX Setup (install, updates, Play), "
                     "the mod manager and the mods library, loose game-file mods, code cheats, crash and bug reports, and "
                     "most of the original settings")
 CREDIT_COLLABORATOR("TechnoOerba", "Mods that work together: Nexus Mods installs, mods merged at run time (data "

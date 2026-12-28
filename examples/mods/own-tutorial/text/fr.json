@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "texts": {
+    "title": "Le tutoriel d'un mod",
+    "page.1": "Un mod peut s'expliquer dans cette fenêtre,\navec ses propres images et pages.",
+    "page.2": "Elle s'ouvre une fois par sauvegarde et se relit\ndans les conseils tant que le mod est actif."
+  }
+}

@@ -155,8 +155,8 @@ what is in `mods/`:
   cheat that changes code is built in at the next Setup run, like any cheat file put in `mods/`), its `minimap/`
   tiles for the field minimap and `mapscreen/` tiles for the map screen ([regions.md](regions.md), "The minimap's
   picture"), its `collectopedia/` pictures for its collectibles
-  ([collectopedia-pictures.md](collectopedia-pictures.md)), and the `text/`, `tutorial/` and `art/` of a feature whose
-  code is part of XCX Recomp ([mod-folders.md](mod-folders.md)). The names match in any case and are installed as the game
+  ([collectopedia-pictures.md](collectopedia-pictures.md)), and the `text/` and `tutorial/` of its
+  [tutorial](tutorials.md#from-any-mod), with `art/` also those of a feature whose code is part of XCX Recomp ([mod-folders.md](mod-folders.md)). The names match in any case and are installed as the game
   spells them. An archive with two `romfs/` folders has no one folder of the mod, so nothing is taken from beside them.
   The game's F1 Mods tab does the same for the zips it installs. Releases up to 0.1.23, Setup and game alike, unpack
   only `romfs/`, so a mod installed with them loses these files; the library's lists do not tell such zips apart. The
@@ -209,7 +209,7 @@ what is in `mods/`:
   same for the liblzma files in `deps/xz/`, and `tools/libarchive_units.py` lists what the game's own archive reader is
   built from (both libraries).
 - An archive with one `mod.json` and no game files (a mod of settings or rules) goes to `mods/<id>/` as it is. Texts and
-  pictures beside it are left out. A `mod.json` that names a script or a module that draws stops the install. With anything else beside it the
+  pictures beside it are left out. A `mod.json` that names a script, a module that draws or a page stops the install. With anything else beside it the
   game refuses the zip, and Setup reads it as below, which ends in a guess the player confirms.
 - Any other archive without a `romfs/` folder is read by `installer/mod_layout.py`: with the install's game files at hand
   (`installer/game_paths.py`: the loose files of `romfs/index.json` and the path hashes of `sts.arh`, XXH64 of

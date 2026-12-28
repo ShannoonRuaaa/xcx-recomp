@@ -51,6 +51,7 @@
 #include "host.h"
 #include "platform/platform.h"
 #include "test_hooks.h"
+#include "mod_tutorials.h"
 
 extern const char rt_game_name[];
 
@@ -210,6 +211,7 @@ void rt_dev_warp_frame(Cpu *c) {
     if (TEST_HOOKS_ON()) fight_lab_frame(c);     // the "lab" plan line's changes
     if (TEST_HOOKS_ON()) test_avatar_frame(c);   // the "face" and "hair" plan lines' calls
     mod_actions_frame(c);   // what mods asked for (mod_events.c): here, before the game's updates, is its safe point
+    mod_tutorials_frame(c);   // the mods' tutorials open here
     int g = __atomic_load_n(&go, __ATOMIC_ACQUIRE), want = GO_REQUEST;
     if (!(g & GO_SETTING) &&
         !(g == GO_REQUEST && __atomic_compare_exchange_n(&go, &want, GO_BUSY, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)))

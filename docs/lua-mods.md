@@ -104,6 +104,9 @@ return {
   `true` means the action was accepted, not that it is done: it is applied on the game thread at a later safe point,
   and may still be dropped there (a save load first; the log says so). `false` means it was refused at once (not
   declared, a bad value, queue full, a game build other than 2.0.0); the log says why.
+- `host.action.tutorial()` asks for the package's tutorial (`"tutorial"` in its `mod.json`,
+  [tutorials.md](https://github.com/jmars125/xcx-recomp/blob/master/docs/tutorials.md#from-any-mod)). It opens once in a save, when the field is free; asking again does nothing.
+  `false` means no save is loaded or the package was refused.
 - `host.answer.set(question, number)` answers a question the game asks mods, such as `chest-bonus` (the list is in
   [mod-logic.md](mod-logic.md), "Answers"). The answer stands until the next `set`, also across a save load, so set it
   again in `game.save.loaded`, not only in `init`: a mod that stopped with an error and runs again after a load has none,
@@ -118,7 +121,7 @@ return {
   Lua variable too (as `done` above).
 - `host.has(name)` says whether this build has a capability: `game.<event>`, `answer.<question>`, `host.<call>`
   (`host.action.give`, `host.log`) or a
-  field added after the event first shipped (`event.seq`, `event.time`, `save.loaded.saved_version`). A mod written for
+  field added after the event first shipped (`event.seq`, `event.time`, `save.loaded.saved_version`, `enemy.defeated.own`). A mod written for
   a newer build asks before it uses what it needs.
 - `host.limits` holds this build's limits as numbers: `mods`, `memory` (bytes per mod), `memory_total` (all mods), `steps_per_call`,
   `steps_per_event` (with one listener), `steps_floor` (added and kept back per listener), `event_queue`,
@@ -204,8 +207,8 @@ never half on. A mod with both a script and a `romfs` folder needs a `mod.json`:
 folder is switched on. A mod whose data needs its script puts `"requires": ["game-events"]` in its `mod.json`, so
 a build without game events leaves its data out too.
 
-**Turned on or off while the game runs**, the script of such a mod starts or stops at once, as its rules, drawing and
-settings do. No other mod notices.
+**Turned on or off while the game runs**, the script of such a mod starts or stops at once, as its rules, drawing,
+page and settings do. No other mod notices.
 
 - On: its script runs from the first line, `init` and `host.started` as at a start. With a save loaded it then hears
   `game.save.loaded` for it, so a mod that sets itself up there needs nothing more.
@@ -218,8 +221,8 @@ The script waits for the next start when a part of the mod can only be set up th
 
 - one of the folders `romfs`, `cheats`, `variants`, `minimap`, `mapscreen`, `collectopedia` and `native`, or a `provider.ini`;
 - a `mod.json` key other than `id`, `name`, `version`, `author`, `description`, `scope`, `coop`, `requires`,
-  `game_versions`, `all_or_nothing`, `flags`, `settings`, `was`, `logic`, `draw`, `script`, `api`, `card`, `applies`,
-  `depends` and `conflicts`: also one this build does not know;
+  `game_versions`, `all_or_nothing`, `flags`, `settings`, `was`, `logic`, `draw`, `menu`, `script`, `api`, `card`, `applies`,
+  `depends`, `conflicts` and `tutorial`: also one this build does not know;
 - `"api": 1`, a `mod.ini`, or a mod that started with the game and needs this one;
 - a script that calls `host.menu.register` or `host.online.register_addon`.
 

@@ -19,14 +19,14 @@ static const Form imports[] = {
 #undef CALL
 #undef HANDLER
 };
-static const Form exports[] = {{"draw", I32, I32},
+static const Form exports[] = {{"draw", I32, I32}, {"screen_open", "", ""}, {"screen_input", I32 I32, ""}, {"screen_draw", I32, ""},
 #define CALL(name, in, out)
 #define HANDLER(name) {name, "", ""},
 #include "wasm_calls.inc"
 #undef CALL
 #undef HANDLER
 };
-const char *const wasm_export_names[] = {"draw",
+const char *const wasm_export_names[] = {"draw", "screen_open", "screen_input", "screen_draw",
 #define CALL(name, in, out)
 #define HANDLER(name) name,
 #include "wasm_calls.inc"
@@ -240,6 +240,7 @@ int wasm_check(const uint8_t *data, size_t n, WasmChecked *out, char *why, size_
     if (!said.bad && (!m->memories || !m->memory)) refuse(&said, "it has no memory the game can read (an export named memory)");
     if (!said.bad) {
         if (!m->has) refuse(&said, "it has no function the game calls (draw, init, on_started, on_enemy_defeated...)");
+        if (m->has >> 1 & 7 && (m->has >> 1 & 7) != 7) refuse(&said, "a page needs all of screen_open, screen_input and screen_draw");
         for (int k = 0; k < NEXPORTS && !said.bad; k++) {
             const uint32_t i = m->at[k] - m->nimports;
             if (m->has >> k & 1 && (m->at[k] < m->nimports || i >= m->nfuncs || !is_form(m, &said, m->funcs[i], &exports[k])))

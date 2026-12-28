@@ -14,10 +14,11 @@ Mods tab of XCX Setup (`installer/mods.py`, `kind_of`) and for the game (`runtim
 This page is the format. `tools/check_mod_folders.py` checks a folder against it.
 
 > **Status.** The Mods tab shows a mod's name, its description and its settings page. The code that reads texts, a tutorial and
-> artwork from a folder is there, and no feature uses it yet. The [Mod Catalog](mod-catalog.md) shows the card with
-> its cover. No screen shows the README, the changelog or the other pictures yet: they are for a page of the mod's own, which
-> comes later ([the design](https://github.com/jmars125/xcx-recomp/issues/608)). The comments in a README, such as `<!-- side -->`, are
-> marks for that page's layout. A Markdown viewer skips them, and this page explains them once a mod's page is there.
+> artwork from a folder is there: a mod's [page in the game's menu](mod-screens.md) uses its texts, and its
+> [tutorial](tutorials.md#from-any-mod) its texts and pictures. The [Mod Catalog](mod-catalog.md) shows the card with
+> its cover. No screen shows the README, the changelog or the other pictures yet: they are for a page about each mod in the
+> Mod Catalog, which comes later ([the design](https://github.com/jmars125/xcx-recomp/issues/608)). The comments in a README, such as
+> `<!-- side -->`, are marks for that page's layout. A Markdown viewer skips them, and this page explains them once it is there.
 
 ## The folder
 
@@ -96,8 +97,9 @@ In `mod.json`:
 - `title` and `text` are names in `text/`. A page has at most three lines, broken with `\n` (the game's window doesn't wrap),
   and at most 511 bytes.
 - `tab` is `combat`, `field`, `menu` or `system`. 1 to 8 pages. A picture is a baseline JPEG of 704 x 400.
-- `id` is what a save keeps to know the tutorial was shown. It never changes.
-- When the tutorial opens in play is the feature's code ([tutorials.md](tutorials.md)).
+- `id` is what a save keeps to know the tutorial was shown. It never changes. For a mod that isn't ours it is ignored: the mod's id counts.
+- When the tutorial opens in play is the feature's code, and in a mod that isn't ours its rules, its script or `"opens": "start"`
+  ([tutorials.md](tutorials.md#from-any-mod)).
 
 ## When the folder and the code are from different versions
 

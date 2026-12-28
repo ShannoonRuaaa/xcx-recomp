@@ -163,6 +163,11 @@ class HookSites(unittest.TestCase):
     def test_field(self):
         self.check(field)
         self.mismatch(field)
+        self.refuses(field, field.AFTER)
+        # the cheats we ship rewrite the words before the site, and all of them still build
+        rewritten = re.findall(r'(?m)^04000000 ([0-9A-F]{8}) ', (ROOT / 'tools/data/cheats/EC4ED46BBC4A9EBB.txt').read_text(encoding='utf-8'))
+        self.assertIn('00084C44', rewritten)
+        self.assertFalse(set(field.AFTER) & {int(a, 16) for a in rewritten})
 
     def test_dev_warp(self):
         self.check(dev_warp)

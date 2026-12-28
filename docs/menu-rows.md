@@ -41,7 +41,7 @@ The eight main rows, with the number of children:
 | --- | --- | --- |
 | Party | 9 | 7 shown on a new save; the two Skell rows are hidden until the game's Skell flag (see below) is set |
 | Missions, Map, Active Members | none | open their screen |
-| Intel | 6 | |
+| Intel | 6 | children at `0x2762f00`, Achievements last; mods' pages ([mod-screens.md](mod-screens.md)) add up to two rows after it |
 | Online | 5 | the mod menu appends a row when it is built in and a page is registered, and one for the runtime's own row (co-op's Return to Squad Leader, [sim-online/world.md](sim-online/world.md) "The range") |
 | Save | none (see menu-load-game.md: it becomes the Data row with two children) | opens the Save screen |
 | System | 6 | has the red new-item dot |

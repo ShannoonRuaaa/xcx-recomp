@@ -80,7 +80,8 @@ int main(void) {
     // names
     WANT(!strcmp(mod_event_name(MOD_EV_ENEMY_DEFEATED), "enemy.defeated") && mod_event_kind("zone.entered") == MOD_EV_ZONE_ENTERED &&
          !mod_event_kind("nope") && !mod_event_name(0) && !mod_event_name(MOD_EV_KINDS), "event names");
-    WANT(!strcmp(mod_event_field(MOD_EV_ENEMY_DEFEATED, 2), "kind") && !mod_event_field(MOD_EV_ENEMY_DEFEATED, 3) &&
+    WANT(!strcmp(mod_event_field(MOD_EV_ENEMY_DEFEATED, 2), "kind") && !strcmp(mod_event_field(MOD_EV_ENEMY_DEFEATED, 3), "own") &&
+         !mod_event_field(MOD_EV_ENEMY_DEFEATED, 4) && !strcmp(mod_event_field(MOD_EV_CHEST_DROPPED, 1), "rank") && !mod_event_field(MOD_EV_CHEST_DROPPED, 2) &&
          !strcmp(mod_event_field(MOD_EV_CITY_ENTERED, 1), "from") && !mod_event_field(MOD_EV_ZONE_MOVED, 2) &&
          !mod_event_field(MOD_EV_SAVE_LOADED, 0) && !mod_event_field(MOD_EV_FAST_TRAVELED, 0) &&
          !mod_event_field(MOD_EV_ENEMY_DEFEATED, -1) && !mod_event_field(0, 0) && !mod_event_field(MOD_EV_KINDS, 0), "event fields");

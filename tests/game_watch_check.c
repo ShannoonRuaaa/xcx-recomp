@@ -93,17 +93,40 @@ int main(void) {
     zone = 1101, present(), zone = 1501, present(), zone = 0, present(), zone = 1401, present();
     TOLD("M7:1401,1501 ");
 
-    // the family the game counted, taken once
+    // the family the game counted an enemy under, for that enemy's report
     {
-        static uint8_t enemy[0x4000];
-        const uint16_t fam = 610;
-        memcpy(enemy + GW_FAMILY_AT, &fam, 2);
+        static uint8_t enemy[GW_COUNTS + 2][0x3d70];
         Cpu c = {0};
-        c.x[0] = (uint64_t)(uintptr_t)enemy;
-        rt_watch_family(&c);
-        WANT(game_watch_family_take() == 610 && game_watch_family_take() == 0, "the family");
-        c.x[0] = 0, rt_watch_family(&c);
-        WANT(game_watch_family_take() == 0, "a family without an enemy");
+        int counted = 7;
+        for (int i = 0; i < GW_COUNTS + 2; i++) {
+            const uint16_t fam = (uint16_t)(610 + i);
+            memcpy(enemy[i] + GW_FAMILY_AT, &fam, 2);
+        }
+#define PART(i) ((uint64_t)(uintptr_t)enemy[i])
+#define COUNT(i) (c.x[0] = PART(i), rt_watch_family(&c))
+#define REPORT(i) (rt_watch_dying(PART(i)), game_watch_family_take(&counted))
+        COUNT(0);
+        WANT(REPORT(0) == 610 && counted == 1, "the family");
+        WANT(REPORT(0) == 0 && !counted, "taken once");
+        COUNT(0), COUNT(1), COUNT(2);   // one blow for three, and one that another player's blow ended among their reports
+        WANT(REPORT(1) == 611 && counted, "the second of three first");
+        WANT(REPORT(3) == 0 && !counted, "one that was not counted");
+        WANT(REPORT(0) == 610 && counted, "the first");
+        WANT(REPORT(2) == 612 && counted, "the third");
+        COUNT(0);   // never reported
+        WANT(REPORT(1) == 0 && !counted, "a count without a report went to another enemy");
+        loads++;
+        WANT(REPORT(0) == 0 && !counted, "a count from before a load, reported right after it");
+        COUNT(0), loads++, COUNT(1);
+        WANT(REPORT(0) == 0 && !counted && REPORT(1) == 611, "a count from before a load");
+        for (int i = 0; i < GW_COUNTS + 2; i++) COUNT(i), COUNT(i);
+        WANT(REPORT(0) == 0 && REPORT(1) == 0 && REPORT(2) == 612 && REPORT(GW_COUNTS + 1) == 610 + GW_COUNTS + 1, "the newest are kept");
+        memset(enemy[0] + GW_FAMILY_AT, 0, 2), COUNT(0);
+        WANT(REPORT(0) == 0 && counted, "counted, without a family");
+        c.x[0] = 0, rt_watch_family(&c), rt_watch_dying(0);
+        WANT(game_watch_family_take(&counted) == 0 && !counted, "without an enemy");
+        COUNT(4);
+        WANT(game_watch_family_take(&counted) == 0 && !counted, "a report that no death came before");
     }
 
     // nobody listens again: travels made then are not told once a listener is back; the title stops it too

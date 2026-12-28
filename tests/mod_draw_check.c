@@ -3,6 +3,7 @@
 #include "../runtime/mod_draw.c"
 #include "../runtime/wasm_lib.c"
 #include "../runtime/sha256.h"
+#include "../runtime/mod_store.h"
 #include <stdarg.h>
 static int fails;
 #define WANT(ok, ...) do { if (!(ok)) { fails++; printf("line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -47,6 +48,20 @@ uint32_t mod_wasm_shows(void) { return shown_v; }
 int mod_wasm_shown(const char *id, uint32_t *version, uint8_t bytes[WASM_MOD_STATE], uint32_t *n) {
     if (strcmp(id, "a") || *version == shown_v) return 0;
     return *version = shown_v, bytes[0] = (uint8_t)shown_v, *n = 1, 1;
+}
+
+// What the mods share: the letter of the mod is its store
+struct ModStore { int users; uint32_t shares; };
+static ModStore stores[26];
+static uint32_t shares;
+ModStore *mod_store_open(const char *id) { ModStore *s = &stores[id[0] - 'a']; return s->users++, s; }
+void mod_store_close(ModStore *s) { if (s) s->users--; }
+void mod_store_answer(void *s, const WasmKeepAsk *k, uint32_t *out) { (void)s, (void)k, (void)out; }
+uint32_t mod_store_shares(void) { return shares; }
+uint32_t mod_store_shares_of(const ModStore *s) { return s ? s->shares : 0; }
+static void keeper(int side, WasmKeepAnswer answer, void *mod) {
+    const ModStore *s = mod;
+    WANT(side == WASM_MOD_DRAWS && answer == mod_store_answer && s && s->users > 0, "started without its store");
 }
 
 // The player's target: the enemy (its address here is its family), looked up how often.
@@ -100,12 +115,12 @@ static uint32_t steps_of(int side) { (void)side; return 77; }
 #define MODULE(w, ABI) \
     static int start_##w(int side, uint32_t steps) { (void)steps; fake[(int)*#w].starts++, fake[(int)*#w].dead = 0; return side != WASM_MOD_DRAWS; } \
     static void end_##w(int side) { fake[(int)*#w].ended += side == WASM_MOD_DRAWS; } \
-    static const char *missed_##w(void) { return fake[(int)*#w].missed; } \
+    static const char *missed_##w(int side) { (void)side; return fake[(int)*#w].missed; } \
     static int draw_##w(uint32_t ms, const WasmModFeed *feed, const uint8_t *st, uint32_t len, uint32_t steps, int *stay) { \
         (void)steps, fake[(int)*#w].state = len ? st[0] : -1; fake[(int)*#w].feed = *feed; return play(*#w, ms, stay); } \
     static const WasmModApi *api_##w(void) { \
         static const WasmModApi a = {.abi = ABI, .size = sizeof a, .start = start_##w, .end = end_##w, .missed = missed_##w, .draw = draw_##w, \
-                                     .shapes = shapes_of, .steps_used = steps_of}; return &a; }
+                                     .shapes = shapes_of, .steps_used = steps_of, .keep_host = keeper}; return &a; }
 MODULE(a, WASM_MOD_ABI) MODULE(b, WASM_MOD_ABI) MODULE(l, WASM_MOD_ABI) MODULE(o, WASM_MOD_ABI - 1)
 void *plat_lib_open(const char *path) {
     uint64_t n;
@@ -161,6 +176,11 @@ int main(int argc, char **argv) {
     shown_v++;
     WANT(mod_draw_wants() && !frame(0, 8) && !frame(2, 8) && fake['a'].state == 1 && fake['b'].draws == 1, "a's logic showed something");
     WANT(!mod_draw_wants(), "asleep again");
+    fake['a'].draws = 1, stores[0].shares++, shares++;
+    WANT(mod_draw_wants() && !frame(0, 8) && !frame(2, 8) && fake['a'].draws == 2 && fake['b'].draws == 1, "a part of a shared something");
+    WANT(!mod_draw_wants(), "asleep after it");
+    shares++;
+    WANT(!mod_draw_wants(), "a mod that does not draw shared something");
     chain[0] = 5, rules_v++;
     WANT(mod_draw_wants() && frame(0, 9) && b == &box && n == 1 && fake['a'].feed.values[0] == 5 && fake['a'].ms == 9, "a's value came");
     WANT(!frame(1, 9) && !frame(2, 9) && fake['b'].draws == 1 && fake['l'].draws == 1, "the others were asked too");
@@ -212,6 +232,7 @@ int main(int argc, char **argv) {
     WANT(!strcmp(said, "mod draw: a: left out of its box: x\nmod draw: b: left out of its box: x\n"), "left out: %s", said);
     on[0] = on[1] = on[2] = NULL, gen++;
     WANT(!mod_draw_wants() && !mod_draw_boxes() && !fake['a'].open && !fake['b'].open, "all off");
+    for (int i = 0; i < 26; i++) WANT(!stores[i].users, "the store of %c is still open", 'a' + i);
 
     // rules that have not loaded yet: the mod waits for its values
     nvalues = -1, fake['a'].draws = 0, on[0] = "a", gen++;

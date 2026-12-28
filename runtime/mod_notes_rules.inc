@@ -226,10 +226,10 @@ static const Key L_ANSWER_KEYS[] = {
     {NULL, NULL, 0}};
 static const Spec L_ANSWER = {.kind = K_OBJECT, .effect = MOD_EFFECT_RULES, .over = MOD_EFFECT_RULES, .closed = MOD_EFFECT_RULES, .keys = L_ANSWER_KEYS};
 static const Spec L_ANSWERS = {.kind = K_MAP, .effect = MOD_EFFECT_RULES, .over = MOD_EFFECT_RULES, .hi = 1, .item = &L_ANSWER};
-static const Spec L_EVENT = {.kind = K_WORD, .effect = MOD_EFFECT_RULES, .lo = 1, .words = "|enemy.defeated|save.loaded|zone.entered|fast.traveled|party.wiped|zone.moved|city.entered|"};
+static const Spec L_EVENT = {.kind = K_WORD, .effect = MOD_EFFECT_RULES, .lo = 1, .words = "|enemy.defeated|save.loaded|zone.entered|fast.traveled|party.wiped|zone.moved|city.entered|chest.dropped|"};
 static const Spec L_EVENTS = {.kind = K_LIST, .effect = MOD_EFFECT_RULES, .over = MOD_EFFECT_RULES, .lo = 1, .hi = 0, .item = &L_EVENT, .text = &L_EVENT};
 static const Spec L_LINES = {.kind = K_LIST, .effect = MOD_EFFECT_RULES, .over = MOD_EFFECT_RULES, .hi = 8, .item = &L_TEXT};
-static const Spec L_ACTION = {.kind = K_FIRST_WORD, .effect = MOD_EFFECT_RULES, .lo = 1, .words = "|set|add|sub|flag|give|toast|"};
+static const Spec L_ACTION = {.kind = K_FIRST_WORD, .effect = MOD_EFFECT_RULES, .lo = 1, .words = "|set|add|sub|flag|give|toast|tutorial|"};
 static const Spec L_ACTIONS = {.kind = K_LIST, .effect = MOD_EFFECT_RULES, .over = MOD_EFFECT_RULES, .hi = 8, .item = &L_ACTION};
 static const Key L_RULE_KEYS[] = {
     {"on", &L_EVENTS, KEY_NEED},
@@ -281,7 +281,9 @@ static const Key TOP_KEYS[] = {
     {"all_or_nothing", &ALL_OR_NOTHING, 0},
     {"logic", &L_LOGIC, 0},
     {"script", &SCRIPT, 0},
+    {"tutorial", &ANY, 0},
     {"draw", &ANY, 0},
+    {"menu", &ANY, 0},
     {"api", &API, 0},
     {"features", &FEATURES, 0},
     {"options", &OPTIONS, 0},

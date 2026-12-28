@@ -23,6 +23,9 @@ int ui_pic_png(const char *name);    // <name>.png (or _l, _r, _m), built in or 
 // "<mod>/<name>". Like the others: before the overlay is set up, whether the mod is on or not. A picture that is missing or
 // can't be read draws nothing; -1 for a name that isn't [a-z0-9_-].
 int ui_pic_mod(const char *mod, const char *name);
+// A picture our code makes: make() returns w x h straight-alpha RGBA8 texels from malloc (NULL: none), called by ui_pieces_up.
+int ui_pic_made(const char *name, uint8_t *(*make)(uint32_t *w, uint32_t *h));
+void ui_pic_want(int pic);   // a made one is only made after this, at the next ui_pieces_up
 // The folder that may override the built-in PNG pieces, for trying new ones: XCX_UI_PIECES (environment only), or NULL.
 const char *ui_pieces_dir(void);
 

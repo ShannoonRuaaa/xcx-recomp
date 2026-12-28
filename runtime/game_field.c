@@ -7,6 +7,7 @@
 #include "host.h"
 #include "mod_draw.h"
 #include "mod_events.h"
+#include "mod_tutorials.h"
 #include <stdatomic.h>
 
 // What hides the field's HUD:
@@ -29,7 +30,7 @@ void rt_field_update(void) {
     static uint64_t base, held;   // held: since when the mode is 7, and for how many presents
     static unsigned held_frames;
     atomic_fetch_add(&presents, 1);
-    if (!(mod_toast_pending() || mod_draw_boxes()) || !rt_world_loaded()) {   // nobody asks; 0 on another game build
+    if (!(mod_toast_pending() || mod_draw_boxes() || mod_tutorials_waiting()) || !rt_world_loaded()) {   // nobody asks; 0 on another game build
         atomic_store(&away, 0), atomic_store(&busy, 0), held = 0;
         return;
     }
@@ -76,10 +77,19 @@ void field_spoils_seen(void) { see(&spoils); }
 int field_spoils_up(void) { return lately(&spoils); }
 
 // The game reported a defeated enemy (w1 = its CHR_EnList row). Its kind is the family, or the row for an enemy the game
-// counts under none.
+// counts under none. In a session the report also comes for the other players' defeats, which the game does not count, nor one
+// whose striker is gone or that nobody struck (a fall): none of these is this player's. With no session on every defeat is.
 void rt_field_defeat(Cpu *c) {
-    const uint32_t enemy = (uint32_t)c->x[1], family = game_watch_family_take();   // noted just before (game_watch.c)
+    int counted;
+    const uint32_t enemy = (uint32_t)c->x[1], family = game_watch_family_take(&counted);   // noted when it was counted (game_watch.c)
     const uint32_t fam = family >= 512 && family < 1024 ? family : 0;
-    const uint32_t ev[3] = {enemy, fam, fam ? fam : 0x10000u | enemy};
-    mod_event_fire(MOD_EV_ENEMY_DEFEATED, ev, 3);
+    const uint32_t ev[4] = {enemy, fam, fam ? fam : 0x10000u | enemy, counted || !session_answers_on()};
+    mod_event_fire(MOD_EV_ENEMY_DEFEATED, ev, 4);
+}
+
+// A defeated enemy leaves a chest: the game rolled its rank (1 gold, 2 silver, 3 bronze) and is about to record it.
+void rt_field_chest(uint32_t enemy, uint32_t rank) {
+    if (rank < 1 || rank > 3) return;   // a code patch took out the game's own test for no rank
+    const uint32_t ev[2] = {enemy, rank};
+    mod_event_fire(MOD_EV_CHEST_DROPPED, ev, 2);
 }

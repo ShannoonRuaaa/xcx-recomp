@@ -244,6 +244,7 @@ class PlanTest(unittest.TestCase):
         for files, script in ((ini, 'main.lua'), (card, 'main.lua'), (wasm, 'main.wasm'),
                               ({**wasm, 'hello/romfs/bdat/common.bdat': b'x'}, 'main.wasm'),
                               ({**wasm, 'hello/mod.json': b'{"draw": "main.wasm"}'}, 'main.wasm'),   # one that only draws
+                              ({**wasm, 'hello/mod.json': b'{"menu": {"list": "intel", "label": "x", "screen": "main.wasm"}}'}, 'main.wasm'),   # one with a page
                               ({**wasm, 'hello/mod.json': b'{"draw": "main.wasm"' + b' ' * 70000 + b'}'}, 'main.wasm')):
             with tempfile.TemporaryDirectory() as d:
                 path = Path(d) / 'hello.zip'
@@ -495,7 +496,8 @@ class ManualTest(unittest.TestCase):
         # a mod.json with rules or settings alone installs; one that names a script or a drawing does not, and leaves nothing behind
         path = Path(self.tmp.name) / 'Rules.zip'
         for card, script in ((b'{"rules": []}', False), (b'{"script": "a.lua"}', True),
-                             (b'{"script": "a.wasm"}', True), (b'{"draw": "a.wasm"}', True)):
+                             (b'{"script": "a.wasm"}', True), (b'{"draw": "a.wasm"}', True),
+                             (b'{"menu": {"screen": "a.wasm"}}', True)):
             with zipfile.ZipFile(path, 'w') as z:
                 z.writestr('Rules/mod.json', card)
                 z.writestr('Rules/readme.txt', b'read me')

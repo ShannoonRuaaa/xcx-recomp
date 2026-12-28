@@ -14,6 +14,7 @@ int spoils_panel_pool_need(void);
 // The game's item icons (ui/game_font.cpp) and the frame's pieces as textures of the overlay's: after ImGui's Vulkan
 // back end is up, and down after the queue is idle, before the back end goes. format: the one the overlay draws into.
 void spoils_panel_up(VkPhysicalDevice phys, VkDevice dev, VkQueue q, uint32_t queue_family, VkFormat format);
+void spoils_panel_tiles(void);                // the player's button icons (ui/button_tiles.h), for a mod's page: once, before a frame is recorded
 void spoils_panel_down(VkDevice dev);
 bool spoils_panel_font_old(void);             // the atlas lacks characters of the game's names, or numerals that are needed now
 bool spoils_panel_live(void);                 // a list is up, or about to be

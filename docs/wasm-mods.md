@@ -1,6 +1,6 @@
 # WebAssembly mods
 
-A mod's script, and a box it draws on the field, can be written in C, or another language that compiles to plain WebAssembly (`wasm32`). It hears the
+A mod's script, a box it draws on the field and [a page in the game's menu](mod-screens.md) can be written in C, or another language that compiles to plain WebAssembly (`wasm32`). It hears the
 [game events](mod-logic.md#events) a Lua mod hears and asks the game for the same things. A mod ships only its `.wasm`, never native code: the game
 makes a library of it on the PC it runs on ([how](#on-the-players-pc)).
 
@@ -41,7 +41,7 @@ A script's functions have no arguments and no result, and it has at least one:
 | `init` | once when the mod starts, and again when it starts anew |
 | `on_started` | once, when every mod has started; not when this one starts anew later, so set up in `init` |
 | `on_settings_changed` | when a setting of the mod's page ([mod-settings.md](mod-settings.md)) has another value |
-| `on_enemy_defeated`, `on_save_loaded`, `on_zone_entered`, `on_fast_traveled`, `on_party_wiped`, `on_zone_moved`, `on_city_entered` | for that [game event](mod-logic.md#events) |
+| `on_enemy_defeated`, `on_save_loaded`, `on_zone_entered`, `on_fast_traveled`, `on_party_wiped`, `on_zone_moved`, `on_city_entered`, `on_chest_dropped` | for that [game event](mod-logic.md#events); a mod with `on_chest_dropped` names `chest-events` in `"requires"` |
 
 They run on the mod thread, never on the game's. `event_get` reads the event's fields. Actions, flags, values and settings are those of Lua's
 api 2 with the same checks and limits ([lua-mods.md](lua-mods.md)). What differs:
@@ -57,6 +57,31 @@ api 2 with the same checks and limits ([lua-mods.md](lua-mods.md)). What differs
   the game is started again, as in Lua.
 - **Author mode** does the same to both (shuffled order, held events, skipped numbers, a new start at each save load), but a module keeps its 200,000 steps.
 - Two mods with the same module file can't both run: the second is refused, and its row on the Mods tab says so.
+
+## Keeping numbers and sharing bytes
+
+```c
+uint32_t best = store_get("best", 0);      // 0: what you get when the save has none
+store_set("best", 12);                     // 1: kept, 0: refused
+share("chain", &chain, sizeof chain);      // in the script
+shared("chain", &chain, sizeof chain);     // in draw: how many bytes came
+```
+
+[examples/mods/zone-tally](../examples/mods/zone-tally) uses all four: it counts defeats by zone, keeps the counts with the save and shows them in a box.
+
+- **The store** holds whole numbers from 0 to 4294967295 under names the module makes up, so unlike flags they need no list in `mod.json`. It is written
+  when the player saves, beside the save ([mod-state.md](mod-state.md)), and belongs to that save: read it again in `on_save_loaded`, or when you need it.
+  A number set is there for the next `store_get`. A save that never had the key gives the second argument, so "never set" and 0 are
+  two things.
+- While the mod is off, or its folder is gone, what it kept stays in the save. No other mod can read it.
+- Without a save in play, as in `init` when the game starts or at the title screen, a get gives its second argument and a set is refused.
+- **Shared blocks** are for the parts of a mod, the script, `draw` and the [page](mod-screens.md), which have a memory each. Each gives bytes a name with `share`, and each
+  reads them with `shared`. They are never saved, and gone when a save loads, so share again in `on_save_loaded`. Bytes other than the last wake a `draw` that
+  returned 0, unless `draw` shared them itself. `share` with 0 bytes frees the name. `show` and `state` are the same for one block of 256 bytes.
+- `draw` can share but not use the store: `store_get` or `store_set` there stops it. A page can do both.
+- **Limits:** 2,048 keys and 8 blocks of 4,096 bytes a mod; a name has 1 to 48 bytes of a-z, 0-9, `.`, `_`, `-` and `/`. Past them a set or a share gives 0, and the log
+  says why, once. A key can't be taken out again, so don't make keys from numbers without an end. A call takes 32 steps, one for each byte of the name and one for every
+  64 bytes shared or of the room to read into.
 
 ## Drawing
 
@@ -76,15 +101,15 @@ uint32_t MOD_EXPORT(draw)(uint32_t ms) {
 ```
 
 - **When it is called.** Every frame on the field while it returns 1. After 0 the game calls it again when one of the mod's rule values or settings changes, its script
-  shows something else, or a save loads, so a box that is not up costs nothing. A mod with rules is first called when their values are there.
-- **What it reads.** `value` and `setting` as they were at one moment, `now`, `target` (below), and with `state` the up to 256 bytes its script gave last with `show`. The game does not
+  shows or shares something else, or a save loads, so a box that is not up costs nothing. A mod with rules is first called when their values are there.
+- **What it reads.** `value` and `setting` as they were at one moment, `now`, `target` (below), and with `state` the up to 256 bytes its script gave last with `show`, and with `shared` the [blocks](#keeping-numbers-and-sharing-bytes) it shared. The game does not
   wait for a mod's script in the middle of a frame, so drawing and script are two instances of the module with a memory each: a global that a handler sets is not
   set in `draw`. The drawing keeps its globals through a save load, unless it had been stopped. A drawing call in a script stops the script, and an action, `mod_log`,
   `flag` or another call marked "script" in `mod_api.h` stops the drawing.
 - **Places** are pixels of a 1280 x 720 picture from the box's top left corner; the game fits them to the window. A box is at most 320 x 180, and what is drawn may
   reach 32 pixels past it. The boxes of several mods lie under each other in the order of the Mods tab, as far as the screen has room: 258 pixels in all, 10 of them between two. A box without room is left out, with a line in the log.
 - **Texts** are UTF-8 of at most 64 bytes, and `{name}` is the mod's text of that name from `"texts"` in the player's language.
-- **Numbers** drawn with the style `NUMERALS` are in the font of the game's own HUD numbers. It is for digits and what stands beside them, such as `+15%`: Latin and
+- **Numbers** drawn with the style `NUMERALS`, which a [page](mod-screens.md) does not have, are in the font of the game's own HUD numbers. It is for digits and what stands beside them, such as `+15%`: Latin and
   Cyrillic letters it lacks come from the ordinary font, a text with any other character it lacks (Chinese, Japanese, Korean, arrows) is drawn wholly in the
   ordinary one, and so is every text when the game's file can't be read.
 - **The player's target.** `target` is the family of the enemy the player has targeted, on foot or in a Skell, as `event.family` in the rules and `EVENT_FAMILY` in a

@@ -63,6 +63,9 @@ typedef struct {
     const uint32_t *fields;
     WasmModAnswer answer;
     void *mod;
+    // any side's
+    WasmKeepAnswer keep;
+    void *keeper;
     // the drawing's
     uint32_t ms, stay, len;
     const WasmModFeed *feed;
@@ -72,6 +75,16 @@ typedef struct {
     char missed[65];
     WasmShape shapes[WASM_MOD_SHAPES];
 } Side;
+#ifdef MOD_SCREEN   // what a page gives in a frame; only its side uses it
+static struct {
+    WasmPageMeasure measure;
+    void *user;
+    int n, close;
+    uint32_t text_n, a, b;
+    char text[WASM_PAGE_TEXT];
+    WasmPageShape shapes[WASM_PAGE_SHAPES];
+} page;
+#endif
 _Static_assert(offsetof(Side, inst) == sizeof(Limits), "the counters lie in front of the instance");
 static Side sides[WASM_MOD_SIDES];
 static _Thread_local Side *now;   // the side this thread is in: a trap says only its reason
@@ -110,7 +123,35 @@ static u32 named(Side *s, u32 p, u32 n, const char *names, size_t size, const ui
     s->missed[keep] = 0, s->missing = 1;
     return 0;
 }
+// A page's shape with its text, which is kept whole; one that does not fit in the frame stops the page.
+static const char *add_page(Side *s, WasmPageShape k, u32 p, u32 n) {
+    only(s, WASM_MOD_SCREEN), cost(s, n);
+    const uint8_t *from = bytes(s, p, n);
+#ifdef MOD_SCREEN
+    if (page.n == WASM_PAGE_SHAPES || n > WASM_PAGE_TEXT - page.text_n) stop(WASM_MOD_TOO_MANY_SHAPES);
+    k.at = page.text_n, k.len = n;
+    char *to = memcpy(page.text + page.text_n, from, n);
+    page.text_n += n, page.shapes[page.n++] = k;
+    return to;
+#else
+    return (void)k, (const char *)from;
+#endif
+}
+static f32 measured(Side *s, int what, const char *text, u32 n, f32 size, f32 w, f32 line) {
+#ifdef MOD_SCREEN
+    s->lim.steps_left -= 4 * (int64_t)n;   // the game looks at each letter
+    return page.measure ? page.measure(page.user, what, text, n, size, w, line) : 0;
+#else
+    return (void)s, (void)what, (void)text, (void)n, (void)size, (void)w, (void)line, 0.0f;
+#endif
+}
 static void add_shape(Side *s, const WasmShape *k, u32 p, u32 n) {
+    if (s->side == WASM_MOD_SCREEN) {
+        WasmPageShape to = {.what = k->what, .style = k->style, .color = k->color, .line = k->line};
+        memcpy(to.v, k->v, sizeof to.v);
+        add_page(s, to, p, n);
+        return;
+    }
     only(s, WASM_MOD_DRAWS), cost(s, n);
     const uint8_t *from = bytes(s, p, n);
     if (s->nshapes == WASM_MOD_SHAPES) stop(WASM_MOD_TOO_MANY_SHAPES);
@@ -118,6 +159,14 @@ static void add_shape(Side *s, const WasmShape *k, u32 p, u32 n) {
     memcpy(to, k, offsetof(WasmShape, len));
     to->len = n;
     memcpy(to->text, from, n < WASM_MOD_TEXT ? n : WASM_MOD_TEXT);
+}
+// What the mod keeps and shares, from any side. size: the bytes that change hands.
+static u32 keep(Side *s, WasmKeepAsk k, u32 p, u32 n, u32 size) {
+    cost(s, (uint64_t)n + (size >> 6));
+    k.side = (uint32_t)s->side, k.name = (const char *)bytes(s, p, n), k.len = n;
+    uint32_t out = k.what == WASM_ASK_STORE_GET ? k.value : 0;
+    if (s->keep) s->keep(s->keeper, &k, &out);
+    return out;
 }
 #define H struct w2c_host *h
 #define S ((Side *)(void *)h)
@@ -137,11 +186,12 @@ u32 w2c_host_setting(H, u32 p, u32 n) {
 u32 w2c_host_action_flag(H, u32 p, u32 n, u32 v) { return ask(S, WASM_ASK_SET_FLAG, p, n, v, 0, 0); }
 u32 w2c_host_action_give(H, u32 type, u32 id, u32 count) { return ask(S, WASM_ASK_GIVE, 0, 0, type, id, count); }
 u32 w2c_host_action_toast(H, u32 p, u32 n) { return ask(S, WASM_ASK_TOAST, p, n, 0, 0, 0); }
+u32 w2c_host_action_tutorial(H) { return ask(S, WASM_ASK_TUTORIAL, 0, 0, 0, 0, 0); }
 void w2c_host_show(H, u32 p, u32 n) {
     if (n > WASM_MOD_STATE) stop(WASM_MOD_SHOWS_TOO_MUCH);
     ask(S, WASM_ASK_SHOW, p, n, 0, 0, 0);
 }
-u32 w2c_host_now(H) { return only(S, WASM_MOD_DRAWS), cost(S, 0), S->ms; }
+u32 w2c_host_now(H) { return S->side == WASM_MOD_SCREEN ? (void)0 : only(S, WASM_MOD_DRAWS), cost(S, 0), S->ms; }
 u32 w2c_host_target(H) { return only(S, WASM_MOD_DRAWS), cost(S, 0), S->feed->target; }
 u32 w2c_host_state(H, u32 p, u32 cap) {   // the bytes written: never more than cap
     only(S, WASM_MOD_DRAWS), cost(S, S->len);
@@ -161,6 +211,55 @@ void w2c_host_text(H, u32 p, u32 n, f32 x, f32 y, f32 size, f32 angle, u32 color
 }
 void w2c_host_bar(H, f32 x, f32 y, f32 w, f32 height, f32 share, u32 color) {
     add_shape(S, &(WasmShape){.what = WASM_SHAPE_BAR, .color = color, .v = {x, y, w, height, share}}, 0, 0);
+}
+// The page's own
+void w2c_host_rect(H, f32 x, f32 y, f32 w, f32 height, u32 fill, u32 line, f32 width) {
+    add_page(S, (WasmPageShape){.what = WASM_PAGE_RECT, .color = fill, .line = line, .v = {x, y, w, height, width}}, 0, 0);
+}
+void w2c_host_line(H, f32 x0, f32 y0, f32 x1, f32 y1, u32 color, f32 width) {
+    add_page(S, (WasmPageShape){.what = WASM_PAGE_LINE, .color = color, .v = {x0, y0, x1, y1, width}}, 0, 0);
+}
+void w2c_host_circle(H, f32 x, f32 y, f32 radius, u32 fill, u32 line, f32 width) {
+    add_page(S, (WasmPageShape){.what = WASM_PAGE_CIRCLE, .color = fill, .line = line, .v = {x, y, radius, width}}, 0, 0);
+}
+void w2c_host_clip(H, f32 x, f32 y, f32 w, f32 height) { add_page(S, (WasmPageShape){.what = WASM_PAGE_CLIP, .v = {x, y, w, height}}, 0, 0); }
+void w2c_host_piece(H, u32 which, u32 p, u32 n, f32 x, f32 y, f32 w, f32 height) {
+    add_page(S, (WasmPageShape){.what = WASM_PAGE_PIECE, .style = which, .v = {x, y, w, height}}, p, n);
+}
+f32 w2c_host_text_fit(H, u32 p, u32 n, f32 x, f32 y, f32 size, f32 w, u32 color, u32 flags) {
+    const char *text = add_page(S, (WasmPageShape){.what = WASM_PAGE_FIT, .style = flags, .color = color, .v = {x, y, size, w}}, p, n);
+    const f32 took = measured(S, WASM_MEASURE_WIDTH, text, n, size, 0, 0);
+    return took < w ? took : w;
+}
+f32 w2c_host_para(H, u32 p, u32 n, f32 x, f32 y, f32 size, f32 w, f32 line, u32 color) {
+    const char *text = color & 255 ? add_page(S, (WasmPageShape){.what = WASM_PAGE_PARA, .color = color, .v = {x, y, size, w, line}}, p, n)
+                                   : (only(S, WASM_MOD_SCREEN), cost(S, n), (const char *)bytes(S, p, n));
+    return measured(S, WASM_MEASURE_PARA, text, n, size, w, line);
+}
+f32 w2c_host_text_width(H, u32 p, u32 n, f32 size) {
+    only(S, WASM_MOD_SCREEN), cost(S, n);
+    return measured(S, WASM_MEASURE_WIDTH, (const char *)bytes(S, p, n), n, size, 0, 0);
+}
+void w2c_host_crumb(H, u32 p, u32 n) { add_page(S, (WasmPageShape){.what = WASM_PAGE_CRUMB}, p, n); }
+void w2c_host_hint(H, u32 button, u32 p, u32 n) { add_page(S, (WasmPageShape){.what = WASM_PAGE_HINT, .style = button}, p, n); }
+void w2c_host_note(H, u32 p, u32 n) { add_page(S, (WasmPageShape){.what = WASM_PAGE_NOTE}, p, n); }
+void w2c_host_screen_close(H) {
+    only(S, WASM_MOD_SCREEN), cost(S, 0);
+#ifdef MOD_SCREEN
+    page.close = 1;
+#endif
+}
+static void not_in_draw(const Side *s) {
+    if (s->side == WASM_MOD_DRAWS) stop(WASM_MOD_WRONG_PLACE);
+}
+u32 w2c_host_store_get(H, u32 p, u32 n, u32 none) { return not_in_draw(S), keep(S, (WasmKeepAsk){.what = WASM_ASK_STORE_GET, .value = none}, p, n, 0); }
+u32 w2c_host_store_set(H, u32 p, u32 n, u32 v) { return not_in_draw(S), keep(S, (WasmKeepAsk){.what = WASM_ASK_STORE_SET, .value = v}, p, n, 0); }
+u32 w2c_host_share(H, u32 p, u32 n, u32 from, u32 size) {
+    return keep(S, (WasmKeepAsk){.what = WASM_ASK_SHARE, .from = bytes(S, from, size), .n = size}, p, n, size);
+}
+u32 w2c_host_shared(H, u32 p, u32 n, u32 to, u32 cap) {   // the bytes written: never more than cap
+    const u32 room = cap < WASM_KEEP_BYTES ? cap : WASM_KEEP_BYTES;
+    return keep(S, (WasmKeepAsk){.what = WASM_ASK_SHARED, .to = bytes(S, to, room), .n = room}, p, n, room);
 }
 #undef S
 #undef H
@@ -196,6 +295,7 @@ static const char *const handlers[] = {MOD_HANDLERS NULL};
 #undef X
 
 static void host(WasmModAnswer answer, void *mod) { sides[WASM_MOD_SCRIPT].answer = answer, sides[WASM_MOD_SCRIPT].mod = mod; }
+static void keep_host(int side, WasmKeepAnswer answer, void *mod) { sides[side].keep = answer, sides[side].keeper = mod; }
 static void end(int side) {
     Side *s = &sides[side];
     if (s->was) wasm2c_mod_free(&s->inst);
@@ -221,6 +321,26 @@ static int call(int handler, const uint32_t fields[WASM_FIELDS], uint32_t steps)
 }
 static uint32_t steps_used(int side) { return (uint32_t)(sides[side].steps_given - sides[side].lim.steps_left); }
 static uint32_t memory(int side) { return sides[side].live ? (uint32_t)sides[side].inst.w2c_memory.size : 0; }
+#ifdef MOD_SCREEN
+static void run_open(void) { w2c_mod_screen_open(&now->inst); }
+static void run_input(void) { w2c_mod_screen_input(&now->inst, page.a, page.b); }
+static void run_page(void) { w2c_mod_screen_draw(&now->inst, now->ms); }
+static int screen(int what, uint32_t a, uint32_t b, const WasmModFeed *feed, uint32_t steps, WasmPage *out) {
+    static void (*const run[])(void) = {[WASM_SCREEN_OPEN] = run_open, [WASM_SCREEN_INPUT] = run_input, [WASM_SCREEN_DRAW] = run_page};
+    Side *s = &sides[WASM_MOD_SCREEN];
+    page.n = page.close = 0, page.text_n = 0, page.a = a, page.b = b;
+    if (what != WASM_SCREEN_INPUT) s->ms = a;   // the presses come with the clock of the frame before
+    int code = WASM_MOD_NOT_LIVE;
+    if (s->live) s->feed = feed, code = guarded(s, run[what], steps);
+    if (code) page.n = 0;
+    *out = (WasmPage){page.shapes, page.text, page.n, page.close};
+    return code;
+}
+static void screen_host(WasmPageMeasure measure, void *user) { page.measure = measure, page.user = user; }
+#else
+#define screen NULL
+#define screen_host NULL
+#endif
 #ifdef MOD_DRAWS
 static void run_draw(void) { now->stay = w2c_mod_draw(&now->inst, now->ms); }
 static int draw(uint32_t ms, const WasmModFeed *feed, const uint8_t *state, uint32_t len, uint32_t steps, int *stay) {
@@ -237,14 +357,13 @@ static int shapes(const WasmBox **box, const WasmShape **out) {
     *box = s->has_box ? &s->at : NULL, *out = s->shapes;
     return s->nshapes;
 }
-static const char *missed(void) { return sides[WASM_MOD_DRAWS].missing ? sides[WASM_MOD_DRAWS].missed : NULL; }
 #else
 #define draw NULL
 #define shapes NULL
-#define missed NULL
 #endif
+static const char *missed(int side) { return sides[side].missing ? sides[side].missed : NULL; }
 EXPORT const WasmModApi *wasm_mod_api(void) {
-    static const WasmModApi api = {WASM_MOD_ABI, sizeof api, handlers, host, start, call, steps_used, memory, end, draw, shapes, missed};
+    static const WasmModApi api = {WASM_MOD_ABI, sizeof api, handlers, host, start, call, steps_used, memory, end, draw, shapes, missed, screen, screen_host, keep_host};
     return &api;
 }
 // WABT ends the program when the PC has no memory for the module, or goes on without looking: here the call ends.

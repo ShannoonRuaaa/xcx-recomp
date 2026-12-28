@@ -21,6 +21,7 @@
 #include "mod_draw.h"
 #include "ui/game_font.h"
 #include "ui/ui_pieces.h"
+#include "ui/button_tiles.h"
 #include "imgui_internal.h"
 #include <math.h>
 #include <stdio.h>
@@ -42,7 +43,7 @@ static ImFont *g_numerals;    // the game's numeral font in the atlas, NULL when
 
 // The game's numerals and icons are read once Battle spoils is Streamlined, the numerals also for a mod that draws a box: with neither
 // nothing is read or loaded.
-static bool g_font_on, g_icons;   // the atlas was made for the panel; the icon sheet is up
+static bool g_font_on, g_icons, g_tiles;   // the atlas was made for the panel; the icon sheet is up; so are the button tiles
 static bool g_numerals_asked;     // the atlas was made with the numerals, if they can be read
 static VkPhysicalDevice g_phys;
 static VkDevice g_dev;
@@ -77,6 +78,7 @@ static void spoils_frame_register(void);
 
 int spoils_panel_pool_need(void) {
     spoils_frame_register();
+    button_tiles_register();   // for the pages of mods
     return ui_pieces_pool_need();
 }
 
@@ -84,6 +86,15 @@ static void assets_up(void) {   // the icon sheet and the frame's pieces, once B
     g_icons = true;
     game_icons_up(g_phys, g_dev, g_queue, g_family);
     if (ui_pieces_pool_need()) ui_pieces_up(g_phys, g_dev, g_queue, g_family, g_format);
+}
+
+// The button tiles of the pages of mods, with the first page that opens: at Original nothing else has brought the pieces up.
+void spoils_panel_tiles(void) {
+    if (!g_dev || g_tiles) return;
+    g_tiles = true;
+    button_tiles_want();
+    if (!g_icons) assets_up();
+    else ui_pieces_up(g_phys, g_dev, g_queue, g_family, g_format);
 }
 
 // Only kept here at Original: the icons and pieces go up with the font made once Battle spoils is Streamlined.
@@ -94,7 +105,7 @@ void spoils_panel_up(VkPhysicalDevice phys, VkDevice dev, VkQueue q, uint32_t qu
 
 void spoils_panel_down(VkDevice dev) {
     if (g_icons) ui_pieces_down(dev), game_icons_down(dev);
-    g_icons = false, g_dev = VK_NULL_HANDLE;
+    g_icons = g_tiles = false, g_dev = VK_NULL_HANDLE;
 }
 
 static void names_font(ImFontAtlas *fa, float px, const void *latin, int latin_size) {

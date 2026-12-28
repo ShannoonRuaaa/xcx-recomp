@@ -281,18 +281,23 @@ static Module *known(const char *path) {
 }
 
 // The .wasm files a mod.json names, plain file names (mod_package.c and mod_draw.c say what is wrong with any other): its script's and the one
-// that draws, which may be the same. How many, 0 to 2.
-static int files_of(const char *dir, char paths[2][1300]) {
-    static const char *const keys[] = {"script", "draw"};
+// that draws, and its page's ("menu"); any may be the same. How many.
+enum { WASM_FILES = 3 };
+static int files_of(const char *dir, char paths[WASM_FILES][1300]) {
+    static const char *const keys[] = {"script", "draw", "screen"};
     char name[64], json[1300];
     uint64_t n = 0;
     int files = 0;
     if (snprintf(json, sizeof json, "%s/mod.json", dir) >= (int)sizeof json) return 0;
     char *text = (char *)plat_file_read(json, &n);
-    for (int k = 0; text && k < 2; k++) {
-        const size_t len = json_copy(text, n, keys[k], name, sizeof name) ? strlen(name) : 0;
+    for (int k = 0; text && k < WASM_FILES; k++) {
+        size_t in = n;
+        const char *from = strcmp(keys[k], "screen") ? text : json_object(text, n, "menu", &in);
+        const size_t len = from && json_copy(from, in, keys[k], name, sizeof name) ? strlen(name) : 0;
         if (len <= 5 || strcmp(name + len - 5, ".wasm") || strspn(name, "abcdefghijklmnopqrstuvwxyz0123456789_-") != len - 5) continue;
-        if (snprintf(paths[files], 1300, "%s/%s", dir, name) < 1300 && (!files || strcmp(paths[0], paths[1]))) files++;
+        int is_new = snprintf(paths[files], 1300, "%s/%s", dir, name) < 1300;
+        for (int i = 0; i < files; i++) is_new &= !!strcmp(paths[i], paths[files]);
+        files += is_new;
     }
     free(text);
     return files;
@@ -338,7 +343,7 @@ static int file_state(const char *path, char *why, size_t cap) {
 // RomfsModsBuilder's state (romfs_mods.h): the mod comes in when each of its files is ready, and one that can't be is what counts.
 static int state(const char *dir, char *why, size_t cap) {
     static const int weight[] = {0, 2, 3, 1};   // of the answers: failed, then being made, then made too late for this run
-    char paths[2][1300], one[WHY + 100];
+    char paths[WASM_FILES][1300], one[WHY + 100];
     int worst = 0;
     if (cap) why[0] = 0;
     for (int i = 0, n = files_of(dir, paths); i < n; i++) {
@@ -350,7 +355,7 @@ static int state(const char *dir, char *why, size_t cap) {
 }
 
 static void again(const char *dir) {
-    char paths[2][1300];
+    char paths[WASM_FILES][1300];
     const int n = files_of(dir, paths);
     plat_mutex_lock(&lock);
     for (int i = 0; i < n; i++) {

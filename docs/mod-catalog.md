@@ -74,8 +74,9 @@ Press A or X on a card. Most of the time that is all. The catalog asks first whe
 When it can't be turned on, or one it needs can't, everything stays as it was, and a line over the cards says which mod refused
 and why.
 
-Mods that change the game's files or data tables, or run a script, wait for the next start of the game. Their cards say
-**Next start** until then, and putting the change back takes that off again.
+Mods that change the game's files or data tables wait for the next start of the game, and so do some that run a script;
+the others with a script switch at once ([Lua mods](lua-mods.md) says which). The cards of those that wait say **Next start**
+until then, and putting the change back takes that off again.
 
 At most 64 script mods and 256 mods that change game files can be on at once. The catalog says so when one more doesn't fit.
 

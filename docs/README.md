@@ -119,6 +119,7 @@ Mods that add new content to the game: regions, enemies, collectibles and more. 
 | [Answered flags and options](mod-flag-answers.md) | flags a built-in feature answers or hears, and the numbers a mod gives a feature in `mod.json` |
 | [Settings pages](mod-settings.md) | a settings page for your mod in F1 > Mods, from `mod.json` or Lua: sections, descriptions, translations; conditions in your tables that follow a setting without a restart; variants and table values picked by a setting |
 | [WebAssembly mods](wasm-mods.md) | a mod's script, or the box it draws on the field, in C or another language that compiles to WebAssembly: its functions, calls and limits, and making it ready |
+| [Pages in the game's menu](mod-screens.md) | a full page of your mod that opens from the game's own menu: lists, windows and texts in the game's look, with the controller |
 | [Mod logic](mod-logic.md) | game events and actions: a Lua mod that reacts to defeats, loads and areas without slowing the game |
 | [Collectopedia pictures](collectopedia-pictures.md) | giving each new collectible its own picture |
 | [Mod status lines](mod-status.md) | a short line under a mod's row in the Mods tab about the save you have loaded |
@@ -138,7 +139,7 @@ Mods that add new content to the game: regions, enemies, collectibles and more. 
 | [Maxwell and NVN behavior](maxwell.md) | quirks of the Switch GPU that a port has to match |
 | [Game data tables](game-data-tables.md) | finding values in the game's data files |
 | [Main menu rows](menu-rows.md) | changing what the in-game main menu shows and does |
-| [Tutorials of the recomp's features](tutorials.md) | explaining a feature in the game's own tip window |
+| [Tutorials](tutorials.md) | explaining a feature, or a mod of your own, in the game's own tip window |
 | [Creator's 8-row list](creator-layout.md) | making room for an eighth row in the creator's category list |
 | [Simulated online design](sim-online/design.md) | how simulated online plugs into the game |
 

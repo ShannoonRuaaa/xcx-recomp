@@ -107,7 +107,7 @@ int main(void) {
         const char *end = memchr(out, 0, sizeof out);
         if (!end) { CHECK(!"a text without an end"); break; }
         for (size_t at = 0, k; out[at]; at += k)
-            if (!(k = character((const unsigned char *)out + at, (size_t)(end - out) - at))) { CHECK(!"a text that is none"); break; }
+            if (!(k = wasm_draw_character((const char *)out + at, (size_t)(end - out) - at))) { CHECK(!"a text that is none"); break; }
         if (why) continue;
         through++;
         int fine = r.what < WASM_SHAPE_KINDS && f.area >= 0 && f.area <= (float)WASM_AREA * WASM_BOX_W * WASM_BOX_H;

@@ -68,6 +68,7 @@ int mod_game_answer(const char *owner,const char *name,uint32_t value) { printf(
 void mod_game_answers_drop(const char *owner) { printf("game: %s answers no more\n",owner); }
 int mod_game_flag(const char *owner,const char *name,uint32_t value) { printf("game: %s flag %s = %u\n",owner,name,value); return 1; }
 int mod_game_give(const char *owner,uint32_t type,uint32_t id,uint32_t count) { printf("game: %s give %u %u %u\n",owner,type,id,count); return 1; }
+int mod_game_tutorial(const char *owner) { printf("game: %s tutorial\n",owner); return 1; }
 int mod_game_toast(const char *owner,const char *text) { if (bench_left < 0) printf("game: %s toast %s\n",owner,text); return 1; }   // quiet in the bench
 int test_there=1;   // tests/mods/switch_driver.c
 int mod_game_features_known(void) { return 1; }

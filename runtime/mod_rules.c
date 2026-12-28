@@ -18,6 +18,7 @@
 #include "mod_events.h"
 #include "mod_ids.h"
 #include "mod_state.h"
+#include "mod_tutorials.h"
 #include "mod_status.h"
 #include "mod_text.h"
 #include "ov.h"
@@ -64,7 +65,7 @@ enum { O_LIT, O_VAL, O_EV, O_FLAG };
 typedef struct { uint8_t k; uint32_t v; } Opnd;
 enum { C_NZ, C_EQ, C_NE, C_LT, C_LE, C_GT, C_GE, C_CHANCE };
 typedef struct { uint8_t op, neg; Opnd a, b; } Cond;
-enum { A_SET, A_ADD, A_SUB, A_FLAG, A_GIVE, A_TOAST };
+enum { A_SET, A_ADD, A_SUB, A_FLAG, A_GIVE, A_TOAST, A_TUTORIAL };
 typedef struct { uint8_t verb, has_x; uint16_t target; Opnd x, y, z; } Act;
 typedef struct {
     uint32_t on;   // a bit per event kind
@@ -379,7 +380,8 @@ static int action(Ctx *x, const char *s, size_t n, uint32_t on, Act *a, const ch
     int k = tokens(s, n, t, &bad);
     memset(a, 0, sizeof *a);
     if (k < 0) { FAIL(x, "%s: can't read it at \"%.*s\"", where, (int)(s + n - bad), bad); return 0; }
-    if (k < 2 || t[0].op) { FAIL(x, "%s: an action starts with set, add, sub, flag, give or toast", where); return 0; }
+    if (k == 1 && jeq(t[0].s, t[0].n, "tutorial")) { a->verb = A_TUTORIAL; return 1; }
+    if (k < 2 || t[0].op) { FAIL(x, "%s: an action starts with set, add, sub, flag, give, toast or tutorial", where); return 0; }
     if (jeq(t[0].s, t[0].n, "set") || jeq(t[0].s, t[0].n, "add") || jeq(t[0].s, t[0].n, "sub")) {
         a->verb = t[0].s[0] == 's' ? (t[0].s[1] == 'e' ? A_SET : A_SUB) : A_ADD;
         if (k != 3) { FAIL(x, "%s: \"%.*s <value> <number or operand>\"", where, (int)t[0].n, t[0].s); return 0; }
@@ -414,7 +416,7 @@ static int action(Ctx *x, const char *s, size_t n, uint32_t on, Act *a, const ch
         a->verb = A_TOAST, a->target = (uint16_t)i, a->has_x = k == 3;
         return k == 2 || operand(x, &t[2], on, &a->x, where);
     }
-    FAIL(x, "%s: \"%.*s\" is no action of this build (set, add, sub, flag, give, toast); a newer build's needs its capability in \"requires\"", where, (int)t[0].n, t[0].s);
+    FAIL(x, "%s: \"%.*s\" is no action of this build (set, add, sub, flag, give, toast, tutorial); a newer build's needs its capability in \"requires\"", where, (int)t[0].n, t[0].s);
     return 0;
 }
 
@@ -906,7 +908,7 @@ static void toast_text(const Text *t, int has_n, uint32_t n, char *out, size_t c
 }
 
 static void act(Logic *L, const Act *a, const ModEvent *e) {
-    if (a->verb >= A_FLAG && L->refused) return;   // the queue refused one of this event's: the rest would be too
+    if (a->verb >= A_FLAG && a->verb != A_TUTORIAL && L->refused) return;   // the queue refused one of this event's: the rest would be too
     const uint32_t x = a->has_x ? read_op(L, &a->x, e) : 0;
     switch (a->verb) {
     case A_SET: case A_ADD: case A_SUB: {
@@ -926,6 +928,7 @@ static void act(Logic *L, const Act *a, const ModEvent *e) {
         L->refused = !mod_action_toast(L->owner, text);
         break;
     }
+    case A_TUTORIAL: mod_tutorials_ask(L->owner); break;   // not queued: it waits for the field itself
     }
 }
 

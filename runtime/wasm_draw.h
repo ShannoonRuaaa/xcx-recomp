@@ -19,6 +19,8 @@ typedef const char *(*WasmDrawName)(const char *name, void *user);
 
 typedef struct { float area; } WasmDrawFrame;   // what the frame has painted; {0} at its start
 
+// Bytes of the UTF-8 character at s, 0 when it is none that a mod may show.
+size_t wasm_draw_character(const char *s, size_t n);
 // NULL when it can be drawn, else why not (a constant).
 const char *wasm_draw_box(const WasmBox *b);
 // The same for a shape. A text comes out in `text`, always a whole UTF-8 string of printable characters.

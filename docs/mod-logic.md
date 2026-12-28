@@ -17,7 +17,7 @@ What a mod may rely on, and what it may not, is in [lua-mods.md](lua-mods.md), "
 
 Code: `runtime/mod_events.c` (events and the action queue), `runtime/mod_rules.c` (rules and answers), `runtime/chest_roll.c`
 (the chest rank roll, which asks for an answer), `runtime/game_watch.c`
-(fast travel, party wipe, zone moves, coming into New LA and a defeat's family, noticed while a mod listens),
+(fast travel, party wipe, zone moves and coming into New LA, noticed while a mod listens, and a defeat's family),
 `runtime/game_field.c` (the defeat report and the field's HUD state), `runtime/mod_game.c` (the Lua side). Tests:
 `tests/mod_events_test.py`,
 `tests/mod_rules_test.py`, `tests/chest_roll_test.py`, `tests/game_watch_test.py`, `tests/game_field_test.py`, `tests/mods/test_game.py`.
@@ -26,7 +26,8 @@ Code: `runtime/mod_events.c` (events and the action queue), `runtime/mod_rules.c
 
 | Event | Fields |
 |---|---|
-| `enemy.defeated` | `row` (the enemy's row), `family`, `kind` (the family, or a number of its own for an enemy without one) |
+| `enemy.defeated` | `row` (the enemy's row), `family`, `kind` (the family, or a number of its own for an enemy without one), `own` (0 when the game doesn't count it for this player) |
+| `chest.dropped` | `row` (the enemy that left it), `rank` (1 gold, 2 silver, 3 bronze) |
 | `save.loaded` | |
 | `zone.entered` | `zone`, `from` (0 for the first zone after a load) |
 | `zone.moved` | `zone`, `from` (a move to another area by any route) |
@@ -37,6 +38,15 @@ Code: `runtime/mod_events.c` (events and the action queue), `runtime/mod_rules.c
 - `enemy.defeated` comes from the game's own defeat report, the one its squad tasks hear, so every defeat counts the
   same way whoever landed the blow. `family` is the enemy's family as the game counts it for its statistics (0 for an
   enemy it counts under none); `kind` is `family` when there is one, so a mod can tell a run of the same kind of enemy.
+  `own` is 1 for a defeat of this player's party. It is 0 only in a co-op session, when the game doesn't count the defeat in
+  this player's statistics: another player made it, or nobody did (a fall). The `family` of such a defeat is 0. A streak that
+  a partner shouldn't break asks `event.own == 1`.
+- `chest.dropped` fires for each chest a defeated enemy leaves, as the game rolls its rank: after that enemy's
+  `enemy.defeated`, before the chest is opened. An enemy can leave several, or none.
+  In co-op it can come for another player's defeat too, after an `enemy.defeated` whose `own` is 0.
+- `chest.dropped` and `own` came after the rest: a mod that uses either names the capability `chest-events` in
+  `"requires"`, so an older build leaves the mod out and says why. A script can also ask `host.has('game.chest.dropped')`
+  and `host.has('enemy.defeated.own')`.
 - `save.loaded` fires once the world is up with that save (a New Game counts as a load; switching mods in the Mods tab
   does not). Whatever a mod keeps for one save is reset here. A mod turned on while a save is up hears its first one at
   the next load.
@@ -46,7 +56,7 @@ Code: `runtime/mod_events.c` (events and the action queue), `runtime/mod_rules.c
 - `city.entered` fires when the party comes into New LA from the field, on foot, by Skell or flying; moving between
   its districts or out of it is no entry.
 
-The game watch notices the last four only while a mod listens for one of them. The events need the game's 2.0.0 update,
+The game watch notices `fast.traveled`, `party.wiped`, `zone.moved` and `city.entered` only while a mod listens for one of them. The events need the game's 2.0.0 update,
 where the hooks they come from were checked; on another build none fire. That build registers the capability
 `game-events` (`docs/mod-state.md`, "Mods that need a capability"): a mod whose data needs its script names it, so on
 another build it is not applied at all rather than half. A mod whose data needs its rules names `mod-rules` the same
@@ -68,6 +78,7 @@ off in the Mods tab stops at once; one that waits for the next start to stop hea
 | flag *name* *value* | sets a flag the mod's `mod.json` declares (`docs/mod-state.md`) |
 | give *type* *id* *count* | adds an item through the game's own add, as a reward would (type 1-63 but 27, id 1-8191, count 1-99) |
 | toast *text* | a notice card at the top left of the field, for 4 seconds, when the field is quiet |
+| tutorial | opens the mod's tutorial in the game's tip window, once in a save, when the field is free ([Tutorials](https://github.com/jmars125/xcx-recomp/blob/master/docs/tutorials.md#from-any-mod)); it isn't queued, and waits for the field itself |
 
 A toast waits while the game's map, a menu, a cutscene or a movie is up, and while the game shows a notice of its own
 in that corner; one that is up hides then too. Toasts show one at a time; at most 4 wait, and a fifth pushes out the
@@ -109,7 +120,7 @@ in order. A rule has no loop and runs no other rule, so an event costs at most i
   `event.<field>` (the fields in the table above; a rule on several events may read only a field they all have) and
   `flag:<name>` (a flag its `mod.json` declares in `"flags"`, checked when the rules load; in a rule a flag's name is
   lower case letters, digits, `.`, `_`, `:`, `/` and `-`).
-- **Actions**: `set`, `add`, `sub`, and the queued ones above: `flag <name> <operand>`, `give <type> <id> <count>`,
+- **Actions**: `set`, `add`, `sub`, `tutorial`, a word alone (`"requires": ["mod-tutorials"]`), and the queued ones above: `flag <name> <operand>`, `give <type> <id> <count>`,
   `toast <text> [operand]`. A queued action takes its operands as they are when the rule runs; a number written in a
   `give` is checked when the rules load. Once one of a mod's queued actions is refused, for any reason (a full queue,
   a value too big for the flag, a count out of range), the rest of its queued actions in that event are skipped. A
@@ -117,7 +128,7 @@ in order. A rule has no loop and runs no other rule, so an event costs at most i
   code, then the language without its region, then `en`, then the first given. Each text has at least one language; each is UTF-8 without control characters, of 1 to 95 bytes
   with each `{n}` counted as 10 (the longest number), so a toast is never cut.
 - **Shared or local**: `set`, `add`, `sub`, `flag`, `give` and answers change what two games in co-op must agree on
-  (shared); `toast` stays in the game that shows it (local). A mod whose rules only toast may say `"coop": "local"`
+  (shared); `toast` and `tutorial` stay in the game that shows them (local). A mod whose rules only do those may say `"coop": "local"`
   ([lua-mods.md](lua-mods.md)); one with any shared action should be `"shared"`, the default (nothing checks it yet).
 - A Lua package with the same id reads the values with `host.value(name)` ([lua-mods.md](lua-mods.md)).
 - **Later additions** to rules (an event, a condition, an action) each come with a capability name of their own,
@@ -230,6 +241,7 @@ A script's answer stays one number given ahead (`host.answer.set`).
 
 `examples/mods/kill-chain-rules/mod.json` is the chain through a table above, with notices: Kill Chain in its simplest form, with no counter on
 the screen. Copy its folder into `mods/` and turn on `kill-chain-rules` in the Mods tab. A mod of rules alone needs no `romfs` folder.
+`examples/mods/gold-chests/mod.json` counts the player's own defeats since the last gold chest and says so when the next one drops.
 
 ## What it costs
 
@@ -259,7 +271,7 @@ Per `enemy.defeated`, on the thread that fired it:
 | 8 actions queued and one frame's drain | 0.6 us | 1.2 us |
 
 On top of that, in one event each mod's rules read at most its 16 flags and write at most its 32 kept values through
-the mod state: a short lock in `runtime/mod_state.c` each, and a search of that save's values for the name.
+the mod state: a short lock in `runtime/mod_state.c` each, and a look-up of the value by its hash.
 
 The costliest frame is a give: each item added is a call of the game's own add, so a frame that adds its 8 took
 0.13-0.23 ms on a desktop in the game (0.5 ms for the first give after a start).

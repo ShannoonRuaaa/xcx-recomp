@@ -1347,12 +1347,18 @@ class ModsTest(unittest.TestCase):
         self.assertTrue(any('Bad Script' in n and 'script mod' in n for n in game_notes), game_notes)
         self.assertTrue(any('Bad Data' in n and 'script mod' not in n for n in game_notes), game_notes)
 
-    def test_a_mod_that_only_draws_has_a_row(self):
+    def test_a_mod_that_only_draws_or_only_has_a_page_has_a_row(self):
+        for card in ('{"id": "draws", "draw": "main.wasm"}', '{"id": "draws", "menu": {"screen": "main.wasm"}}'):
+            with self.subTest(card=card):
+                self.module_row(card)
+
+    def module_row(self, card):
         # a mod.json with "draw" and no script, romfs folder or mod.ini (docs/wasm-mods.md), as the example that draws: data alone
         game, mods_dir = Path(self.tmp.name) / 'game', self.dest / 'mods'
         for root in (game, mods_dir):
+            shutil.rmtree(root, ignore_errors=True)
             (root / 'draws').mkdir(parents=True)
-            (root / 'draws' / 'mod.json').write_text('{"id": "draws", "draw": "main.wasm"}', encoding='utf-8')
+            (root / 'draws' / 'mod.json').write_text(card, encoding='utf-8')
         out = subprocess.run([str(self.scan_exe())], env=dict(os.environ, XCX_MOD_DIR=str(game), XCX_MOD_SCAN_ON='draws'),
                              capture_output=True, text=True, encoding='utf-8', check=True).stdout
         self.assertNotIn('is not read', out)

@@ -202,21 +202,27 @@ JSON_SCRIPT = re.compile(rb'[ \t\r\n]*:[ \t\r\n]*"([^"\\]*)"')
 JSON_MEMBER = re.compile(rb'[ \t\r\n]*:')
 
 
-def names_script(data, key=b'script', kinds=(b'.lua', b'.wasm')):
-    """Whether the bytes of a mod.json name a script, found as the game finds it (runtime/mod_json.h, json_names_script):
-    the first top-level "script" counts, and neither a byte order mark nor JSON that is wrong elsewhere hides it. A
-    strict reader here would call a mod harmless whose code the game runs. key, kinds: another key and its file's endings."""
+def top_member(data, key):
+    """Where the value of a mod.json's first top-level member of this name begins in its bytes, or None. Found as the game finds it
+    (runtime/mod_json.h, json_at): neither a byte order mark nor JSON that is wrong elsewhere hides it."""
     depth = at = 0
     while token := JSON_TOKEN.search(data, at):
         at = token.end()
         if token[1] is None:
             depth += 1 if token[0] in b'{[' else -1
         elif not token[2]:   # a string without its end
-            return False
+            return None
         elif depth == 1 and token[1] == key and JSON_MEMBER.match(data, at):
-            value = JSON_SCRIPT.match(data, at)
-            return bool(value) and any(len(value[1]) > len(k) and value[1].endswith(k) for k in kinds)
-    return False
+            return at
+    return None
+
+
+def names_script(data, key=b'script', kinds=(b'.lua', b'.wasm')):
+    """Whether the bytes of a mod.json name a script (runtime/mod_json.h, json_names_script). A strict reader here would call a mod
+    harmless whose code the game runs. key, kinds: another key and its file's endings."""
+    at = top_member(data, key)
+    value = JSON_SCRIPT.match(data, at) if at is not None else None
+    return bool(value) and any(len(value[1]) > len(k) and value[1].endswith(k) for k in kinds)
 
 
 def script_mod(folder):
@@ -240,8 +246,10 @@ def card_has_script(data):
 
 
 def card_has_program(data):
-    """card_has_script, or its "draw" names a .wasm file (runtime/mod_draw.c): both are run from the mod's own folder."""
-    return card_has_script(data) or names_script(data, b'draw', (b'.wasm',))   # the script's limit is not this one's
+    """card_has_script, or its "draw" names a .wasm file (runtime/mod_draw.c), or it has a "menu", a page
+    (runtime/mod_screen.c): all are run from the mod's own folder."""
+    # the script's limit is not this one's
+    return card_has_script(data) or names_script(data, b'draw', (b'.wasm',)) or top_member(data, b'menu') is not None
 
 
 LISTS = {'romfs': 'romfs-enabled.txt', 'lua': 'enabled.txt'}

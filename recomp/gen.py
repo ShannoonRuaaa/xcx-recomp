@@ -605,6 +605,8 @@ class Emitter:
 
         if self.mod_menu_hook and entry == mod_menu.ROW_HANDLER:
             out.append('    if (rt_mod_menu_row(c)) return;')
+        if self.mod_menu_hook and entry == mod_menu.INTEL_HANDLER:
+            out.append('    if (rt_mod_screen_row(c)) return;')
         if self.mod_menu_hook and entry in mod_menu.LIFETIME:
             out.append('    rt_mod_menu_invalidate();')
         if self.mod_menu_hook and entry == mod_menu.LABEL_ENTRY:
@@ -755,6 +757,8 @@ class Emitter:
                 if self.grass_empty and (hook := grass_empty.after(mod, a)):
                     emit(i, '    ' + hook)
                 if self.stack_size and (hook := stack_size.after(mod, a)):
+                    emit(i, '    ' + hook)
+                if self.field and (hook := field.after(mod, a)):
                     emit(i, '    ' + hook)
             elif k == 'trap':
                 emit(i, f'    {spill}{fx(i, ins.code)}')
@@ -1170,6 +1174,7 @@ def main():
     render_lists.validate_patches(table)
     layout_files.validate_patches(table)
     enemy_index.validate_patches(table)
+    field.validate_patches(table)
     regions.validate_patches(table)
     session_test.validate_patches(table)
     coop_hooks.validate_patches(table)

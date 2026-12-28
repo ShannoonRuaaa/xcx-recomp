@@ -133,7 +133,7 @@ void rt_mods_start(void) {
     }
     mod_menu_reset();mod_native_ui_reset();mod_native_ui_set_wake(wake_worker);mod_game_set_wake(wake_worker_try);
     extern int rt_native_ui_capable(void);mod_native_ui_support(rt_native_ui_capable());
-    extern int rt_mod_menu_capable(void);mod_menu_support(rt_mod_menu_capable());
+    mod_menu_support(rt_mod_menu_capable());
     strcpy(mods_root,root);
     modlib_on_switch(rt_mods_look_again);
     plan=mod_packages_read(root,log_message);

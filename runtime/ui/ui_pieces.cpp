@@ -36,6 +36,8 @@ struct Tex {
 };
 struct Pic {
     char name[136];   // a mod's piece: "<mod>/<name>"
+    uint8_t *(*make)(uint32_t *w, uint32_t *h);   // ui_pic_made
+    bool wanted;      // of a made one: it is made at the next ui_pieces_up
     int n;            // textures loaded (0 until ui_pieces_up)
     bool tried;
     Tex t[3];
@@ -68,6 +70,12 @@ int ui_pic_mod(const char *mod, const char *name) {
     snprintf(full, sizeof full, "%s/%s", mod, name);
     return ui_pic_png(full);
 }
+int ui_pic_made(const char *name, uint8_t *(*make)(uint32_t *w, uint32_t *h)) {
+    const int i = ui_pic_png(name);
+    if (i >= 0) pics[i].make = make;
+    return i;
+}
+void ui_pic_want(int pic) { if (pic >= 0) pics[pic].wanted = true; }
 int ui_pieces_pool_need(void) { return npics * 3; }
 
 // From the environment only: a tool for painting pieces, which players have no use for.
@@ -225,6 +233,12 @@ static int load_png(int pi, Pending *out) {
         out[i].size = (size_t)out[i].w * out[i].h * 4;
     }
     return got;
+}
+
+static int load_made(int pi, Pending *out) {
+    if (!(out->data = pics[pi].make(&out->w, &out->h))) return 0;
+    out->pic = pi, out->piece = 0, out->size = (size_t)out->w * out->h * 4;
+    return 1;
 }
 
 // ---- Vulkan ------------------------------------------------------------------------------------------------------
@@ -390,9 +404,9 @@ int ui_pieces_up(VkPhysicalDevice phys, VkDevice dev, VkQueue q, uint32_t queue_
     static Pending pd[MAXPICS * 3];
     int np = 0, files = 0;
     for (int i = 0; i < npics; i++) {
-        if (pics[i].tried) continue;
+        if (pics[i].tried || (pics[i].make && !pics[i].wanted)) continue;
         pics[i].tried = true;
-        int got = load_png(i, pd + np);
+        int got = pics[i].make ? load_made(i, pd + np) : load_png(i, pd + np);
         np += got, files += got > 0;
     }
     const double t_read = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();

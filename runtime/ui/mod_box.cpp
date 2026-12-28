@@ -35,30 +35,52 @@ static void hud_panel(ImDrawList *dl, int style, float x0, float y0, float x1, f
 
 static ImU32 color_of(uint32_t rgba) { return IM_COL32(rgba >> 24, rgba >> 16 & 255, rgba >> 8 & 255, rgba & 255); }
 
-static void draw_text(ImDrawList *dl, const WasmShape &s, const char *str, ImVec2 at, float u, ImFont *f) {
-    const float size = s.v[2] * u;
+// The point of a text's first letter, from the one its style places it by.
+static ImVec2 text_start(uint32_t style, float size, const char *str, ImVec2 at, ImFont *f) {
     ImVec2 p = at;
-    if (s.style & (WASM_TEXT_CENTER | WASM_TEXT_RIGHT | WASM_TEXT_MIDDLE)) {
+    if (style & (WASM_TEXT_CENTER | WASM_TEXT_RIGHT | WASM_TEXT_MIDDLE)) {
         const ImVec2 sz = f->CalcTextSizeA(size, FLT_MAX, 0, str);
-        p.x -= s.style & WASM_TEXT_RIGHT ? sz.x : s.style & WASM_TEXT_CENTER ? sz.x * 0.5f : 0;
-        p.y -= s.style & WASM_TEXT_MIDDLE ? sz.y * 0.5f : 0;
+        p.x -= style & WASM_TEXT_RIGHT ? sz.x : style & WASM_TEXT_CENTER ? sz.x * 0.5f : 0;
+        p.y -= style & WASM_TEXT_MIDDLE ? sz.y * 0.5f : 0;
     }
-    if (s.v[3] == 0) {
-        dl->AddText(f, size, p, color_of(s.color), str);
-        return;
-    }
+    return p;
+}
+
+void mod_box_turned(ImDrawList *dl, uint32_t style, float size, float angle, ImU32 color, const char *str, ImVec2 at, ImFont *f) {
+    const ImVec2 p = text_start(style, size, str, at, f);
     // turned about the point the mod gave. The font puts a text on whole pixels, which would make one that moves jump: it is laid out
     // from a whole pixel, and each corner then goes where the point really is
     const ImVec2 whole(floorf(at.x), floorf(at.y));
     const int v0 = dl->VtxBuffer.Size;
     // the font leaves out letters outside the clip it is given, which here would be the ones outside before the turn: it gets none, and
     // the box's own clip cuts what is drawn
-    f->RenderText(dl, size, ImVec2(whole.x + floorf(p.x - at.x), whole.y + floorf(p.y - at.y)), color_of(s.color), ImVec4(-1e6f, -1e6f, 1e6f, 1e6f), str, str + strlen(str));
-    const float ca = cosf(s.v[3]), sa = sinf(s.v[3]);
+    f->RenderText(dl, size, ImVec2(whole.x + floorf(p.x - at.x), whole.y + floorf(p.y - at.y)), color, ImVec4(-1e6f, -1e6f, 1e6f, 1e6f), str, str + strlen(str));
+    const float ca = cosf(angle), sa = sinf(angle);
     for (int v = v0; v < dl->VtxBuffer.Size; v++) {
         ImVec2 &q = dl->VtxBuffer[v].pos;
         const float x = q.x - whole.x, y = q.y - whole.y;
         q = ImVec2(at.x + x * ca - y * sa, at.y + x * sa + y * ca);
+    }
+}
+
+void mod_box_shape(ImDrawList *dl, uint32_t what, uint32_t style, const float *v, ImU32 color, ImU32 line, float X, float Y, float u, uint64_t now_ms) {
+    const auto at = [&](float x, float y) { return ImVec2(X + x * u, Y + y * u); };
+    const ImVec2 p0 = at(v[0], v[1]), p1 = at(v[0] + v[2], v[1] + v[3]);
+    switch (what) {
+    case WASM_SHAPE_PANEL: hud_panel(dl, (int)style, p0.x, p0.y, p1.x, p1.y, v[4] * u, u, now_ms); break;
+    case WASM_SHAPE_QUAD: {
+        ImVec2 q[4];
+        int m = 0;
+        for (int k = 0; k < 4; k++)   // a corner given twice makes a triangle
+            if (!k || v[2 * k] != v[2 * k - 2] || v[2 * k + 1] != v[2 * k - 1]) q[m++] = at(v[2 * k], v[2 * k + 1]);
+        if (m > 2 && color >> IM_COL32_A_SHIFT & 255) dl->AddConvexPolyFilled(q, m, color);
+        if (m > 1 && line >> IM_COL32_A_SHIFT & 255 && v[8] > 0) dl->AddPolyline(q, m, line, style & WASM_QUAD_OPEN ? 0 : ImDrawFlags_Closed, v[8] * u);
+        break;
+    }
+    case WASM_SHAPE_BAR:
+        dl->AddRectFilled(p0, p1, IM_COL32(60, 66, 80, 200));
+        dl->AddRectFilled(p0, ImVec2(p0.x + (p1.x - p0.x) * v[4], p1.y), color);
+        break;
     }
 }
 
@@ -90,33 +112,13 @@ void mod_box_draw(ImDrawList *dl, const WasmBox *box, const WasmShape *shapes, i
             left_out(mod, why);
             continue;
         }
-        const ImVec2 p0 = at(v[0], v[1]);
-        const ImU32 col = color_of(s.color);
-        switch (s.what) {
-        case WASM_SHAPE_PANEL: {
-            const ImVec2 p1 = at(v[0] + v[2], v[1] + v[3]);
-            hud_panel(dl, (int)s.style, p0.x, p0.y, p1.x, p1.y, v[4] * u, u, now_ms);
-            break;
+        if (s.what != WASM_SHAPE_TEXT) {
+            mod_box_shape(dl, s.what, s.style, v, color_of(s.color), color_of(s.line), X, top, u, now_ms);
+            continue;
         }
-        case WASM_SHAPE_QUAD: {
-            ImVec2 q[4];
-            int m = 0;
-            for (int k = 0; k < 4; k++)   // a corner given twice makes a triangle
-                if (!k || v[2 * k] != v[2 * k - 2] || v[2 * k + 1] != v[2 * k - 1]) q[m++] = at(v[2 * k], v[2 * k + 1]);
-            if (m > 2 && s.color & 255) dl->AddConvexPolyFilled(q, m, col);
-            if (m > 1 && s.line & 255 && v[8] > 0) dl->AddPolyline(q, m, color_of(s.line), s.style & WASM_QUAD_OPEN ? 0 : ImDrawFlags_Closed, v[8] * u);
-            break;
-        }
-        case WASM_SHAPE_TEXT:
-            draw_text(dl, s, str, p0, u, s.style & WASM_TEXT_NUMERALS && numerals && has_all(numerals, str) ? numerals : font);
-            break;
-        case WASM_SHAPE_BAR: {
-            const float y1 = top + (v[1] + v[3]) * u, x1 = X + (v[0] + v[2]) * u;
-            dl->AddRectFilled(p0, ImVec2(x1, y1), IM_COL32(60, 66, 80, 200));
-            dl->AddRectFilled(p0, ImVec2(p0.x + (x1 - p0.x) * v[4], y1), col);
-            break;
-        }
-        }
+        ImFont *f = s.style & WASM_TEXT_NUMERALS && numerals && has_all(numerals, str) ? numerals : font;
+        if (v[3] != 0) mod_box_turned(dl, s.style, v[2] * u, v[3], color_of(s.color), str, at(v[0], v[1]), f);
+        else dl->AddText(f, v[2] * u, text_start(s.style, v[2] * u, str, at(v[0], v[1]), f), color_of(s.color), str);
     }
     dl->PopClipRect();
 }

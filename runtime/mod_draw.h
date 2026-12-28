@@ -15,7 +15,7 @@ enum { MOD_DRAW_MAX = 16 };   // mods that draw at once; more are left out with 
 
 // Once a frame before the others: the enabled mods' modules, read again when the mods change; one that was stopped starts again after a save load.
 // 1 when a mod wants to be asked this frame. A mod whose last draw returned 0 is asleep until one of its values or settings
-// changes or a save loads, so a mod with nothing to show costs one comparison.
+// changes, its script shows or shares something else or a save loads, so a mod with nothing to show costs one comparison.
 int mod_draw_wants(void);
 int mod_draw_boxes(void);   // any thread: 1 while a mod wants a box, so that the field's state is kept for it (game_field.c)
 int mod_draw_count(void);   // the mods there are, in the order of the Mods tab's list: the order their boxes stack in

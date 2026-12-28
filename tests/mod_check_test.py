@@ -28,6 +28,8 @@ SOURCES = ['mod_notes', 'mod_catalog_notes', 'mod_catalog_card', 'mod_catalog_pa
            'wasm_check', 'wasm_build', 'wasm_key', 'wasm_kit', 'wasm_lib', 'wasm_make', 'mod_in_play', 'wasm_setup']
 WASM = (b'\0asm\1\0\0\0' b'\1\4\1\x60\0\0' b'\3\2\1\0' b'\5\4\1\1\1\1'   # the least the game takes: a memory and an empty init
         b'\7\x11\2\6memory\2\0\4init\0\0' b'\x0a\4\1\2\0\x0b')
+PAGE = (b'\0asm\1\0\0\0' b'\1\x0d\3\x60\0\0\x60\2\x7f\x7f\0\x60\1\x7f\0' b'\3\5\4\0\0\1\2' b'\5\4\1\1\1\1'   # and one with an empty page
+        b'\7\x3c\5\6memory\2\0\4init\0\0\x0bscreen_open\0\1\x0cscreen_input\0\2\x0bscreen_draw\0\3' b'\x0a\x0d\4' + b'\2\0\x0b' * 4)
 CASE_KEYS = {'about', 'folder', 'pad', 'game', 'notes', 'setup'}
 GAME = {'whole': 'used', 'names': 'used', 'rules': 'none', 'page': 'none', 'was': 'none', 'card': 'used', 'script': 'none', 'coop': 'unknown'}
 # the part a note's effect speaks of (the lesser effects lose less than a part)
@@ -221,6 +223,28 @@ class GameTest(Laid, unittest.TestCase):
                 ({'script': 'box.wasm', 'draw': 'box.wasm', 'requires': ['wasm-mods', 'wasm-draw']}, b'hello', [['error', 'wasm-file', 'mod']]))):
             with self.subTest(data, n=n):
                 folder = self.made(f'draw-{n}', data, 'box.wasm' if body is not None else None, body)
+                game, notes = self.ask(self.exe, self.env, folder)
+                self.assertEqual([x.split(' ')[:3] for x in notes], want)
+                self.assertEqual(game['whole'], 'lost' if any(w[2] == 'mod' for w in want) else 'used')
+
+    def test_a_mod_with_a_page(self):
+        """"menu" (mod_screen_row.h): what is wrong in it costs the row, a file the game can't use the whole mod (wasm_make.c)."""
+        def menu(**more):
+            return {'menu': {'list': 'intel', 'label': 'Goals', 'screen': 'page.wasm', **more}, 'requires': ['mod-screens']}
+        no_row, lost = [['error', 'menu-refused', 'value']], [['error', 'wasm-file', 'mod']]
+        for n, (data, body, want) in enumerate((
+                (menu(), PAGE, []), ({**menu(), 'requires': ['wasm-mods']}, PAGE, no_row), ({**menu(), 'menu': 'page.wasm'}, PAGE, no_row),
+                (menu(list='main'), PAGE, no_row), (menu(label=''), PAGE, no_row), (menu(label='b' * 96), PAGE, no_row), (menu(label='b' * 95), PAGE, []),
+                *((menu(screen=bad), PAGE, no_row) for bad in ('Page.wasm', 'page.lua', '.wasm', '../page.wasm', 5)),
+                (menu(), WASM, no_row),   # a module without a page
+                (menu(), None, [['error', 'script-missing', 'mod']]), (menu(), b'hello', lost),
+                (menu(), b'\0' * ((1 << 20) + 1), [['error', 'script-big', 'mod']]),
+                (menu(list='main'), b'hello', no_row + lost),   # the file is asked for without a row too
+                # one file for all: what is wrong with it is said once
+                *(({**menu(), 'script': 'page.wasm', 'draw': 'page.wasm', 'requires': ['wasm-mods', 'wasm-draw', 'mod-screens']}, body, want)
+                  for body, want in ((PAGE, []), (WASM, no_row), (b'hello', lost))))):
+            with self.subTest(data, n=n):
+                folder = self.made(f'menu-{n}', data, 'page.wasm' if body is not None else None, body)
                 game, notes = self.ask(self.exe, self.env, folder)
                 self.assertEqual([x.split(' ')[:3] for x in notes], want)
                 self.assertEqual(game['whole'], 'lost' if any(w[2] == 'mod' for w in want) else 'used')

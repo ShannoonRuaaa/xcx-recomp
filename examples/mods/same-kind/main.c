@@ -1,5 +1,5 @@
 // A box with how many enemies of one family the party has beaten in a row, lit up while the player targets another of that family. The
-// counting is in mod.json.
+// counting is in mod.json; a co-op partner's defeats (own 0) leave it as it is.
 #include "mod_api.h"
 uint32_t MOD_EXPORT(draw)(uint32_t ms) {
     (void)ms;

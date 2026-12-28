@@ -34,6 +34,7 @@
 #include "mod_archive.h"
 #include "mod_events.h"
 #include "mod_rules.h"
+#include "mod_menu.h"
 #include "mod_state.h"
 #include "nvn_api.h"
 #include "test_hooks.h"
@@ -566,10 +567,14 @@ void rt_boot(void) {
     mod_capabilities_builtin();   // the build's own capabilities (runtime/mod_state.c)
     // game events and actions for Lua mods: the 2.0.0 game, the build with the frame hook (docs/mod-logic.md)
     mod_capability_set("game-events", dev_warp_available());
+    mod_capability_set("chest-events", dev_warp_available());   // chest.dropped and a defeat's "own", newer than the rest
+    mod_capability_set("mod-tutorials", dev_warp_available());   // a mod's "tutorial" and what opens it (mod_tutorials.c)
     // rules in a mod.json's "logic" (runtime/mod_rules.c): they run on the same events
     mod_capability_set("mod-rules", dev_warp_available());
     // the questions the game asks mods ("tables" and "answers" in "logic", host.answer.set)
     mod_rules_capabilities(dev_warp_available());
+    // "menu": a mod's page in the game's menu, in a build with the menu's hooks (docs/mod-screens.md)
+    mod_capability_set("mod-screens", rt_mod_menu_capable());
     // the runtime's feature for every hairstyle in the character creator, in a build with its hooks (docs/character-creator.md)
     mod_capability_set(AVATAR_HAIR_FEATURE, avatar_beard_hooks_built());
     // and the one for Mustache and Beard styles (docs/character-creator-beards.md)

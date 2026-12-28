@@ -23,8 +23,8 @@ or loose at the top ("bdat/common.bdat"). plan() reads such an archive the way a
 Beside its game files a mod may carry files the game reads from the mod's own folder, mods/<id>/ (MOD_ROOT): its
 mod.json (runtime/mod_state.c, mod_manifest_read: the names its data tables use), its cheats/ (runtime/cheats.c,
 load_mod), its minimap/ and mapscreen/ tiles (runtime/minimap_tiles.c), its collectopedia/ pictures
-(runtime/collect_sheets.c), its card's card/ pictures (docs/mod-catalog-cards.md), and the text/, tutorial/ and art/ of
-a feature whose code is ours (docs/mod-folders.md). They sit next to the romfs folder, or in the top folder when there
+(runtime/collect_sheets.c), its card's card/ pictures (docs/mod-catalog-cards.md), the text/ and tutorial/ of
+its tutorial (docs/tutorials.md), with art/ also those of a feature whose code is ours (docs/mod-folders.md). They sit next to the romfs folder, or in the top folder when there
 is none, and go to the mod's folder as they are (Plan.root_files). An archive with one mod.json and no game files is a
 mod too, of settings or rules (from_data).
 

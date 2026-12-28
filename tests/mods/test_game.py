@@ -100,12 +100,12 @@ class GameEvents(unittest.TestCase):
     def test_event_seq_time_and_saved_version(self):
         # every event says which one of its kind it is and when (ms); save.loaded says the mod's version in that save
         self.package('stamps',"return {init=function() end, shutdown=function() end, events={['host.started']=function() end,\n"
-                              " ['game.save.loaded']=function(e) host.log('loaded seq '..e.seq..' saved '..tostring(e.saved_version)) end,\n"
+                              " ['game.save.loaded']=function(e) host.log('loaded seq '..e.seq..' saved '..tostring(e.saved_version)..' own '..tostring(host.has('enemy.defeated.own'))) end,\n"
                               " ['game.enemy.defeated']=function(e) host.log('defeat seq '..e.seq..' time '..e.time) end}}\n")
         self.package('fresh',"return {init=function() end, shutdown=function() end, events={['host.started']=function() end,\n"
                              " ['game.save.loaded']=function(e) host.log('fresh saved '..tostring(e.saved_version)) end}}\n")
         self.enable('stamps','fresh'); out=self.run_host()
-        self.assertIn('loaded seq 1 saved 0.0.9',out); self.assertIn('fresh saved nil',out)
+        self.assertIn('loaded seq 1 saved 0.0.9 own true',out); self.assertIn('fresh saved nil',out)
         self.assertIn('defeat seq 1 time 200',out); self.assertIn('defeat seq 2 time 300',out)
     def test_a_dropped_event_shows_as_a_gap(self):
         self.package('gaps',"return {init=function() end, shutdown=function() end, events={['host.started']=function() end,\n"

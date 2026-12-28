@@ -37,6 +37,7 @@ extern "C" {
 #include "ui/spoils_panel.h"
 #include "ui/update_ui.h"
 #include "ui/mod_box.h"
+#include "ui/screen_page.h"
 
 extern "C" {
 #include "builtin_mods.h"
@@ -76,6 +77,8 @@ extern "C" {
 #include "mod_events.h"
 #include "game_field.h"
 #include "mod_draw.h"
+#include "mod_screen.h"
+#include "mod_texts.h"
 // host.h and vk.h pull in cpu.h, which is C only: the functions the menu needs from them, as declared there.
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void vk_queue_lock(void);
@@ -313,6 +316,7 @@ static VkFormat g_vk_fmt;
 static float g_font_scale;        // the scale of the uploaded font atlas; 0 when none is uploaded
 static const char *g_font_lang;   // the menu language the font atlas was built for
 static const char *g_font_game_lang;   // keyboard labels follow game text independently
+static uint32_t g_font_mod_texts;       // and the pages of mods: which state of their texts it has
 static float g_style_scale;       // the scale the two styles below were last sized for
 static ImGuiStyle g_base_style;   // the menu's style at 1080 lines: Menu style Classic, and every other window
 static ImGuiStyle g_game_style;   // the same for Menu style Game: the menu and its quit prompt only
@@ -478,10 +482,19 @@ uint8_t *menu_font_read(const char *lang, char *path, size_t cap, uint64_t *size
     return NULL;
 }
 
+// A page is up and its folder's texts were read after the font was made: only the languages whose characters are picked need them.
+static bool mod_screen_font_old(const char *game_lang) {
+    if (!mod_screen_live() || g_font_mod_texts == mod_texts_version()) return false;
+    for (const auto &c : kCjk)
+        if (!strcmp(c.lang, game_lang)) return true;
+    return false;
+}
+
 static int fonts_up(float scale) {
     enum { N = sizeof kCjk / sizeof *kCjk };
     const char *lang = menu_lang();
     const char *game_lang = ui_text_lang(ov_language());
+    const uint32_t mod_texts = mod_texts_version();
     ImFontAtlas *fa = ImGui::GetIO().Fonts;
     fa->Clear();
     ImFontConfig fc;
@@ -531,6 +544,8 @@ static int fonts_up(float scale) {
                                              UI_UPD_CARD_READY_LINE, UI_UPD_CARD_READY_PRESS,     // the update cards
                                              UI_COOP_ENDED, UI_COOP_RESTARTING, UI_COOP_YOURS};   // the co-op toasts
             for (UiTextId id : entry) b.AddText(ui_text_in(code, id));
+            const char *of_mod;   // the texts of the mods with a page
+            for (int k = 0; (of_mod = mod_texts_each(k)); k++) b.AddText(of_mod);
         }
         if (!strcmp(code, "zh-Hans"))
             for (int j = 0, n = cheats_count(); j < n; j++) b.AddText(cheats_row(j).name);
@@ -551,6 +566,7 @@ static int fonts_up(float scale) {
     rt_log("menu: font atlas at %.1f px, language names from %d of %d system fonts", 26.0f * scale, merged, (int)N);
     g_font_lang = lang;
     g_font_game_lang = game_lang;
+    g_font_mod_texts = mod_texts;
     g_font_scale = ok ? scale : 0;
     return ok;
 }
@@ -4527,6 +4543,19 @@ static void mod_boxes_draw(const MenuTarget *t) {
             mod_draw_left_out(i, "all of it: no room left under the mini-map and the other boxes");
     }
 }
+// The page a mod opened from the game's menu (runtime/mod_screen.c): over everything of the game, under F1.
+static void mod_screen_draw(const MenuTarget *t) {
+    if (!mod_screen_live()) return;
+    ModScreenFrame f;
+    const float W = (float)t->width, H = (float)t->height;
+    screen_page_begin(ImGui::GetFont(), W, H, mod_screen_text);
+    if (mod_screen_frame(screen_page_measure, &f)) {
+        const uint64_t began = plat_now_ns();
+        screen_page_draw(g_open.load(std::memory_order_relaxed) ? ImGui::GetBackgroundDrawList() : ImGui::GetForegroundDrawList(), ImGui::GetFont(), f.page, W, H,
+                         f.alpha, began / 1000000, mod_screen_text, mod_screen_left_out);
+        mod_screen_painted(plat_now_ns() - began);
+    }
+}
 static bool mod_toast_live(void) {
     uint64_t at;
     const uint64_t now_ms = plat_now_ns() / 1000000;
@@ -4806,6 +4835,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     if (!prep_active(&prep_pct)) prep_pct = -1;
     bool notice = notice_active(open);
     registered_route(open,text);
+    mod_screen_watch();
     upd_ui_tick(open);   // the title screen starts the day's update check; the title card's clock
     if (!open && !text && !g_failed_flag() && upd_ui_take_open()) {   // the first start on a new version: What's new
         set_open(1);                                                   // opens F1 for itself at the title screen
@@ -4826,7 +4856,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
             g_tab_request = 0;
             set_open(1);
             open = true;
-        } else if (!g_perf_mode && prep_pct < 0 && !notice && !deck_tip_active(open) && !spoils_panel_live() && !mod_toast_live() && !mod_boxes_live() && !key_note_live() && !upd_ui_live() &&
+        } else if (!g_perf_mode && prep_pct < 0 && !notice && !deck_tip_active(open) && !spoils_panel_live() && !mod_toast_live() && !mod_boxes_live() && !mod_screen_live() && !key_note_live() && !upd_ui_live() &&
                    !spoils_panel_font_old() &&   // the names' font is made as the world loads, not at the first fight
                    !(TEST_HOOKS_ON() && (plan_in_step() || rt_perf_step_status(NULL, 0)))) {
             // nothing to show (no overlay, no preparation progress, no test plan or perf stepper box): the overlay
@@ -4845,16 +4875,17 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     float scale = menu_scale(t->height);
     const char *game_lang = ui_text_lang(ov_language());
     if (!g_font_lang || strcmp(g_font_lang, menu_lang()) || strcmp(g_font_game_lang, game_lang) ||
-        spoils_panel_font_old())
-        g_font_scale = 0;   // the language or the battle spoils names changed
+        spoils_panel_font_old() || mod_screen_font_old(game_lang))
+        g_font_scale = 0;   // the language or the battle spoils names changed, or a page has texts the font was not made for
     if (!vk_up(t) || (g_font_scale != scale && !fonts_up(scale))) {
         rt_log("menu: Dear ImGui Vulkan back end set-up failed; the menu stays closed");
         g_failed.store(1);
-        mod_menu_support(-1);mod_menu_invalidate();
+        mod_menu_support(-1);mod_menu_invalidate();mod_screen_no_overlay();
         mod_ui_interaction(0);
         set_open(0);
         return 0;
     }
+    if (mod_screen_up()) spoils_panel_tiles();
     look::latch();   // the Menu style of this frame
     if (g_style_scale != scale) {
         g_base_scaled = g_base_style;
@@ -4950,6 +4981,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     }
     spoils_panel_draw((int)t->width, (int)t->height, open);
     mod_boxes_draw(t);
+    mod_screen_draw(t);
     mod_toast_draw(t);
     key_note_draw(t, frame);
     perf_draw(t, scale);

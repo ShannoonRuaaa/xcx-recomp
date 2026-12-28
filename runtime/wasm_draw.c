@@ -19,7 +19,8 @@ const char *wasm_draw_box(const WasmBox *b) {
 
 // Bytes of the character at s, 0 when it isn't one: cut short, overlong, a surrogate, past U+10FFFF, a control character, or
 // one that turns the direction of the text around it.
-static size_t character(const unsigned char *s, size_t n) {
+size_t wasm_draw_character(const char *text, size_t n) {
+    const unsigned char *s = (const unsigned char *)text;
     if (!n) return 0;
     if (s[0] < 0x80) return s[0] >= 0x20 && s[0] != 0x7f;
     const size_t len = s[0] >= 0xf0 ? 4 : s[0] >= 0xe0 ? 3 : 2;
@@ -37,7 +38,7 @@ static size_t character(const unsigned char *s, size_t n) {
 // n bytes at s after what is in out; 0 when they are no text or don't fit.
 static int append(char *out, size_t *o, const char *s, size_t n) {
     for (size_t i = 0, k; i < n; i += k) {
-        k = character((const unsigned char *)s + i, n - i);
+        k = wasm_draw_character(s + i, n - i);
         if (!k || *o + k >= WASM_TEXT_OUT) return 0;
         memcpy(out + *o, s + i, k), *o += k;
     }

@@ -23,20 +23,22 @@ The mod's folder can be anywhere on your computer. This is what comes back:
 
 ```text
 mods/my-mod/mod.json:13:17: warning: card.category: "explore" isn't one of the words this takes. The usual value is used. [unknown-word]
-mods/my-mod/mod.json:37:38: error: logic.rules[0].do[0]: "ad" isn't one of the words this takes: set, add, sub, flag, give, toast. All of the mod's rules are left out. [unknown-word]
+mods/my-mod/mod.json:37:38: error: logic.rules[0].do[0]: "ad" isn't one of the words this takes: set, add, sub, flag, give, toast, tutorial. All of the mod's rules are left out. [unknown-word]
 mods/my-mod: 1 error, 1 warning, 0 info
 ```
 
 Each line has the file, the line and the column, and says what the game does about it. An **error** costs your mod a part, a **warning**
 a detail. One mistake can hide the next, so fix what it lists and run it again.
 
-It reads `mod.json` and `mod.ini`: the card, settings, old names of settings, rules, and whether the 2.0.0 game has what `requires` names.
+It reads `mod.json` and `mod.ini`: the card, settings, old names of settings, rules, what `draw` and `menu` name, and whether the 2.0.0 game has what `requires` names.
 It doesn't find everything. These it doesn't tell you about:
 
 - pictures, the README, data files, and what a script does (of a `.wasm` file it checks the form, not the code in it);
 - `variants` whose `when` names no setting of the mod, or whose folder isn't there: the game leaves out the whole mod;
 - `@setting:` with a setting the mod doesn't have;
-- a `version` in `depends` or `conflicts` that can't be used.
+- a [page](https://github.com/jmars125/xcx-recomp/blob/master/docs/mod-screens.md) that gets no row because two mods above it have one: the Intel list has room for two;
+- a `version` in `depends` or `conflicts` that can't be used;
+- a mistake inside `tutorial`: the game's log says why there is no tutorial, or which page it left out.
 
 So go on to the checks below.
 
@@ -64,14 +66,14 @@ a file in it. The same goes when `mods` itself is a link, and the check doesn't 
 - **The merge report**, for mods that change data tables, says which cells your mod set and which another mod won:
   [Merging data tables](https://github.com/jmars125/xcx-recomp/blob/master/docs/bdat-merge.md).
 
-For a mod with `all_or_nothing` or `game_versions` in its `mod.json`, or with a `.wasm` script, this checks it without playing:
+For a mod with `all_or_nothing` or `game_versions` in its `mod.json`, or with a `.wasm` file, this checks it without playing:
 
 ```text
 xcx.exe --check-mods
 ```
 
-It prints a line for each such mod that is on, and compares it with your game's files. A mod that only has a `.wasm` script gets a
-line when the game hasn't made the script ready yet or can't use it. It doesn't look at rules, Lua scripts or cards.
+It prints a line for each such mod that is on, and compares it with your game's files. A mod that only has a `.wasm` file (a script, a drawing or a page)
+gets a line when the game hasn't made it ready yet or can't use it. It doesn't look at rules, Lua scripts or cards.
 
 For a Lua mod, turn on F1 > **Advanced** > **Diagnostics** > **Script mod author mode** while you test. It runs your script under
 the harshest conditions the game allows, so what survives there survives on other people's computers.

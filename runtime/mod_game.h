@@ -38,6 +38,7 @@ int mod_game_answer(const char *owner, const char *name, uint32_t value);   // -
 int mod_game_flag(const char *owner, const char *name, uint32_t value);
 int mod_game_give(const char *owner, uint32_t type, uint32_t id, uint32_t count);
 int mod_game_toast(const char *owner, const char *text);
+int mod_game_tutorial(const char *owner);   // mod_tutorials_ask
 
 int mod_game_question(const char *name);           // 1 when the game asks it ("chest-bonus")
 void mod_game_answers_drop(const char *owner);     // its script stopped, or starts again: its answers go

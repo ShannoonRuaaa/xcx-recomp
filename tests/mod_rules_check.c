@@ -33,6 +33,8 @@ uint64_t kern_now_ns(void) { return now_ns; }
 static uint32_t loads = 1;
 uint32_t mod_state_loads(void) { return loads; }
 uint32_t mod_state_save_loads(void) { return loads; }
+static int tutorials_asked;
+int mod_tutorials_ask(const char *owner) { return tutorials_asked += !strcmp(owner, "reef"), 1; }
 uint32_t mod_state_switches(void) { return 0; }
 static int current = 1;   // 0: a load under way
 int mod_state_current(void) { return current; }
@@ -182,6 +184,7 @@ static void errors(void) {
         {"{\"values\": {\"z\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"if\": [\"z\"]}]}", "rule 1 does nothing"},
         {"{\"values\": {\"z\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"do\": [\"jump z 1\"]}]}", "\"jump\" is no action"},
         {"{\"values\": {\"z\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"do\": [\"toast hello\"]}]}", "\"hello\" is no text"},
+        {"{\"rules\": [{\"on\": \"enemy.defeated\", \"do\": [\"tutorial now\"]}]}", "\"tutorial\" is no action"},
         {"{\"values\": {\"z\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"if\": [\"chance 101\"], \"do\": [\"set z 1\"]}]}",
          "chance takes a number from 0 to 100"},
         {"{\"values\": {\"Z\": {}}}", "a name is a lower case letter"},
@@ -370,7 +373,7 @@ static void vocabulary(void) {
         "  {\"on\": \"enemy.defeated\", \"if\": [\"kills >= 3\", \"paid == 0\"],"
         "   \"do\": [\"set paid 1\", \"flag badge 1\", \"give 3 1201 1\", \"toast badge kills\"]},"
         "  {\"on\": \"enemy.defeated\", \"if\": [\"chance 30\"], \"do\": [\"add luck 1\"]},"
-        "  {\"on\": \"zone.moved\", \"if\": [\"not flag:badge\"], \"do\": [\"sub kills 100\"]}"
+        "  {\"on\": \"zone.moved\", \"if\": [\"not flag:badge\"], \"do\": [\"sub kills 100\", \"tutorial\"]}"
         " ]}";
     WANT(load("reef", reef, err), "reef did not load: %s", err);
     loads++, mod_events_update();   // a load: values start
@@ -396,6 +399,7 @@ static void vocabulary(void) {
     // flag: reads the mod state; the queued flag has not been set yet (the safe point does it)
     fire(MOD_EV_ZONE_MOVED, 1601, 1501, 0);
     WANT(val("reef", "kills") == 0, "not flag:badge while the flag is still asked for");
+    WANT(tutorials_asked == 1, "the tutorial asked for %d times", tutorials_asked);
     badge_flag = 1;
     mod_state_set_value("reef", "logic/kills", 5);
     loads++, mod_events_update();   // kept values back from the save, unkept ones gone
@@ -912,13 +916,16 @@ static void updated_values(void) {
 }
 
 // examples/mods/kill-chain-rules/mod.json, the file itself, against a model of what its page says (argument "example <file>").
-static void example(const char *path) {
+static const char *file_text(const char *path) {
     static char text[8192];
     FILE *f = fopen(path, "rb");
     WANT(f, "no %s", path);
-    if (!f) return;
-    text[fread(text, 1, sizeof text - 1, f)] = 0;
-    fclose(f);
+    text[f ? fread(text, 1, sizeof text - 1, f) : 0] = 0;
+    if (f) fclose(f);
+    return text;
+}
+static void example(const char *path) {
+    const char *text = file_text(path);
     mods_on(1, (const char *const[]){"kill-chain-rules"}, (const char *const[]){text});
     WANT(nlogics == 1 && !nlines, "the example loads (%d, %d lines)", nlogics, nlines);
     WANT(strstr(text, "\"requires\": [\"mod-rules\", \"answer-chest-bonus\"]"), "it names what it needs");
@@ -958,6 +965,41 @@ static void example(const char *path) {
     }
     mods_on(0, NULL, NULL);
     WANT(mod_answer(BONUS) == 0, "off: 0");
+}
+
+// examples/mods/gold-chests/mod.json: the player's own defeats since the last gold chest, told as one drops (argument "gold <file>").
+static void gold_chests(const char *path) {
+    mods_on(1, (const char *const[]){"gold-chests"}, (const char *const[]){file_text(path)});
+    WANT(nlogics == 1 && !nlines, "the example loads (%d, %d lines)", nlogics, nlines);
+    loads++, mod_events_update();
+    for (uint32_t i = 0; i < 9; i++) mod_event_fire(MOD_EV_ENEMY_DEFEATED, (const uint32_t[]){1, 610, 610, i % 3 != 0}, 4);   // three are another player's
+    ModActionStats a, b;
+    mod_actions_stats(&a);
+    fire(MOD_EV_CHEST_DROPPED, 1, 2, 0), fire(MOD_EV_CHEST_DROPPED, 1, 3, 0);
+    mod_actions_stats(&b);
+    WANT(b.queued == a.queued && val("gold-chests", "defeats") == 6, "silver and bronze: %u notices, %u", b.queued - a.queued, val("gold-chests", "defeats"));
+    fire(MOD_EV_CHEST_DROPPED, 1, 1, 0), fire(MOD_EV_CHEST_DROPPED, 1, 1, 0);   // two of one enemy: told once
+    mod_actions_stats(&b);
+    WANT(b.queued - a.queued == 1 && !strcmp(queue[(qtail - 1) % MOD_ACT_QUEUE].text, "A gold chest. Defeats it took: 6") && !val("gold-chests", "defeats"),
+         "gold: %u notices, %s", b.queued - a.queued, queue[(qtail - 1) % MOD_ACT_QUEUE].text);
+    mods_on(0, NULL, NULL);
+}
+
+// examples/mods/same-kind/mod.json: defeats of one family in a row, a partner's left out (argument "row <file>").
+static void same_kind(const char *path) {
+    mods_on(1, (const char *const[]){"same-kind"}, (const char *const[]){file_text(path)});
+    WANT(nlogics == 1 && !nlines, "the example loads (%d, %d lines)", nlogics, nlines);
+    loads++, mod_events_update();
+    static const struct { uint32_t family, own, row, kept; } s[] = {
+        {610, 1, 1, 610}, {610, 1, 2, 610}, {0, 0, 2, 610}, {610, 1, 3, 610},   // the third is a partner's
+        {600, 1, 1, 600}, {600, 1, 2, 600}, {0, 1, 0, 0}, {0, 1, 0, 0}, {600, 1, 1, 600}};   // one the game counts under no family ends the row
+    for (unsigned i = 0; i < sizeof s / sizeof *s; i++) {
+        mod_event_fire(MOD_EV_ENEMY_DEFEATED, (const uint32_t[]){1, s[i].family, s[i].family, s[i].own}, 4);
+        WANT(val("same-kind", "row") == s[i].row && val("same-kind", "family") == s[i].kept, "defeat %u: %u of %u", i, val("same-kind", "row"), val("same-kind", "family"));
+    }
+    fire(MOD_EV_PARTY_WIPED, 0, 0, 0);
+    WANT(!val("same-kind", "row"), "a wipe ends the row");
+    mods_on(0, NULL, NULL);
 }
 
 // ---- 3. several mods at once: each its own values and order, one event heard by all; the limit
@@ -1303,8 +1345,9 @@ int main(int argc, char **argv) {
         bench();
         return fails != 0;
     }
-    if (argc > 2 && !strcmp(argv[1], "example")) {
-        example(argv[2]);
+    void (*const file)(const char *) = argc < 3 ? NULL : !strcmp(argv[1], "gold") ? gold_chests : !strcmp(argv[1], "row") ? same_kind : !strcmp(argv[1], "example") ? example : NULL;
+    if (file) {
+        file(argv[2]);
         printf("%s: %d failure(s)\n", fails ? "FAIL" : "ok", fails);
         return fails != 0;
     }

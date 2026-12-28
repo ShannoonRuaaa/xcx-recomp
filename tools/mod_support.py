@@ -11,6 +11,7 @@ PUBLIC_FILES = (
     'examples/mods/hello/mod.ini', 'examples/mods/hello/main.lua', 'examples/mods/kill-chain-rules/mod.json',
     'examples/mods/template/mod.json', 'examples/mods/template/README.md', 'examples/mods/template/CHANGELOG.md',
     'examples/mods/template/info.ini', 'examples/mods/template/card/cover.jpg',
+    'examples/mods/gold-chests/mod.json',
 )
 
 

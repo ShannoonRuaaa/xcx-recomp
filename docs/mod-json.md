@@ -37,7 +37,7 @@ The game looks at each folder in `mods`, in this order:
 1. It has a `romfs` folder: a **game-file mod**.
 2. It has a `mod.ini`: a **Lua mod**.
 3. It has a `mod.json` that names a `script`: a **script mod**, in Lua or WebAssembly.
-4. It has a `mod.json` without a `script`: a **game-file mod** that has no files, only rules, settings or a drawing.
+4. It has a `mod.json` without a `script`: a **game-file mod** that has no files, only rules, settings, a drawing or a page.
 
 A folder with both `romfs` and a `script` is listed as a game-file mod, and its switch turns both on and off.
 
@@ -88,8 +88,10 @@ More: [All or nothing](mod-all-or-nothing.md) and [Mod state](mod-state.md), "Mo
 | `settings` | a settings page | the page is turned off; the mod still loads | [Settings pages](mod-settings.md) |
 | `was` | old names of its settings and their options, so that players keep their choices | that entry is left out | [Settings pages](mod-settings.md), "Renaming a setting" |
 | `logic` | `values`, `tables`, `texts`, `answers` and `rules` | one mistake leaves out all of it; the rest of the mod loads | [Mod logic](mod-logic.md) |
+| `tutorial` | `tab`, `title`, up to 8 `pages`, and `"opens": "start"` if it opens by itself the first time the mod is on in a save; name `"mod-tutorials"` in `requires`, so an older build leaves the mod out and says why | there is no tutorial, with a line in the log; a page with a bad picture shows none, one without a text is left out; the rest of the mod loads | [Tutorials](https://github.com/jmars125/xcx-recomp/blob/master/docs/tutorials.md#from-any-mod) |
 | `script` | the script's file name: lower case letters, digits, `_` and `-`, ending in `.lua` or `.wasm`; a `.wasm` one needs `"wasm-mods"` in `requires` | the mod isn't started; with any other ending it has no script | [Lua mods](lua-mods.md), [WebAssembly mods](wasm-mods.md) |
 | `draw` | the name of a `.wasm` file that draws a box on the field, made as in `script`; needs `"wasm-draw"` in `requires` | with a wrong name or without `"wasm-draw"` nothing is drawn and the rest of the mod loads; with a file that is missing, larger than 1 MiB or refused, the whole mod is left out | [WebAssembly mods](wasm-mods.md), "Drawing" |
+| `menu` | a page of the mod that opens from the game's menu: `list`, `label` and `screen`, the name of its `.wasm` file; needs `"mod-screens"` in `requires` | with a wrong key or without `"mod-screens"` there is no row and the rest of the mod loads; with a file that is missing, larger than 1 MiB or refused, the whole mod is left out | [Pages of mods](mod-screens.md) |
 | `api` | `1` or `2`, for a mod with a `script`; `2` without it, and always `2` for a `.wasm` one | the mod isn't started | [Lua mods](lua-mods.md) |
 | `features` | up to 8 built-in features the mod turns on, each an id of 63 bytes at most | one that is no id has the same effect as a wrong `id`; those past 8 are left out | [Answered flags and options](mod-flag-answers.md) |
 | `options` | numbers it gives those features, up to 32 | that option is left out | the same page |
@@ -181,9 +183,9 @@ parts. `builtin` and `default` belong to the mods that come with the game: see [
 | `cheats/` | cheat files | yes |
 | `minimap/`, `mapscreen/` | map tiles | yes |
 | `collectopedia/` | pictures for the Collectopedia | yes |
-| `text/`, `tutorial/`, `art/` | words, tutorial and artwork of the mods that come with XCX Recomp ([their format](https://github.com/jmars125/xcx-recomp/blob/master/docs/mod-folders.md)) | yes |
+| `text/`, `tutorial/`, `art/` | words of a mod's [page](mod-screens.md), and the words and pictures of its [tutorial](https://github.com/jmars125/xcx-recomp/blob/master/docs/tutorials.md#from-any-mod); also the words and artwork of the mods that come with XCX Recomp ([their format](https://github.com/jmars125/xcx-recomp/blob/master/docs/mod-folders.md)) | yes |
 | `card/` | the card's pictures | yes |
-| `main.lua`, or the files `script` and `draw` name | the script, at most 64 KiB, or 1 MiB for a `.wasm` one | no: a zip never brings a script |
+| `main.lua`, or the files `script`, `draw` and `menu` name | the script, at most 64 KiB, or 1 MiB for a `.wasm` one | no: a zip never brings a script |
 
 ## Where the game keeps things
 

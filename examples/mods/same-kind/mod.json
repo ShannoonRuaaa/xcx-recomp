@@ -8,6 +8,7 @@
   "scope": "save",
   "coop": "local",
   "requires": [
+    "chest-events",
     "mod-rules",
     "wasm-draw"
   ],
@@ -27,16 +28,22 @@
       {
         "on": "enemy.defeated",
         "if": [
-          "row > 0",
-          "event.family != 0",
-          "event.family == family"
+          "event.own == 1",
+          "event.family != family"
+        ],
+        "do": [
+          "set family event.family",
+          "set row 0"
+        ]
+      },
+      {
+        "on": "enemy.defeated",
+        "if": [
+          "event.own == 1",
+          "event.family != 0"
         ],
         "do": [
           "add row 1"
-        ],
-        "else": [
-          "set family event.family",
-          "set row 1"
         ]
       },
       {

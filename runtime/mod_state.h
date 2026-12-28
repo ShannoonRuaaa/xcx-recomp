@@ -119,6 +119,7 @@ void mod_state_setting_source(ModSettingValue value);
 // at most 95 bytes, no quote, backslash or control character. Setting one for an owner that is off does nothing.
 int mod_state_value(const char *owner, const char *name, uint32_t *v);
 void mod_state_set_value(const char *owner, const char *name, uint32_t v);
+int mod_state_count_values(const char *owner, const char *prefix);   // how many it has whose names begin so
 // A flag a mod's mod.json declares, by its owner and name (runtime/mod_events.c): its type (bits), 0 when the owner is
 // off or declares none such; and setting it, as the game's flag set would (1 when it is declared and on).
 uint32_t mod_state_flag_type(const char *owner, const char *name);
