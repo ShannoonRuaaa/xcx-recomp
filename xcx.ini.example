@@ -167,6 +167,10 @@
 # Chinese, Japanese and Korean require a matching system font. Without one the menu uses English.
 # This setting does not change the game's text or voices.
 # menu_lang =
+# Linux only: ask fontconfig for a CJK menu font instead of the fixed system paths. 0 keeps the fixed paths, for a
+# fontconfig that resolves to a face the font parser cannot read. The XCX_MENU_FONT environment variable names a font
+# file for every CJK language and wins over both. Default: 1.
+# menu_font_fontconfig = 1
 # Real minutes a game day lasts on the in-game clock (the F1 menu's Game tab, Day length). 24 (default) is the game's
 # own, a game minute each second; 12 runs the clock twice as fast, 48 half as fast, 0 stops it (a time change in the
 # game's own menu still moves it). 1 to 1440 (shorter counts as 1), or 0; a value between the menu's steps works too and shows in the
