@@ -16,6 +16,7 @@
 // Streamlined (ui/game_font.cpp, ui/ui_pieces.cpp): at Original nothing is read or loaded here. An overlay because,
 // with the window gone, the game has no screen of its own that lists what a fight gave.
 #include "ui/spoils_panel.h"
+#include "ui/menu.h"
 #include "ui/game_font.h"
 #include "ui/ui_pieces.h"
 #include "imgui_internal.h"
@@ -109,15 +110,14 @@ static void names_font(ImFontAtlas *fa, float px, const void *latin, int latin_s
     const char *lang = !strncmp(code, "ko", 2) ? "ko" : strncmp(code, "zh", 2) ? "ja" : hans ? "zh-Hans" : "zh-Hant";
     char path[512];
     uint64_t size = 0;
-    uint8_t *data = menu_font_path(lang, path, sizeof path) ? (uint8_t *)plat_file_read(path, &size) : NULL;
-    if (data && size > 100) {   // ImGui rejects font data this small
+    int face;
+    uint8_t *data = menu_font_read(lang, path, sizeof path, &size, &face);
+    if (data) {
         ImFontConfig sc;
+        sc.FontNo = face;
         sc.MergeMode = true;
         sc.FontDataOwnedByAtlas = true;   // freed with the atlas's input data
         fa->AddFontFromMemoryTTF(data, (int)size, px, &sc, ranges.Data);
-    } else {
-        free(data);
-        data = NULL;
     }
     rt_log("battle spoils: %d characters of the game's names asked of %s", n, data ? path : "our font only: no system font");
 }

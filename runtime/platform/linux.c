@@ -1609,6 +1609,7 @@ typedef struct {
     void (*PatternDestroy)(FcPattern *);
     int (*PatternAddCharSet)(FcPattern *, const char *, const FcCharSet *);
     int (*PatternGetString)(const FcPattern *, const char *, int, unsigned char **);
+    int (*PatternGetInteger)(const FcPattern *, const char *, int, int *);
     FcCharSet *(*CharSetCreate)(void);
     int (*CharSetAddChar)(FcCharSet *, unsigned int);
     void (*CharSetDestroy)(FcCharSet *);
@@ -1629,6 +1630,7 @@ static void fc_load(void) {
     fc.PatternDestroy = (void (*)(FcPattern *))plat_lib_sym(lib, "FcPatternDestroy");
     fc.PatternAddCharSet = (int (*)(FcPattern *, const char *, const FcCharSet *))plat_lib_sym(lib, "FcPatternAddCharSet");
     fc.PatternGetString = (int (*)(const FcPattern *, const char *, int, unsigned char **))plat_lib_sym(lib, "FcPatternGetString");
+    fc.PatternGetInteger = (int (*)(const FcPattern *, const char *, int, int *))plat_lib_sym(lib, "FcPatternGetInteger");
     fc.CharSetCreate = (FcCharSet *(*)(void))plat_lib_sym(lib, "FcCharSetCreate");
     fc.CharSetAddChar = (int (*)(FcCharSet *, unsigned int))plat_lib_sym(lib, "FcCharSetAddChar");
     fc.CharSetDestroy = (void (*)(FcCharSet *))plat_lib_sym(lib, "FcCharSetDestroy");
@@ -1639,7 +1641,7 @@ static void fc_load(void) {
     fc.ConfigDestroy = (void (*)(FcConfig *))plat_lib_sym(lib, "FcConfigDestroy");
     if (!fc.NameParse || !fc.PatternDestroy || !fc.PatternAddCharSet || !fc.PatternGetString || !fc.CharSetCreate ||
         !fc.CharSetAddChar || !fc.CharSetDestroy || !fc.FontMatch || !fc.InitLoadConfigAndFonts || !fc.ConfigDestroy ||
-        !fc.PatternGetCharSet || !fc.CharSetHasChar) {
+        !fc.PatternGetCharSet || !fc.CharSetHasChar || !fc.PatternGetInteger) {
         fc.state = -1;
         return;
     }
@@ -1648,7 +1650,7 @@ static void fc_load(void) {
 
 // The file fontconfig picks for this language, or 0. Asks for the generic CJK-capable family with the language set and
 // one representative character of that language in the charset, so a Latin-only or Japanese face cannot win by default.
-static int fc_match(FcConfig *config, const char *lang, unsigned int cp, char *out, size_t cap) {
+static int fc_match(FcConfig *config, const char *lang, unsigned int cp, char *out, size_t cap, int *face) {
     char query[64];
     // Without a weight a bold face can tie with regular and win by filename.
     snprintf(query, sizeof query, "sans-serif:weight=regular:lang=%s", cjk_lang_tag(lang));
@@ -1669,8 +1671,12 @@ static int fc_match(FcConfig *config, const char *lang, unsigned int cp, char *o
                 FcCharSet *got = NULL;
                 if (result == 0 /* FcResultMatch */ &&
                     fc.PatternGetCharSet(m, "charset", 0, &got) == 0 && got && fc.CharSetHasChar(got, cp) &&
-                    fc.PatternGetString(m, "file", 0, &file) == 0 && file)
+                    fc.PatternGetString(m, "file", 0, &file) == 0 && file) {
+                    int index;
+                    // FC_INDEX stores the variable font instance above the face number.
+                    if (fc.PatternGetInteger(m, "index", 0, &index) == 0) *face = index & 0xffff;
                     ok = snprintf(out, cap, "%s", (const char *)file) < (int)cap;
+                }
                 fc.PatternDestroy(m);
             }
         }
@@ -1680,24 +1686,25 @@ static int fc_match(FcConfig *config, const char *lang, unsigned int cp, char *o
     return ok;
 }
 
-static struct { const char *lang; unsigned int cp; char path[PATH_MAX]; } fonts[] = {
-    {"ja", 0x65E5, ""}, {"ko", 0xD55C, ""}, {"zh-Hans", 0x8BBE, ""}, {"zh-Hant", 0x8A2D, ""},
+static struct { const char *lang; unsigned int cp; char path[PATH_MAX]; int face; } fonts[] = {
+    {"ja", 0x65E5, "", 0}, {"ko", 0xD55C, "", 0}, {"zh-Hans", 0x8BBE, "", 0}, {"zh-Hant", 0x8A2D, "", 0},
 };
 
-// Cache only paths. A private configuration can be released without touching the one other libraries use.
+// Cache only paths and face indices. A private configuration can be released without touching the one other libraries use.
 static void fc_paths(void) {
     fc_load();
     if (fc.state != 1) return;
     FcConfig *config = fc.InitLoadConfigAndFonts();
     if (!config) return;
     for (size_t i = 0; i < sizeof fonts / sizeof *fonts; i++)
-        if (!fc_match(config, fonts[i].lang, fonts[i].cp, fonts[i].path, sizeof fonts[i].path)) fonts[i].path[0] = 0;
+        if (!fc_match(config, fonts[i].lang, fonts[i].cp, fonts[i].path, sizeof fonts[i].path, &fonts[i].face))
+            fonts[i].path[0] = 0;
     fc.ConfigDestroy(config);
 }
 
 // See platform.h. XCX_MENU_FONT names a file to use for every CJK language; then fontconfig; then the fixed paths,
 // which are the normal layout on SteamOS and the distributions that predate fontconfig's own lookup.
-int plat_font_path(const char *lang, char *out, size_t cap, int use_fontconfig) {
+int plat_font_path(const char *lang, char *out, size_t cap, int use_fontconfig, int *face) {
     static const char *files[] = {
         "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
@@ -1705,6 +1712,7 @@ int plat_font_path(const char *lang, char *out, size_t cap, int use_fontconfig) 
         "/usr/share/fonts/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
     };
+    *face = 0;
     if (!cjk_lang(lang)) return 0;
     char override[PATH_MAX];
     if (plat_getenv("XCX_MENU_FONT", override, sizeof override) && plat_file_exists(override))
@@ -1713,8 +1721,10 @@ int plat_font_path(const char *lang, char *out, size_t cap, int use_fontconfig) 
         static pthread_once_t once = PTHREAD_ONCE_INIT;
         pthread_once(&once, fc_paths);
         for (size_t i = 0; i < sizeof fonts / sizeof *fonts; i++)
-            if (!strcmp(lang, fonts[i].lang) && fonts[i].path[0] && plat_file_exists(fonts[i].path))
+            if (!strcmp(lang, fonts[i].lang) && fonts[i].path[0] && plat_file_exists(fonts[i].path)) {
+                *face = fonts[i].face;
                 return snprintf(out, cap, "%s", fonts[i].path) < (int)cap;
+            }
     }
     for (size_t i = 0; i < sizeof files / sizeof *files; i++)
         if (plat_file_exists(files[i])) return snprintf(out, cap, "%s", files[i]) < (int)cap;

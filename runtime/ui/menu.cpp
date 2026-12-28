@@ -23,6 +23,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"   // SetFocusID, NavCursorVisible
 #include "ui/menu_nav.h"
+#include "ui/font_face.h"
 #include "backends/imgui_impl_vulkan.h"
 #include "ui/binds_page.h"
 extern "C" {
@@ -426,6 +427,25 @@ static const struct { const char *lang; UiTextId name; } kCjk[] = {
     {"zh-Hant", UI_MENU_LANGNAME_ZH_HANT},
 };
 
+uint8_t *menu_font_read(const char *lang, char *path, size_t cap, uint64_t *size, int *face) {
+    int fallback;
+    if (!menu_font_path(lang, path, cap, &fallback)) return NULL;
+    uint8_t *data = (uint8_t *)plat_file_read(path, size);
+    if (!data) return NULL;
+    int preferred = 0;
+#ifndef _WIN32
+    // Linux uses a shared Noto collection (JP, KR, SC, TC). Windows has separate files for each language.
+    for (const auto &entry : kCjk) {
+        if (!strcmp(lang, entry.lang)) break;
+        preferred++;
+    }
+#endif
+    *face = menu_font_face(data, *size, preferred, fallback);
+    if (*face >= 0) return data;
+    free(data);
+    return NULL;
+}
+
 static int fonts_up(float scale) {
     enum { N = sizeof kCjk / sizeof *kCjk };
     const char *lang = menu_lang();
@@ -448,8 +468,9 @@ static int fonts_up(float scale) {
         const char *code = kCjk[i].lang;
         char path[512];
         uint64_t size = 0;
-        if (!menu_font_path(code, path, sizeof path) || !(data[i] = plat_file_read(path, &size))) continue;
-        if (size <= 100) { free(data[i]); data[i] = NULL; continue; }
+        int face;
+        data[i] = menu_font_read(code, path, sizeof path, &size, &face);
+        if (!data[i]) continue;
         merged++;
         ImFontGlyphRangesBuilder b;
         b.AddText(ui_text_in("en", kCjk[i].name));
@@ -484,10 +505,7 @@ static int fonts_up(float scale) {
         b.BuildRanges(&ranges[i]);
         ImFontConfig mc;
         mc.MergeMode = true;
-#ifndef _WIN32
-        // platform/linux.c uses NotoSansCJK-Regular.ttc. Its faces match kCjk (JP, KR, SC, TC).
-        mc.FontNo = i;
-#endif
+        mc.FontNo = face;
         mc.FontDataOwnedByAtlas = false;
         fa->AddFontFromMemoryTTF(data[i], (int)size, 26.0f * scale, &mc, ranges[i].Data);
     }

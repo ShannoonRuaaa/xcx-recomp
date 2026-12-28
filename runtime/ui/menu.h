@@ -23,6 +23,9 @@
 extern "C" {
 #endif
 
+// System font shared by the menu and Battle spoils. The caller owns the bytes. NULL if no usable face.
+uint8_t *menu_font_read(const char *lang, char *path, size_t cap, uint64_t *size, int *face);
+
 // ---- state, any thread
 int menu_is_open(void);
 void menu_toggle(void);                   // F1 / Esc on the keyboard, Minus+Plus on the pad

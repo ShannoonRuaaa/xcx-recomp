@@ -1,6 +1,7 @@
 // Exercise the real locale cache without loading a game or a graphics device.
 #include <assert.h>
 #include "ui_text.h"
+#include "ui/font_face.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -17,7 +18,8 @@ const char *cfg_value(const char *name) {
 }
 const char *plat_ui_language(void) { return system_lang; }
 const char *ov_language(void) { return "de"; }
-int plat_font_path(const char *lang, char *out, size_t cap, int use_fc) {
+int plat_font_path(const char *lang, char *out, size_t cap, int use_fc, int *face) {
+    *face = 0;
     requested = use_fc;
     snprintf(out, cap, "%s", lang);
     return font;
@@ -34,7 +36,28 @@ static void check_lang(const char *value, const char *want) {
     assert(!strcmp(ui_text(UI_SWKBD_CANCEL), "Abbrechen"));
 }
 
+static void check_faces(void) {
+    // Single-face sfnt and a TTC with four offset entries. Only the headers are read here.
+    unsigned char single[128] = {0, 1, 0, 0};
+    unsigned char ttc[160] = {'t', 't', 'c', 'f', 0, 1, 0, 0, 0, 0, 0, 4,
+                              0, 0, 0, 32, 0, 0, 0, 64, 0, 0, 0, 96, 0, 0, 0, 128};
+    for (int i = 0; i < 4; i++) {
+        assert(menu_font_face(single, sizeof single, i, 0) == 0);
+        assert(menu_font_face(ttc, sizeof ttc, i, 1) == i);
+    }
+    ttc[11] = 2;
+    assert(menu_font_face(ttc, sizeof ttc, 3, 1) == 1);
+    assert(menu_font_face(ttc, sizeof ttc, 3, 2) == -1);
+    assert(menu_font_face(ttc, sizeof ttc, 3, 65535) == -1);
+    ttc[19] = 159;
+    assert(menu_font_face(ttc, sizeof ttc, 3, 1) == -1);
+    assert(menu_font_face(single, 4, 0, 0) == -1);
+    single[1] = 0;
+    assert(menu_font_face(single, sizeof single, 0, 0) == -1);
+}
+
 int main(void) {
+    check_faces();
     static const char *const codes[] = {"en", "zh-Hans", "zh-Hant", "ja", "ko", "fr", "de", "it", "es", "nl", "pt"};
     for (size_t i = 0; i < sizeof codes / sizeof *codes; i++) {
         check_lang(codes[i], codes[i]);

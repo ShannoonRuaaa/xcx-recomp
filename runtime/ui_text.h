@@ -536,7 +536,7 @@ int ui_text_defined(const char *lang, UiTextId id);
 const char *ui_text_lang(const char *switch_code);
 
 // Resolve the same system font for language detection, the menu and the spoils panel.
-int menu_font_path(const char *lang, char *out, size_t cap);
+int menu_font_path(const char *lang, char *out, size_t cap, int *face);
 
 // Menu text follows XCX_MENU_LANG live, or the system UI locale when unset.
 const char *menu_text(UiTextId id);
