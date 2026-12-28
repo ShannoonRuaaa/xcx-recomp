@@ -181,6 +181,7 @@ void bdat_merge_next_clear(void) {}
 
 static int auto_on;
 int cfg_bool(const char *name) { return !strcmp(name, "XCX_BDAT_MERGE_AUTO") && auto_on; }
+const char *cfg_get(const char *name) { return getenv(name); }   // environment only: the test sets XCX_MOD_DIR
 void cfg_set(const char *name, const char *value) { (void)name; (void)value; }
 int cfg_save(void) { return 1; }
 static const char *mounted = "rom";   // "": the game has not mounted its RomFS yet
