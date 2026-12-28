@@ -53,99 +53,197 @@ bool wasm_rt_is_initialized(void) { return true; }
 struct w2c_host;
 #include MOD_C
 
-static struct {
+typedef struct {
     _Alignas(16) Limits lim;
     w2c_mod inst;
     uint32_t steps_given;
-    int live, was;   // was: inst holds memory to free
+    int side, live, was;   // was: inst holds memory to free
     void *save[2];
+    // the script's
     const uint32_t *fields;
     WasmModAnswer answer;
     void *mod;
-} m;
-_Static_assert(offsetof(__typeof__(m), inst) == sizeof(Limits), "the counters lie in front of the instance");
+    // the drawing's
+    uint32_t ms, stay, len;
+    const WasmModFeed *feed;
+    const uint8_t *state;
+    WasmBox at;
+    int has_box, nshapes, missing;
+    char missed[65];
+    WasmShape shapes[WASM_MOD_SHAPES];
+} Side;
+_Static_assert(offsetof(Side, inst) == sizeof(Limits), "the counters lie in front of the instance");
+static Side sides[WASM_MOD_SIDES];
+static _Thread_local Side *now;   // the side this thread is in: a trap says only its reason
 static const uint32_t no_fields[WASM_FIELDS];
-static void stop(int code) { guard_trap(m.save, code); }
+static void stop(int code) { guard_trap(now->save, code); }
 
-static void cost(uint64_t size) {
-    if ((m.lim.steps_left -= CALL_COST + (int64_t)size) < 0) stop(WASM_MOD_OUT_OF_STEPS);
+static void cost(Side *s, uint64_t size) {
+    if ((s->lim.steps_left -= CALL_COST + (int64_t)size) < 0) stop(WASM_MOD_OUT_OF_STEPS);
+}
+static void only(const Side *s, int side) {
+    if (s->side != side) stop(WASM_MOD_WRONG_PLACE);
+}
+static uint8_t *bytes(Side *s, u32 p, u32 n) {
+    if ((uint64_t)p + n > s->inst.w2c_memory.size) stop(WASM_MOD_BAD_POINTER);
+    return s->inst.w2c_memory.data + p;
 }
 
-// ---- What a mod may ask for: tools/data/mod_calls.json. The text is the mod's own memory, which nothing else writes while the game
-// reads it.
-static u32 ask(uint32_t what, u32 p, u32 n, u32 a, u32 b, u32 c) {
-    cost(n);
-    if ((uint64_t)p + n > m.inst.w2c_memory.size) stop(WASM_MOD_BAD_POINTER);
-    const WasmModAsk k = {.what = what, .text = (const char *)m.inst.w2c_memory.data + p, .len = n, .a = a, .b = b, .c = c};
+// ---- What a mod may ask for: tools/data/mod_calls.json. The game's pointer is the side. The text is the mod's own memory, which nothing
+// else writes while the game reads it.
+static u32 ask(Side *s, uint32_t what, u32 p, u32 n, u32 a, u32 b, u32 c) {
+    only(s, WASM_MOD_SCRIPT), cost(s, n);
+    const WasmModAsk k = {.what = what, .text = (const char *)bytes(s, p, n), .len = n, .a = a, .b = b, .c = c};
     uint32_t out = 0;
-    if (!m.answer || !m.answer(m.mod, &k, &out)) stop(WASM_MOD_REFUSED);
+    if (!s->answer || !s->answer(s->mod, &k, &out)) stop(WASM_MOD_REFUSED);
     return out;
 }
+// A value or setting by its name, from what the game fed the draw.
+static u32 named(Side *s, u32 p, u32 n, const char *names, size_t size, const uint32_t *v, uint32_t count) {
+    cost(s, n);
+    const uint8_t *name = bytes(s, p, n);
+    if (n < size)
+        for (uint32_t i = 0; i < count; i++, names += size)
+            if (!memcmp(names, name, n) && !names[n]) return v[i];
+    const uint32_t keep = n < sizeof s->missed ? n : (uint32_t)sizeof s->missed - 1;
+    for (uint32_t i = 0; i < keep; i++) s->missed[i] = name[i] > ' ' && name[i] < 0x7f ? (char)name[i] : '?';   // it goes to the log
+    s->missed[keep] = 0, s->missing = 1;
+    return 0;
+}
+static void add_shape(Side *s, const WasmShape *k, u32 p, u32 n) {
+    only(s, WASM_MOD_DRAWS), cost(s, n);
+    const uint8_t *from = bytes(s, p, n);
+    if (s->nshapes == WASM_MOD_SHAPES) stop(WASM_MOD_TOO_MANY_SHAPES);
+    WasmShape *to = &s->shapes[s->nshapes++];
+    memcpy(to, k, offsetof(WasmShape, len));
+    to->len = n;
+    memcpy(to->text, from, n < WASM_MOD_TEXT ? n : WASM_MOD_TEXT);
+}
 #define H struct w2c_host *h
-void w2c_host_log(H, u32 p, u32 n) { (void)h, ask(WASM_ASK_LOG, p, n, 0, 0, 0); }
-u32 w2c_host_has(H, u32 p, u32 n) { return (void)h, ask(WASM_ASK_HAS, p, n, 0, 0, 0); }
-u32 w2c_host_limit(H, u32 p, u32 n) { return (void)h, ask(WASM_ASK_LIMIT, p, n, 0, 0, 0); }
-u32 w2c_host_event_get(H, u32 field) { return (void)h, cost(0), field < WASM_FIELDS ? m.fields[field] : 0; }
-u32 w2c_host_flag(H, u32 p, u32 n) { return (void)h, ask(WASM_ASK_FLAG, p, n, 0, 0, 0); }
-u32 w2c_host_value(H, u32 p, u32 n) { return (void)h, ask(WASM_ASK_VALUE, p, n, 0, 0, 0); }
-u32 w2c_host_setting(H, u32 p, u32 n) { return (void)h, ask(WASM_ASK_SETTING, p, n, 0, 0, 0); }
-u32 w2c_host_action_flag(H, u32 p, u32 n, u32 v) { return (void)h, ask(WASM_ASK_SET_FLAG, p, n, v, 0, 0); }
-u32 w2c_host_action_give(H, u32 type, u32 id, u32 count) { return (void)h, ask(WASM_ASK_GIVE, 0, 0, type, id, count); }
-u32 w2c_host_action_toast(H, u32 p, u32 n) { return (void)h, ask(WASM_ASK_TOAST, p, n, 0, 0, 0); }
+#define S ((Side *)(void *)h)
+void w2c_host_log(H, u32 p, u32 n) { ask(S, WASM_ASK_LOG, p, n, 0, 0, 0); }
+u32 w2c_host_has(H, u32 p, u32 n) { return ask(S, WASM_ASK_HAS, p, n, 0, 0, 0); }
+u32 w2c_host_limit(H, u32 p, u32 n) { return ask(S, WASM_ASK_LIMIT, p, n, 0, 0, 0); }
+u32 w2c_host_event_get(H, u32 field) { return only(S, WASM_MOD_SCRIPT), cost(S, 0), field < WASM_FIELDS ? S->fields[field] : 0; }
+u32 w2c_host_flag(H, u32 p, u32 n) { return ask(S, WASM_ASK_FLAG, p, n, 0, 0, 0); }
+u32 w2c_host_value(H, u32 p, u32 n) {
+    if (S->side == WASM_MOD_SCRIPT) return ask(S, WASM_ASK_VALUE, p, n, 0, 0, 0);
+    return named(S, p, n, (const char *)S->feed->value_names, sizeof *S->feed->value_names, S->feed->values, S->feed->nvalues);
+}
+u32 w2c_host_setting(H, u32 p, u32 n) {
+    if (S->side == WASM_MOD_SCRIPT) return ask(S, WASM_ASK_SETTING, p, n, 0, 0, 0);
+    return named(S, p, n, (const char *)S->feed->setting_names, sizeof *S->feed->setting_names, S->feed->settings, S->feed->nsettings);
+}
+u32 w2c_host_action_flag(H, u32 p, u32 n, u32 v) { return ask(S, WASM_ASK_SET_FLAG, p, n, v, 0, 0); }
+u32 w2c_host_action_give(H, u32 type, u32 id, u32 count) { return ask(S, WASM_ASK_GIVE, 0, 0, type, id, count); }
+u32 w2c_host_action_toast(H, u32 p, u32 n) { return ask(S, WASM_ASK_TOAST, p, n, 0, 0, 0); }
+void w2c_host_show(H, u32 p, u32 n) {
+    if (n > WASM_MOD_STATE) stop(WASM_MOD_SHOWS_TOO_MUCH);
+    ask(S, WASM_ASK_SHOW, p, n, 0, 0, 0);
+}
+u32 w2c_host_now(H) { return only(S, WASM_MOD_DRAWS), cost(S, 0), S->ms; }
+u32 w2c_host_state(H, u32 p, u32 cap) {   // the bytes written: never more than cap
+    only(S, WASM_MOD_DRAWS), cost(S, S->len);
+    const uint32_t n = S->len < cap ? S->len : cap;
+    memcpy(bytes(S, p, n), S->state, n);
+    return n;
+}
+void w2c_host_box(H, u32 anchor, f32 w, f32 height) { only(S, WASM_MOD_DRAWS), cost(S, 0), S->at = (WasmBox){anchor, w, height}, S->has_box = 1; }
+void w2c_host_panel(H, u32 style, f32 x, f32 y, f32 w, f32 height, f32 slant) {
+    add_shape(S, &(WasmShape){.what = WASM_SHAPE_PANEL, .style = style, .v = {x, y, w, height, slant}}, 0, 0);
+}
+void w2c_host_quad(H, f32 x0, f32 y0, f32 x1, f32 y1, f32 x2, f32 y2, f32 x3, f32 y3, u32 fill, u32 line, f32 width, u32 flags) {
+    add_shape(S, &(WasmShape){.what = WASM_SHAPE_QUAD, .style = flags, .color = fill, .line = line, .v = {x0, y0, x1, y1, x2, y2, x3, y3, width}}, 0, 0);
+}
+void w2c_host_text(H, u32 p, u32 n, f32 x, f32 y, f32 size, f32 angle, u32 color, u32 flags) {
+    add_shape(S, &(WasmShape){.what = WASM_SHAPE_TEXT, .style = flags, .color = color, .v = {x, y, size, angle}}, p, n);
+}
+void w2c_host_bar(H, f32 x, f32 y, f32 w, f32 height, f32 share, u32 color) {
+    add_shape(S, &(WasmShape){.what = WASM_SHAPE_BAR, .color = color, .v = {x, y, w, height, share}}, 0, 0);
+}
+#undef S
 #undef H
 
 // ---- The calls into the mod
-__attribute__((noinline)) static int guarded(void (*fn)(void), uint32_t steps) {
+__attribute__((noinline)) static int guarded(Side *s, void (*fn)(void), uint32_t steps) {
     uintptr_t low, high;
     char *here = __builtin_frame_address(0);
-    m.lim.steps_left = m.steps_given = steps;
+    s->has_box = s->nshapes = s->missing = 0;
+    s->lim.steps_left = s->steps_given = steps;
     stack_limits(&low, &high);
     if ((uintptr_t)here < low || (uintptr_t)here > high || (uintptr_t)here - low < STACK + SPARE) return WASM_MOD_NO_STACK;   // nothing of the mod ran
-    m.lim.stack_floor = here - STACK;
-    const int code = guard_call(fn, m.save);
-    if (__builtin_expect(code != 0, 0)) m.live = 0;
+    s->lim.stack_floor = here - STACK;
+    now = s;
+    const int code = guard_call(fn, s->save);
+    if (__builtin_expect(code != 0, 0)) s->live = s->has_box = s->nshapes = 0;
     return code;
 }
 #ifdef MOD_IMPORTS   // wasm2c leaves the host out for a module that asks for nothing
-static void run_start(void) { wasm2c_mod_instantiate(&m.inst, NULL); }
+static void run_start(void) { wasm2c_mod_instantiate(&now->inst, (struct w2c_host *)(void *)now); }
 #else
-static void run_start(void) { wasm2c_mod_instantiate(&m.inst); }
+static void run_start(void) { wasm2c_mod_instantiate(&now->inst); }
 #endif
-// handlers.h, from wasm_build.c: MOD_HANDLERS is X(on_enemy_defeated) for each handler the module has.
-#define X(name) static void run_##name(void) { w2c_mod_##name(&m.inst); }
+// handlers.h, from wasm_build.c: MOD_HANDLERS is X(on_enemy_defeated) for each handler the module has, MOD_DRAWS is there when it has a draw.
+#define X(name) static void run_##name(void) { w2c_mod_##name(&now->inst); }
 MOD_HANDLERS
 #undef X
 #define X(name) run_##name,
-static void (*const runs[])(void) = {MOD_HANDLERS};
+static void (*const runs[])(void) = {MOD_HANDLERS NULL};
 #undef X
 #define X(name) #name,
 static const char *const handlers[] = {MOD_HANDLERS NULL};
 #undef X
 
-static void host(WasmModAnswer answer, void *mod) { m.answer = answer, m.mod = mod; }
-static void end(void) {
-    if (m.was) wasm2c_mod_free(&m.inst);
-    memset(&m.inst, 0, sizeof m.inst), m.was = m.live = 0;
+static void host(WasmModAnswer answer, void *mod) { sides[WASM_MOD_SCRIPT].answer = answer, sides[WASM_MOD_SCRIPT].mod = mod; }
+static void end(int side) {
+    Side *s = &sides[side];
+    if (s->was) wasm2c_mod_free(&s->inst);
+    memset(&s->inst, 0, sizeof s->inst), s->was = s->live = 0;
 }
-static int start(uint32_t steps) {
-    end();
-    m.was = 1, m.fields = no_fields;
-    const int code = guarded(run_start, steps);
+static int start(int side, uint32_t steps) {
+    static const WasmModFeed nothing;
+    Side *s = &sides[side];
+    end(side);
+    s->side = side, s->was = 1, s->fields = no_fields, s->feed = &nothing, s->len = 0;
+    const int code = guarded(s, run_start, steps);
     if (code) return code;
-    m.live = 1;
+    s->live = 1;
     return 0;
 }
 static int call(int handler, const uint32_t fields[WASM_FIELDS], uint32_t steps) {
-    if (!m.live) return WASM_MOD_NOT_LIVE;
-    m.fields = fields ? fields : no_fields;
-    const int code = guarded(runs[handler], steps);
-    m.fields = no_fields;
+    Side *s = &sides[WASM_MOD_SCRIPT];
+    if (!s->live) return WASM_MOD_NOT_LIVE;
+    s->fields = fields ? fields : no_fields;
+    const int code = guarded(s, runs[handler], steps);
+    s->fields = no_fields;
     return code;
 }
-static uint32_t steps_used(void) { return (uint32_t)(m.steps_given - m.lim.steps_left); }
-static uint32_t memory(void) { return m.live ? (uint32_t)m.inst.w2c_memory.size : 0; }
+static uint32_t steps_used(int side) { return (uint32_t)(sides[side].steps_given - sides[side].lim.steps_left); }
+static uint32_t memory(int side) { return sides[side].live ? (uint32_t)sides[side].inst.w2c_memory.size : 0; }
+#ifdef MOD_DRAWS
+static void run_draw(void) { now->stay = w2c_mod_draw(&now->inst, now->ms); }
+static int draw(uint32_t ms, const WasmModFeed *feed, const uint8_t *state, uint32_t len, uint32_t steps, int *stay) {
+    Side *s = &sides[WASM_MOD_DRAWS];
+    *stay = 0;
+    if (!s->live) return WASM_MOD_NOT_LIVE;
+    s->ms = ms, s->feed = feed, s->state = state, s->len = len;
+    const int code = guarded(s, run_draw, steps);
+    if (!code) *stay = s->stay != 0;
+    return code;
+}
+static int shapes(const WasmBox **box, const WasmShape **out) {
+    const Side *s = &sides[WASM_MOD_DRAWS];
+    *box = s->has_box ? &s->at : NULL, *out = s->shapes;
+    return s->nshapes;
+}
+static const char *missed(void) { return sides[WASM_MOD_DRAWS].missing ? sides[WASM_MOD_DRAWS].missed : NULL; }
+#else
+#define draw NULL
+#define shapes NULL
+#define missed NULL
+#endif
 EXPORT const WasmModApi *wasm_mod_api(void) {
-    static const WasmModApi api = {WASM_MOD_ABI, sizeof api, handlers, host, start, call, steps_used, memory, end};
+    static const WasmModApi api = {WASM_MOD_ABI, sizeof api, handlers, host, start, call, steps_used, memory, end, draw, shapes, missed};
     return &api;
 }
 // WABT ends the program when the PC has no memory for the module, or goes on without looking: here the call ends.

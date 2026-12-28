@@ -57,7 +57,6 @@ static const char *const text_zh_hant[UI_TEXT_COUNT] = {
     [UI_MODS_KIND_LUA] = "Lua 模組。安裝和切換在下次啟動遊戲時生效。",
     [UI_MODS_EMPTY] = "暫無模組。讀取模組庫後，可安裝的模組會列在這裡。",
     [UI_MODS_LUA] = "Lua 模組設定",
-    [UI_MODS_NO_LUA] = "沒有執行中的 Lua 模組。在模組庫中開啟的 Lua 模組會在下次啟動遊戲時生效。",
     [UI_MENU_TAB_CHEATS] = "金手指",
     [UI_MENU_CHEATS] = "金手指",
     [UI_MENU_CHEATS_DESC] = "顯示「金手指」標籤頁，可逐項開啟金手指。關閉時所有金手指都不生效；已選的會保留到下次。按 F3 可直接開啟。",

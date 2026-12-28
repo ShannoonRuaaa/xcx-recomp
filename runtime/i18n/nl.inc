@@ -64,7 +64,6 @@ static const char *const text_nl[UI_TEXT_COUNT] = {
     [UI_MODS_KIND_LUA] = "Scriptmod. Installeren en schakelen gelden bij de volgende start van het spel.",
     [UI_MODS_EMPTY] = "Nog geen mods. Wanneer de bibliotheek is gelezen, zijn de mods hier te installeren.",
     [UI_MODS_LUA] = "Lua mod instellingen",
-    [UI_MODS_NO_LUA] = "Geen Lua mods. Lua mods startte in de bibliotheek bij de volgende start van het spel.",
     [UI_MENU_TAB_CHEATS] = "Cheats",
     [UI_MENU_CHEATS] = "Cheats",
     [UI_MENU_CHEATS_DESC] = "Toont de Cheats tab, waar valsspelers een voor een worden ingeschakeld. Uit houdt elke bedrieger weg; de uitverkorenen worden voor de volgende keer gehouden. F3 opent hem.",

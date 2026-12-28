@@ -281,6 +281,7 @@ static const Key TOP_KEYS[] = {
     {"all_or_nothing", &ALL_OR_NOTHING, 0},
     {"logic", &L_LOGIC, 0},
     {"script", &SCRIPT, 0},
+    {"draw", &ANY, 0},
     {"api", &API, 0},
     {"features", &FEATURES, 0},
     {"options", &OPTIONS, 0},

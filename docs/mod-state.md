@@ -167,7 +167,7 @@ may lack, or has switched off. Such a mod says so in its `mod.json`:
   ([mod-ids.md](mod-ids.md), "Row keys"), `row-like` ([bdat-merge.md](bdat-merge.md), "Tables of only some rows"),
   `row-remove` (the same, "Removed rows"), `flag-answers` ([mod-flag-answers.md](mod-flag-answers.md)),
   `settings-pages`, `setting-flags` and `setting-variants` ([mod-settings.md](mod-settings.md)), `patch-names`
-  ([file-patches.md](file-patches.md), "Numbers of the mod's own flags"), and `wasm-mods` ([wasm-mods.md](wasm-mods.md));
+  ([file-patches.md](file-patches.md), "Numbers of the mod's own flags"), and `wasm-mods` and `wasm-draw` ([wasm-mods.md](wasm-mods.md));
   and `game-events`, `mod-rules`, `answer-chest-bonus` and `ask-chest-bonus` ([mod-logic.md](mod-logic.md)),
   `creator-hairstyles` ([character-creator.md](character-creator.md)) and `creator-facial-hair`
   ([character-creator-beards.md](character-creator-beards.md)), on for the 2.0.0 game only. Capabilities are not other mods:

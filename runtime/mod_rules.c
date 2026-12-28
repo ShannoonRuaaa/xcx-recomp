@@ -113,6 +113,7 @@ _Static_assert(MOD_RULES_MODS >= ROMFS_MODS_MAX + 8, "every enabled mod may carr
 static PlatMutex rlock = PLAT_MUTEX_INIT;
 static Logic *logics[MOD_RULES_MODS];
 static int nlogics;
+static atomic_uint version;     // moves after every change of the logics or their values (mod_rules_version)
 // The scripts' answers, under rlock. off: its mod was on as a game-file mod and is switched off now.
 static struct { char owner[64]; int question; uint32_t value; int off; } scripted[MOD_RULES_SCRIPT_ANSWERS];
 static int nscripted;
@@ -972,7 +973,7 @@ static void start_values(Logic *L) {
 // between a load and the save.loaded that mod_events_update fires a frame later.
 static void start_when_ready(Logic *L, uint32_t save_loads) {
     if (L->started && L->started_loads != save_loads) L->started = 0;
-    if (!L->started && mod_state_owner_on(L->owner)) start_values(L);
+    if (!L->started && mod_state_owner_on(L->owner)) start_values(L), atomic_fetch_add(&version, 1);
 }
 
 // ---- Answers
@@ -1130,7 +1131,7 @@ void mod_rules_script_drop(const char *owner) {
     plat_mutex_unlock(&rlock);
 }
 
-// Under rlock, when the enabled mods change: a script runs on until the game restarts, but once its mod is switched off its
+// Under rlock, when the enabled mods change: a script may run on until the game restarts (mod_in_play.c), but once its mod is switched off its
 // answer is left out, as its events and actions are (mod_game_let_in), and counts again when the mod is back on. A script
 // without game files (never in the list) answers on.
 static void scripted_mods_changed(void) {
@@ -1160,6 +1161,7 @@ static void on_event(const ModEvent *e, void *user) {
         start_when_ready(logics[m], save_loads);
         run(logics[m], e);
     }
+    atomic_fetch_add(&version, 1);
     if (atomic_load(&answering)) publish();
     plat_mutex_unlock(&rlock);
 }
@@ -1194,7 +1196,7 @@ static int logic_of(const char *owner) {   // under rlock: the owner's logic's i
 static void drop_logic(const char *owner) {
     plat_mutex_lock(&rlock);
     const int i = logic_of(owner);
-    if (i >= 0) free(logics[i]), logics[i] = logics[--nlogics], publish();
+    if (i >= 0) free(logics[i]), logics[i] = logics[--nlogics], atomic_fetch_add(&version, 1), publish();
     plat_mutex_unlock(&rlock);
 }
 
@@ -1241,6 +1243,7 @@ static int install(Logic *L) {
     if (i >= 0) free(logics[i]), logics[i] = L;
     else if (nlogics < MOD_RULES_MODS) logics[nlogics++] = L;
     else ok = 0;
+    atomic_fetch_add(&version, 1);
     publish();
     plat_mutex_unlock(&rlock);
     if (!ok) free(L);
@@ -1273,6 +1276,30 @@ uint32_t mod_rules_value(const char *owner, const char *name, int *found) {
     plat_mutex_unlock(&rlock);
     if (found) *found = f;
     return v;
+}
+
+uint32_t mod_rules_version(void) { return atomic_load(&version); }
+
+int mod_rules_values(const char *owner, ModRulesValues *out) {
+    int n = -1;
+    plat_mutex_lock(&rlock);
+    const int i = logic_of(owner);
+    if (i >= 0 && logics[i]->started && logics[i]->started_loads == mod_state_save_loads()) {   // just after a load: the last save's
+        const Logic *L = logics[i];
+        n = L->nvals;
+        memcpy(out->v, L->cur, sizeof out->v);
+        for (int k = 0; k < n; k++) snprintf(out->name[k], sizeof out->name[k], "%s", L->vals[k].name);
+    }
+    plat_mutex_unlock(&rlock);
+    return n;
+}
+
+int mod_rules_text(const char *owner, const char *name, char *out, size_t cap) {
+    plat_mutex_lock(&rlock);
+    const int i = logic_of(owner), k = i >= 0 ? text_index(logics[i], name, strlen(name)) : -1;
+    if (k >= 0) toast_text(&logics[i]->texts[k], 0, 0, out, cap);
+    plat_mutex_unlock(&rlock);
+    return k >= 0;
 }
 
 // The "logic" of a mod's mod.json (folder: its folder under the mods' folder; the last "logic" when there are two, as
@@ -1340,6 +1367,11 @@ static void left_out_lines(void) {
     }
 }
 
+static uint32_t read_at = ~0u, read_switches = ~0u;   // romfs_mods_generation() and mod_state_switches() the rules in place are of
+int mod_rules_read(uint32_t generation) {
+    return __atomic_load_n(&read_at, __ATOMIC_ACQUIRE) == generation && __atomic_load_n(&read_switches, __ATOMIC_ACQUIRE) == mod_state_switches();
+}
+
 void mod_rules_update(void) {
     static uint32_t gen_seen = ~0u, switches_seen = ~0u, loads_seen = ~0u;
     const uint32_t gen = romfs_mods_generation(), sw = mod_state_switches(), loads = mod_state_loads();
@@ -1386,7 +1418,7 @@ void mod_rules_update(void) {
         int kept = 0;
         for (int k = 0; k < n && !kept; k++) kept = mods[k].got && !strcmp(mods[k].id, logics[i]->owner);
         if (kept) i++;
-        else snprintf(gone[ngone++], sizeof gone[0], "%s", logics[i]->owner), free(logics[i]), logics[i] = logics[--nlogics];
+        else snprintf(gone[ngone++], sizeof gone[0], "%s", logics[i]->owner), free(logics[i]), logics[i] = logics[--nlogics], atomic_fetch_add(&version, 1);
     }
     for (int i = 0; i < ndata_mods; i++) data_mods[i].on = 0;
     for (int i = 0; i < n; i++)
@@ -1421,5 +1453,6 @@ void mod_rules_update(void) {
         publish();
         plat_mutex_unlock(&rlock);
     }
+    __atomic_store_n(&read_at, gen, __ATOMIC_RELEASE), __atomic_store_n(&read_switches, sw, __ATOMIC_RELEASE);
 }
 

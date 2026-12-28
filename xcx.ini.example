@@ -284,7 +284,7 @@
 # Existing button bindings still work. The multiplier (0.20 to 0.90) leaves the camera and gamepad alone.
 # walk_key = none
 # walk_scale = 0.51
-# Gamepad stick deadzones in percent of full deflection (Controls tab; 0 to 40; 7.63 = 2500 of 32767, the original).
+# Gamepad stick deadzones in percent of full deflection (Controls tab; 0 to 50; 7.63 = 2500 of 32767, the original).
 # Raise one if the character keeps walking or the camera keeps turning after you let go of a drifting stick.
 # stick_deadzone_l = 7.63
 # stick_deadzone_r = 7.63

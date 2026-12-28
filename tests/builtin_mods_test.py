@@ -240,15 +240,17 @@ class Installer(unittest.TestCase):
         return subprocess.run([str(self.exes['a']), str(self.mods), 'ours', mid], capture_output=True, text=True, check=True).stdout.strip()
 
     def test_our_folders(self):
-        """builtin_mods.c's list of our ids: moved, waiting, ships, has game files; and the moved ones."""
-        self.assertEqual(self.ours('t.moved'), '1 0 1 0, moved: t.moved t.gone')
+        """builtin_mods.c's list of our ids: moved, waiting, ships, has game files; the moved ones, and how many of them have no folder."""
+        self.assertEqual(self.ours('t.moved'), 'missing 2, 1 0 1 0, moved: t.moved t.gone')
         (self.mods / 't.moved' / 'romfs').mkdir(parents=True)
-        self.assertEqual(self.ours('t.moved'), '1 0 1 0, moved: t.moved t.gone')   # an empty romfs is no game file
+        self.assertEqual(self.ours('t.moved'), 'missing 2, 1 0 1 0, moved: t.moved t.gone')   # an empty romfs is no game file
         (self.mods / 't.moved' / 'romfs' / 'a.bin').write_text('x')
-        self.assertEqual(self.ours('t.moved'), '1 0 1 1, moved: t.moved t.gone')
-        self.assertEqual(self.ours('t.waits'), '0 1 0 0, moved: t.moved t.gone')   # never ours to show
-        self.assertEqual(self.ours('t.off'), '0 0 1 1, moved: t.moved t.gone')     # the exe installs it: as before
-        self.assertEqual(self.ours('t.other'), '0 0 0 0, moved: t.moved t.gone')
+        self.assertEqual(self.ours('t.moved'), 'missing 2, 1 0 1 1, moved: t.moved t.gone')
+        (self.mods / 't.moved' / 'mod.json').write_text('{}')
+        self.assertEqual(self.ours('t.moved'), 'missing 1, 1 0 1 1, moved: t.moved t.gone')
+        self.assertEqual(self.ours('t.waits'), 'missing 1, 0 1 0 0, moved: t.moved t.gone')   # never ours to show
+        self.assertEqual(self.ours('t.off'), 'missing 1, 0 0 1 1, moved: t.moved t.gone')     # the exe installs it: as before
+        self.assertEqual(self.ours('t.other'), 'missing 1, 0 0 0 0, moved: t.moved t.gone')
 
     def test_the_bytes_the_exe_ships(self):
         def file(name, mod, path):

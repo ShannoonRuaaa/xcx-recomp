@@ -61,6 +61,7 @@ static int pass_chip(const CatRow *r, unsigned chip) {
     case CAT_CHIP_BUILTIN: return (r->flags & CAT_F_BUILTIN) != 0;
     case CAT_CHIP_SETTINGS: return (r->flags & CAT_F_SETTINGS) != 0;
     case CAT_CHIP_ATTENTION: return r->health != CAT_HEALTH_OK && !available(r);
+    case CAT_CHIP_NEW: return (r->flags & CAT_F_NEW) != 0;
     case CAT_CHIP_AVAILABLE: return available(r);
     case CAT_CHIP_UPDATE: return (r->flags & (CAT_F_UPDATE | CAT_F_UPDATE_PAGE)) != 0 && !available(r);
     }
@@ -129,9 +130,9 @@ static int name_cmp(const CatRow *a, const CatRow *b) {
     }
 }
 
-// The Default order's weight, the mod's own state only, never who made it: blocked first, then on; Library rows after the mods that use them.
+// The Default order's weight, the mod's own state only, never who made it: blocked first, then new, then on; Library rows after the mods that use them.
 static int standing(const CatRow *r) {
-    return (r->health == CAT_HEALTH_BLOCKED ? -8 : 0) + (r->on ? -2 : 0) +
+    return (r->health == CAT_HEALTH_BLOCKED ? -8 : 0) + (r->flags & CAT_F_NEW ? -4 : 0) + (r->on ? -2 : 0) +
            (r->flags & CAT_F_LIBRARY ? 16 : 0);
 }
 

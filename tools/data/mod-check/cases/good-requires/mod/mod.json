@@ -17,6 +17,7 @@
     "setting-flags",
     "setting-variants",
     "settings-pages",
+    "wasm-draw",
     "wasm-mods"
   ]
 }

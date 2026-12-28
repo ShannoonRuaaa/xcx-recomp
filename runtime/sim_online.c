@@ -24,6 +24,7 @@
 #include "platform/platform.h"
 #include "romfs_mods.h"
 #include "test_hooks.h"
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -410,6 +411,12 @@ static void prompt_page(void) {
 static int pick_mode(unsigned pick) {
     return pick == 1 ? ONLINE_SIMULATED : pick == 2 ? ONLINE_COOP : pick == 3 ? ONLINE_HYBRID : ONLINE_OFF;
 }
+// The load's own squad screen: an online choice at the prompt has the game open the squad screen before the field, and
+// the next one built is that one (sim_squad_card). Any later one is opened in the field. The details screen's Start
+// button says what it does from that (native_ui_adapter.c, details_start_label).
+static int load_squad_due;
+static _Atomic uint64_t load_squad;
+uint64_t sim_online_load_squad(void) { return atomic_load_explicit(&load_squad, memory_order_relaxed); }
 static void sim_prompt_answer(Cpu *c) {
     static const char *const modes[] = {NULL, "simulated", "coop", "hybrid", "off"};
     uint32_t hybrid = 0;
@@ -430,6 +437,7 @@ static void sim_prompt_answer(Cpu *c) {
                    now ? "" : GET(waiting) == WAIT_START ? " (applies at the next start)" : " (waits for the title)");
         }
     }
+    load_squad_due = pick == 2 || pick == 3;   // Co-op or Hybrid with an add-on: the squad screen opens next
     c->x[0] = pick >= 1 && pick <= 4 ? (pick == 4 ? 2 : 1) : (uint32_t)c->x[20];
 }
 
@@ -439,6 +447,8 @@ static void sim_prompt_answer(Cpu *c) {
 static void sim_squad_card(Cpu *c) {
     uint32_t card = rt_native_ui_first_card();
     *(uint32_t *)(uintptr_t)(c->x[19] + 0x90) = card;   // the instruction the site replaced: str wzr, [x19, #0x90]
+    atomic_store_explicit(&load_squad, load_squad_due ? c->x[19] : 0, memory_order_relaxed);   // a later screen may reuse the address
+    load_squad_due = 0;
     if (card) rt_log("sim online: squad screen: the cursor starts on card %u (the add-on's)", card);
 }
 

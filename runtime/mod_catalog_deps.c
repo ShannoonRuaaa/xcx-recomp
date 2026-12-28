@@ -82,6 +82,16 @@ static int need_state(const CatRow *rows, int j, const CatDep *d) {
     return need_on(&rows[j], d) ? CAT_DEP_MET : CAT_DEP_OFF;
 }
 
+static int lists_conflict(const CatRow *a, const CatRow *b) {
+    for (int c = 0; c < a->conflict_count; c++)
+        if (!strcmp(a->conflicts[c].id, b->id) && cat_dep_clashes(&a->conflicts[c], b->version)) return 1;
+    return 0;
+}
+
+static int in_conflict(const CatRow *a, const CatRow *b) {
+    return a != b && (lists_conflict(a, b) || lists_conflict(b, a));
+}
+
 // CAT_WHY holds the longest of these whole: a name, a range in words and a version.
 static void say(char out[CAT_WHY], UiTextId id, const char *a, const char *b) {
     snprintf(out, CAT_WHY, menu_text(id), a, b);
@@ -190,3 +200,147 @@ void cat_deps_apply(CatRow *rows, int n) {
         memcpy(r->health_why, use_deps ? dep_why[i] : r->own_why, sizeof r->health_why);
     }
 }
+
+// ---- the plan
+
+typedef struct {
+    CatPlan *plan;
+    unsigned char seen[CAT_MODS_MAX];     // rows already walked, so a cycle or a shared need is listed once
+    unsigned char listed[CAT_MODS_MAX];   // rows already in turn_off
+} Walk;
+
+// The setting of row's part with this key, or -1.
+static int part_setting_of(int row, const char *key) {
+    for (int i = 0; i < cat_setting_count(); i++)
+        if (cat_setting(i)->row == row && !strcmp(cat_setting(i)->key, key)) return i;
+    return -1;
+}
+// Once each; an entry that is off comes on with one of its parts.
+static void list_on(CatPlan *p, int row, int part) {
+    for (int i = 0; i < p->turn_on_count; i++)
+        if (p->turn_on[i] == row && (!part || p->turn_on_part[i] == part)) return;
+    if (p->turn_on_count == CAT_MODS_MAX) return;
+    p->turn_on_part[p->turn_on_count] = part;
+    p->turn_on[p->turn_on_count++] = row;
+}
+
+// Turning on: everything row needs, deepest first, so turning them on in order never leaves one without its needs.
+static void walk_needs(Walk *w, int row) {
+    const CatRow *r = cat_row(row);
+    w->seen[row] = 1;
+    for (int d = 0; d < r->need_count; d++) {
+        const CatDep *dep = &r->needs[d];
+        int j = dep->entry[0] && dep->part_state == CAT_PART_GONE ? -1 : cat_dep_row(dep);
+        if (j >= 0 && (cat_row(j)->flags & CAT_F_AVAILABLE)) j = -1;   // in the library, not installed
+        if (j < 0 || cat_dep_matches(dep, need_version(cat_row(j), dep)) < 1) {
+            if (w->plan->blocked[0]) continue;
+            unmet_reason(w->plan->blocked, dep, j < 0 || dep->entry[0] ? (dep->name[0] ? dep->name : dep->id) : cat_row(j)->name,
+                         j < 0 ? NULL : need_version(cat_row(j), dep));
+            continue;
+        }
+        if (!w->seen[j]) walk_needs(w, j);
+        else if (!dep->entry[0]) continue;
+        if (!need_on(cat_row(j), dep)) list_on(w->plan, j, dep->entry[0] ? 1 + part_setting_of(j, dep->part) : 0);
+    }
+}
+
+// Turning off: the mods on that need row, those that need them first.
+static void walk_dependents(Walk *w, int row) {
+    const char *id = cat_row(row)->id;
+    w->seen[row] = 1;
+    for (int i = 0; i < cat_count(); i++) {
+        const CatRow *o = cat_row(i);
+        if (w->seen[i] || !o->on) continue;
+        for (int d = 0; d < o->need_count; d++)
+            if (!strcmp(cat_dep_row_id(&o->needs[d]), id)) {
+                walk_dependents(w, i);
+                if (!w->listed[i]) {
+                    w->listed[i] = 1;
+                    w->plan->turn_off[w->plan->turn_off_count++] = i;
+                }
+                break;
+            }
+    }
+}
+
+int cat_plan_on(const int *rows, int n, CatPlan *plan) {
+    memset(plan, 0, sizeof *plan);
+    Walk w = {.plan = plan};
+    unsigned char asked[CAT_MODS_MAX] = {0};
+    for (int i = 0; i < n; i++) {
+        if (!cat_row(rows[i])) continue;
+        asked[rows[i]] = 1;
+        if (!w.seen[rows[i]]) walk_needs(&w, rows[i]);
+    }
+    int kept = 0;   // one asked for that another needs isn't listed
+    for (int i = 0; i < plan->turn_on_count; i++)
+        if (plan->turn_on_part[i] || !asked[plan->turn_on[i]]) {
+            plan->turn_on_part[kept] = plan->turn_on_part[i];
+            plan->turn_on[kept++] = plan->turn_on[i];
+        }
+    plan->turn_on_count = kept;
+
+    // Everything in w.seen will be on afterwards. A blocked one, or two that conflict, stop the change.
+    unsigned char closure[CAT_MODS_MAX];
+    memcpy(closure, w.seen, sizeof closure);
+    for (int i = 0; i < cat_count() && !plan->blocked[0]; i++) {
+        if (!closure[i]) continue;
+        const CatRow *r = cat_row(i);
+        const int own = r->dep_applied ? r->own_health : r->health;
+        if (own == CAT_HEALTH_BLOCKED) {
+            const char *why = r->dep_applied ? r->own_why : r->health_why;
+            if (asked[i] && n == 1) snprintf(plan->blocked, sizeof plan->blocked, "%s", why[0] ? why : r->name);
+            else say(plan->blocked, UI_CAT_NEED_CANT_RUN, r->name, "");
+            break;
+        }
+        for (int j = i + 1; j < cat_count(); j++)
+            if (closure[j] && in_conflict(r, cat_row(j))) {
+                say(plan->blocked, UI_CAT_CONFLICT_BOTH, r->name, cat_row(j)->name);
+                break;
+            }
+    }
+    if (plan->blocked[0]) {
+        plan->turn_on_count = 0;
+        return 1;
+    }
+
+    // Mods on that conflict with any of them turn off, and so does whatever needs those.
+    for (int k = 0; k < cat_count(); k++) {
+        const CatRow *o = cat_row(k);
+        if (!o->on || closure[k] || w.listed[k]) continue;
+        for (int i = 0; i < cat_count(); i++)
+            if (closure[i] && in_conflict(cat_row(i), o)) {
+                memcpy(w.seen, closure, sizeof w.seen);   // never list what is being turned on
+                walk_dependents(&w, k);
+                if (!w.listed[k]) {
+                    w.listed[k] = 1;
+                    plan->turn_off[plan->turn_off_count++] = k;
+                }
+                break;
+            }
+    }
+    return plan->turn_on_count || plan->turn_off_count;
+}
+
+int cat_plan_toggle(int row, int on, CatPlan *plan) {
+    if (on) return cat_plan_on(&row, 1, plan);
+    memset(plan, 0, sizeof *plan);
+    if (!cat_row(row)) return 0;
+    Walk w = {.plan = plan};
+    walk_dependents(&w, row);
+    return plan->turn_off_count > 0;
+}
+
+int cat_plan_switch(const CatPlan *plan, int i, int on) {
+    return plan->turn_on_part[i] ? cat_set_on_part(plan->turn_on_part[i] - 1, on) : cat_set_on(plan->turn_on[i], on);
+}
+
+void cat_plan_name(int row, int part, char *out, size_t cap) {
+    const CatRow *r = cat_row(row);
+    const CatSetting *s = part ? cat_setting(part - 1) : 0;
+    if (!cap) return;
+    snprintf(out, cap, "%s%s%s", r ? r->name : "", s ? ": " : "", s ? s->label : "");
+    trim_utf8(out);
+}
+
+int cat_dep_row(const CatDep *d) { return cat_find(cat_dep_row_id(d)); }

@@ -57,7 +57,6 @@ static const char *const text_ko[UI_TEXT_COUNT] = {
     [UI_MODS_KIND_LUA] = "루아 모드. 설치 및 전환은 게임의 다음 시작에 적용됩니다.",
     [UI_MODS_EMPTY] = "아직 mods가 없습니다. 라이브러리가 읽었을 때, mods는 설치하기 위해 여기에 나열되어 있습니다.",
     [UI_MODS_LUA] = "Lua 모드 설정",
-    [UI_MODS_NO_LUA] = "Lua mods가 실행되지 않습니다. Lua mods는 게임의 다음 시작으로 라이브러리 시작에 켜집니다.",
     [UI_MENU_TAB_CHEATS] = "치트",
     [UI_MENU_CHEATS] = "치트",
     [UI_MENU_CHEATS_DESC] = "치트 탭에서 각 치트를 켜거나 끌 수 있습니다. 탭을 끄면 모든 치트가 비활성화되며 선택한 항목은 다음에 다시 사용할 수 있도록 저장됩니다. F3 키로 열 수 있습니다.",

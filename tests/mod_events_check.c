@@ -13,6 +13,7 @@ int g_test_hooks;
 void rt_log(const char *fmt, ...) { (void)fmt; }
 void plat_mutex_lock(PlatMutex *m) { (void)m; }
 void plat_mutex_unlock(PlatMutex *m) { (void)m; }
+void plat_sleep_ms(uint32_t ms) { (void)ms; }
 static const char *events_key;
 const char *test_key(const char *name) { return !strcmp(name, "XCX_MOD_EVENTS_TEST") ? events_key : NULL; }
 static uint64_t now_ms = 1000;

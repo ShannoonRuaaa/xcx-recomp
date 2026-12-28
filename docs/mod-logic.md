@@ -60,8 +60,8 @@ Every action is checked and queued (today 32 at most; a full queue refuses), the
 frame, today at most 8 a frame and at most 8 items added a frame (a give of more goes on over the next frames, and what is queued
 after it waits), only while a save is up and settled: for about 2 seconds after a load or a fast travel they wait.
 Actions asked for before a save load are dropped. Every action is refused on a game build without the frame hook
-(anything but 2.0.0) and with `XCX_MOD_STATE=0`, since nothing would carry it out. A mod whose data half was switched
-off in the Mods tab hears no event and is refused until the next start, when its script stops too.
+(anything but 2.0.0) and with `XCX_MOD_STATE=0`, since nothing would carry it out. A mod that was turned
+off in the Mods tab stops at once; one that waits for the next start to stop hears no event and is refused until then.
 
 | Action | Does |
 |---|---|

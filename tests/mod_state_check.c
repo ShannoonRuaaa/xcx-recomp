@@ -27,6 +27,7 @@
 //   present <n>              n presents, each 1/fps seconds on the clock mod_state.c reads
 //   fps <n>                  the presents' rate (60 at the start)
 //   sync                     prints "sync" (the test waits for it before it changes the mods folder)
+//   reload                   the mods' files are read again, the enabled list as it was (romfs_mods_reload)
 //   pos                      the party's positions in the game data: "pos x y z" (the first; all four must agree)
 //   owner <id>               a runtime owner (mod_state_owner)
 //   vset <owner> <name> <v>  a runtime value set (mod_state_set_value)
@@ -496,6 +497,8 @@ int main(int argc, char **argv) {
                 gamedata[GD_FN_SITES + 3 * n] = 0xfe;
                 gamedata[GD_FN_SITES + 3 * n + 1] = gamedata[GD_FN_SITES + 3 * n + 2] = 0;
             }
+        } else if (!strcmp(cmd, "reload")) {   // the mods' files are read again, the enabled list as it was
+            romfs_mods_reload();
         } else if (!strcmp(cmd, "sync")) {
             printf("sync\n");
         } else if (!strcmp(cmd, "owner") && sscanf(line, "%*s %127s", a) == 1) {

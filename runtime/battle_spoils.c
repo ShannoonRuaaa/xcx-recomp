@@ -6,6 +6,7 @@
 // follows it (main+0x79e590, main+0x40e600), then step 21, the window's own closing. What was taken is kept for the
 // panel that lists it (spoils_list.h, ui/spoils_panel.cpp).
 #include "cfg.h"
+#include "game_field.h"
 #include "host.h"
 #include "mod_state.h"
 #include "ov.h"
@@ -566,8 +567,9 @@ int rt_battle_spoils_step(Cpu *c) {
     if (s <= 1) {   // a new window: a landing left by one that went mid-way is dropped
         landing = 0;
         __atomic_store_n(&window_on, __atomic_load_n(&on, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);
-        return 0;
     }
+    if (s && !__atomic_load_n(&window_on, __ATOMIC_ACQUIRE)) field_spoils_seen();   // the player sees it
+    if (s <= 1) return 0;
     if (!landing && !__atomic_load_n(&window_on, __ATOMIC_ACQUIRE)) return 0;
     if (s != 2 && !(s == CLOSING && landing)) {
         landing = 0;

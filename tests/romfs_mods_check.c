@@ -743,6 +743,14 @@ int main(void) {
         verify(romfs_mods_numbered(ids2, ROMFS_MODS_MAX) == 2 && romfs_mods_enabled(ids2, ROMFS_MODS_MAX) == (k == 3 ? 2 : 1), "it keeps its numbers while it is left out");
     }
     verify(!again_asked && romfs_mods_set("made", 0) && !again_asked && romfs_mods_set("made", 1) && again_asked == 1, "turned on by the player: tried again");
+    maker_says = 2, romfs_mods_reload(), romfs_mods_check_files();   // off and on before the list was looked at: the same list, and judged again
+    maker_says = 0;
+    verify(romfs_mods_set("made", 0) && romfs_mods_set("made", 1), "off and on");
+    verify(asked == answered && !romfs_mods_unmet("made", why, sizeof why), "a switch is read at once: the answer is the new one");
+    maker_says = 2, romfs_mods_reload();   // an update is read at the next look
+    verify(asked != answered && !romfs_mods_unmet("made", why, sizeof why), "the answer is still the one before");
+    verify(romfs_mods_settled() && romfs_mods_unmet("made", why, sizeof why) == ROMFS_MOD_UNBUILT, "asked to settle, it is the new one");
+    maker_says = 0, romfs_mods_reload(), romfs_mods_check_files();
     romfs_mods_builder(NULL);
     put("romfs-enabled.txt", "numbered\na\n");
     logged[0] = 0;

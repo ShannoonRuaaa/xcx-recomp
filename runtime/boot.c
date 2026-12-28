@@ -466,7 +466,7 @@ void rt_frame_presented(const tex_t *t, uint64_t n) {
     mod_rules_update();   // the enabled mods' rules, read again when the mods change (runtime/mod_rules.c)
     mod_events_update();   // save.loaded, zone.entered and the mods' toasts (runtime/mod_events.c)
     avatar_beard_present();   // the creator closed: its Mustache and Beard picks to their file (runtime/avatar_beard.c)
-    avatar_hair_present();   // a kept copy of the player's avatar asked about again (runtime/avatar_hair.c)
+    avatar_hair_present();   // the hairs around that need a fit, and the kept copies of the player (runtime/avatar_hair.c)
     avatar_beard_fit_present();   // the player's own values of a mustache and a beard on the avatar's head (runtime/avatar_beard_fit.c)
     creator_fit_present();   // the player's own hairstyle values to their file (runtime/creator_fit.c)
     int quit = 0;

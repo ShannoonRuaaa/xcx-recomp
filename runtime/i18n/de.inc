@@ -64,7 +64,6 @@ static const char *const text_de[UI_TEXT_COUNT] = {
     [UI_MODS_KIND_LUA] = "Skript-Mod. Installieren und Umschalten gelten beim nächsten Start des Spiels.",
     [UI_MODS_EMPTY] = "Noch keine Mods. Wenn die Bibliothek gelesen wurde, werden ihre Mods hier aufgeführt, um sie zu installieren.",
     [UI_MODS_LUA] = "Lua Mod Einstellungen",
-    [UI_MODS_NO_LUA] = "Keine Lua Mods laufen. Lua-Mods, die in der Bibliothek aktiviert sind, beginnen mit dem nächsten Start des Spiels.",
     [UI_MENU_TAB_CHEATS] = "Cheats",
     [UI_MENU_CHEATS] = "Cheats",
     [UI_MENU_CHEATS_DESC] = "Zeigt den Cheats-Tab an, auf dem Cheats eins nach dem anderen eingeschaltet werden. Off hält jeden betrug ab; die ausgewählten werden für das nächste mal gehalten. F3 öffnet ihn.",

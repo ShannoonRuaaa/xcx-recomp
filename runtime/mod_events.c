@@ -390,20 +390,27 @@ static void test_start(void) {
 }
 
 // ---- Every present
+static atomic_uint loads_fired = ~0u, loads_heard = ~0u;   // the loads of the last save.loaded: about to be fired, and fired
+int mod_events_loaded(uint32_t *loads) {
+    while ((*loads = atomic_load(&loads_fired)) != atomic_load(&loads_heard)) plat_sleep_ms(1);   // its listeners have it in a moment
+    return *loads != ~0u && rt_world_loaded() && *loads == mod_state_save_loads();
+}
+
 void mod_events_update(void) {
     static int started;
-    static uint32_t loads_seen = ~0u, zone_now;
+    static uint32_t zone_now;
     if (!started) {
         started = 1;
         if (TEST_HOOKS_ON()) test_start();
     }
     if (!rt_world_loaded() || !mod_state_current()) return;
     const uint32_t loads = mod_state_save_loads();
-    if (loads != loads_seen) {
-        loads_seen = loads;
+    if (loads != atomic_load(&loads_fired)) {
+        atomic_store(&loads_fired, loads);
         zone_now = 0;
         toasts_drop();   // the last save's cards
         mod_event_fire(MOD_EV_SAVE_LOADED, &loads, 1);
+        atomic_store(&loads_heard, loads);
     }
     if (atomic_load_explicit(&nlisteners[MOD_EV_ZONE_ENTERED], memory_order_relaxed)) {
         const uint32_t z = dev_warp_zone();

@@ -110,13 +110,15 @@ class ModState(unittest.TestCase):
 
     def test_the_folders_we_ship(self):
         """Each folder of tools/data/builtin-mods, on: its features are, and nothing in its mod.json is refused."""
+        # what a build of game version 2.0.0 has (runtime/boot.c); a mod that requires anything else is left out and fails here
+        has = [f'cap {x} 1' for x in ('game-events', 'mod-rules', 'creator-hairstyles', 'creator-facial-hair')]
         for f in sorted((ROOT / 'tools/data/builtin-mods').glob('*/mod.json')):
             mod, features = f.parent.name, json.loads(f.read_text(encoding='utf-8')).get('features', [])
             with self.subTest(mod):
                 (self.mods / mod).mkdir()
                 shutil.copy(f, self.mods / mod)
                 self.enable(mod)
-                out = self.run_script(*[f'feature {x}' for x in features], f'needs {mod}')
+                out = self.run_script(*has, *[f'feature {x}' for x in features], f'needs {mod}')
                 self.assertEqual([line for line in out if line.startswith('feature ')], [f'feature 1 {mod}'] * len(features), out)
                 self.assertIn('needs 0 -', out)
                 self.assertFalse([line for line in out if mod in line and any(w in line for w in ('refused', 'ignored', 'unknown', 'not used'))], out)
@@ -917,21 +919,36 @@ class ModState(unittest.TestCase):
                 self.assertEqual(s, g, (text, caps))
 
     def run_switching(self, lines):
-        """run_script with 'off <id>' / 'on <id>' lines that change romfs-enabled.txt between presents."""
+        """run_script with 'off <id>' / 'on <id>' lines that change romfs-enabled.txt between presents, and
+        'update <mod.json>' lines that put a mod's next version in its folder ('reload' follows, as the game's own does)."""
         out = []
         on = {'isle', 'reef'}
         env = dict(os.environ, XCX_MOD_DIR=str(self.mods))
         env.pop('XCX_MOD_STATE', None)
-        proc = subprocess.Popen([str(self.exe), str(self.committed), str(self.working)], stdin=subprocess.PIPE,
-                                stdout=subprocess.PIPE, text=True, env=env)
+        for _ in range(MAP_TRIES):   # as in run_script; no file has changed yet when it starts again
+            proc = subprocess.Popen([str(self.exe), str(self.committed), str(self.working)], stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, text=True, env=env)
+            try:
+                proc.stdin.write('sync\n')
+                proc.stdin.flush()
+            except OSError:   # it has ended already; its line says why
+                pass
+            started = proc.stdout.readline().rstrip('\n')
+            if started == 'sync' or not started.startswith('fatal cannot map the guest addresses'):
+                break
+            proc.communicate(timeout=60)
+        self.assertEqual(started, 'sync')
         for line in lines:
-            if line.startswith(('off ', 'on ')):
+            if line.startswith(('off ', 'on ', 'update ')):
                 proc.stdin.write('sync\n')   # every line before has run: now the list changes
                 proc.stdin.flush()
                 while (got := proc.stdout.readline().rstrip('\n')) != 'sync':
                     self.assertTrue(got, 'the check program ended early')
                     out.append(got)
-                verb, mid = line.split()
+                verb, mid = line.split(maxsplit=1)
+                if verb == 'update':   # a new mod.json in the mod's folder, the list as it was
+                    self.mod(json.loads(mid)['id'], mid)
+                    continue
                 (on.discard if verb == 'off' else on.add)(mid)
                 self.enable(*sorted(on))
                 continue
@@ -939,6 +956,130 @@ class ModState(unittest.TestCase):
         stdout, _ = proc.communicate(timeout=60)
         self.assertEqual(proc.returncode, 0, stdout)
         return out + stdout.splitlines()
+
+    # ---- a mod's update keeps what the player has
+
+    SHOAL = {'flags': [{'name': 'found', 'type': 1, 'id': FLAG + 40}, {'name': 'visits', 'type': 8, 'id': FLAG + 41}],
+             'rewards': [{'name': 'cache', 'index': REWARD + 9}]}
+
+    def shoal(self, version='1.0.0', **parts):
+        """The mod.json of a mod with two flags and a reward, or of a later version of it."""
+        manifest = {'id': 'shoal', 'version': version, **self.SHOAL, **parts}
+        self.mod('shoal', manifest)
+        self.enable('isle', 'shoal')
+        return json.dumps(manifest)
+
+    def shoal_save(self):
+        """A save made with version 1.0.0: found 1, visits 200, the reward claimed, a runtime value of 12."""
+        self.shoal()
+        self.run_script(f'set 1 {FLAG + 40} 1', f'set 8 {FLAG + 41} 200', f'reward {REWARD + 9} 1', 'vset shoal logic/kills 12',
+                        *self.save())
+        section = self.state()['mods']['shoal']
+        self.assertEqual(section, {'flags': {'found': 1, 'visits': 200}, 'rewards': {'cache': 1}, 'values': {'logic/kills': 12},
+                                   'version': '1.0.0'})
+        return section
+
+    def test_an_update_that_adds_values_keeps_the_old_ones(self):
+        self.shoal_save()
+        self.shoal('1.1.0', flags=[{'name': 'new', 'type': 1, 'id': FLAG + 39}, *self.SHOAL['flags']],
+                   rewards=[*self.SHOAL['rewards'], {'name': 'second', 'index': REWARD + 10}])
+        out = self.run_script(*self.load(), 'present 10', f'get 1 {FLAG + 39}', f'get 1 {FLAG + 40}', f'get 8 {FLAG + 41}',
+                              'vget shoal logic/kills', 'vget shoal logic/new', 'saved shoal',
+                              f'set 1 {FLAG + 39} 1', 'vset shoal logic/new 3', *self.save(time=1100),
+                              f'reward {REWARD + 9} 0', f'reward {REWARD + 10} 0')
+        self.assertEqual(self.answers(out, 'reward'), [['4'], ['0']])   # the old one claimed, the new one not
+        self.assertEqual(self.answers(out, 'get'), [['1', '0'], ['1', '1'], ['1', '200']])
+        self.assertEqual(self.answers(out, 'vget'), [['1', '12'], ['0', '0']])
+        self.assertEqual(self.answers(out, 'saved'), [['1', '1.0.0']])
+        self.assertEqual(self.state()['mods']['shoal'],
+                         {'flags': {'found': 1, 'new': 1, 'visits': 200}, 'rewards': {'cache': 1},
+                          'values': {'logic/kills': 12, 'logic/new': 3}, 'version': '1.1.0'})
+
+    def test_new_numbers_in_an_update_keep_what_the_names_hold(self):
+        self.shoal_save()
+        self.shoal('1.1.0', flags=[{'name': 'visits', 'type': 8, 'id': FLAG + 40}, {'name': 'found', 'type': 1, 'id': FLAG + 41}],
+                   rewards=[{'name': 'cache', 'index': REWARD + 12}])
+        out = self.run_script(*self.load(), 'present 10', f'get 8 {FLAG + 40}', f'get 1 {FLAG + 41}', *self.save(time=1100),
+                              f'reward {REWARD + 12} 0')
+        self.assertEqual(self.answers(out, 'get'), [['1', '200'], ['1', '1']])
+        self.assertEqual(self.answers(out, 'reward'), [['4']])   # claimed, at its new number too
+        self.assertEqual(self.state()['mods']['shoal']['rewards'], {'cache': 1})
+
+    def test_what_an_update_drops_stays_in_the_save_for_the_version_before(self):
+        section = self.shoal_save()
+        self.shoal('2.0.0', flags=[self.SHOAL['flags'][0]], rewards=[])
+        out = self.run_script(*self.load(), 'present 10', f'get 1 {FLAG + 40}', *self.save(time=1100))
+        self.assertEqual(self.answers(out, 'get'), [['1', '1']])
+        self.run_script(*self.load(time=1100), 'present 10', *self.save(time=1200))         # and through a second save
+        self.shoal()                                                                        # back to 1.0.0
+        out = self.run_script(*self.load(time=1200), 'present 10', f'get 8 {FLAG + 41}', 'vget shoal logic/kills', 'saved shoal',
+                              *self.save(time=1300))
+        self.assertEqual(self.answers(out, 'get'), [['1', '200']])
+        self.assertEqual(self.answers(out, 'vget'), [['1', '12']])
+        self.assertEqual(self.answers(out, 'saved'), [['1', '2.0.0']])
+        self.assertEqual(self.state()['mods']['shoal'], section)
+
+    def test_a_value_renamed_by_an_update_starts_new_and_the_old_one_stays(self):
+        # a saved value goes by its name: a new name is a new value, and the old one is there for the version before
+        self.shoal_save()
+        self.shoal('1.1.0', flags=[{'name': 'discovered', 'type': 1, 'id': FLAG + 40}, self.SHOAL['flags'][1]])
+        out = self.run_script(*self.load(), 'present 10', f'get 1 {FLAG + 40}', f'set 1 {FLAG + 40} 1', *self.save(time=1100))
+        self.assertEqual(self.answers(out, 'get'), [['1', '0']])
+        self.assertEqual(self.state()['mods']['shoal']['flags'], {'discovered': 1, 'found': 1, 'visits': 200})
+
+    def test_a_flag_whose_type_an_update_changes_keeps_its_value(self):
+        self.shoal_save()
+        self.shoal('1.1.0', flags=[{'name': 'found', 'type': 16, 'id': FLAG + 40}, {'name': 'visits', 'type': 1, 'id': FLAG + 41}])
+        out = self.run_script(*self.load(), 'present 10', f'get 16 {FLAG + 40}', f'get 1 {FLAG + 41}', *self.save(time=1100))
+        self.assertEqual(self.answers(out, 'get'), [['1', '1'], ['1', '200']])
+        self.assertEqual(self.state()['mods']['shoal']['flags'], {'found': 1, 'visits': 200})
+
+    def test_an_update_while_the_mod_is_off_and_a_save_in_between(self):
+        section = self.shoal_save()
+        self.enable('isle')
+        self.run_script(*self.load(), 'present 10', *self.save(time=1100))
+        self.assertEqual(self.state()['mods']['shoal'], section)
+        self.shoal('1.1.0', flags=[*self.SHOAL['flags'], {'name': 'new', 'type': 1, 'id': FLAG + 42}])
+        out = self.run_script(*self.load(time=1100), 'present 10', f'get 8 {FLAG + 41}', 'vget shoal logic/kills', 'saved shoal')
+        self.assertEqual((self.answers(out, 'get'), self.answers(out, 'vget'), self.answers(out, 'saved')),
+                         ([['1', '200']], [['1', '12']], [['1', '1.0.0']]))
+
+    def test_every_slot_keeps_its_own_values_through_an_update(self):
+        self.shoal()
+        for n, slot in enumerate(('gamedata01', 'gamedata02', 'gamedata03'), 1):
+            self.run_script(f'set 8 {FLAG + 41} {n}', f'vset shoal logic/kills {10 * n}', *self.save(slot, 1000 * n))
+        self.shoal('1.1.0', flags=[*self.SHOAL['flags'], {'name': 'new', 'type': 1, 'id': FLAG + 42}])
+        # slot 1 is played and saved with the new version; the others were never loaded since
+        self.run_script(*self.load('gamedata01', 1000), 'present 10', f'set 1 {FLAG + 42} 1', *self.save('gamedata01', 5000))
+        self.assertEqual(self.state('gamedata01')['mods']['shoal'],
+                         {'flags': {'new': 1, 'visits': 1}, 'rewards': {}, 'values': {'logic/kills': 10}, 'version': '1.1.0'})
+        for n, slot in ((2, 'gamedata02'), (3, 'gamedata03')):
+            self.assertEqual(self.state(slot)['mods']['shoal']['version'], '1.0.0')
+            out = self.run_script(*self.load(slot, 1000 * n), 'present 10', f'get 8 {FLAG + 41}', 'vget shoal logic/kills', f'get 1 {FLAG + 42}')
+            self.assertEqual((self.answers(out, 'get'), self.answers(out, 'vget')), ([['1', str(n)], ['1', '0']], [['1', str(10 * n)]]))
+
+    def test_a_mod_json_an_update_broke_loses_nothing(self):
+        section = self.shoal_save()
+        self.mod('shoal', '{"id": "shoal", "version": "1.1.0", "flags": [')   # cut short
+        self.run_script(*self.load(), 'present 10', *self.save(time=1100))
+        self.shoal()
+        out = self.run_script(*self.load(time=1100), 'present 10', f'get 8 {FLAG + 41}', 'vget shoal logic/kills', *self.save(time=1200))
+        self.assertEqual((self.answers(out, 'get'), self.answers(out, 'vget')), ([['1', '200']], [['1', '12']]))
+        self.assertEqual(self.state()['mods']['shoal'], section)
+
+    def test_a_mod_updated_while_the_game_runs(self):
+        # the list of enabled mods stays as it was: the new mod.json is read all the same, and what was set since the
+        # last save stays too
+        self.shoal_save()
+        v2 = json.dumps({'id': 'shoal', 'version': '1.1.0', 'rewards': [],
+                         'flags': [self.SHOAL['flags'][0], {'name': 'new', 'type': 1, 'id': FLAG + 42}]})
+        out = self.run_switching([*self.load(), 'present 30', f'set 8 {FLAG + 41} 201', f'update {v2}', 'reload', 'present 60',
+                                  f'get 1 {FLAG + 40}', f'set 1 {FLAG + 42} 1', 'vget shoal logic/kills', *self.save(time=1100)])
+        self.assertEqual((self.answers(out, 'get'), self.answers(out, 'vget')), ([['1', '1']], [['1', '12']]))
+        self.assertEqual(self.state()['mods']['shoal'],
+                         {'flags': {'cache': 1, 'found': 1, 'new': 1, 'visits': 201}, 'rewards': {}, 'values': {'logic/kills': 12},
+                          'version': '1.1.0'})   # (a name no longer declared is written with the flags and read from either)
+        self.assertNotIn('_undeclared', self.state()['mods'])
 
     # ---- leaving a mod's land
 

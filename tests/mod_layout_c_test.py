@@ -82,8 +82,8 @@ class LayoutTest(unittest.TestCase):
         try:
             p = mod_layout.plan(members, game, top)
         except mod_layout.LayoutError as e:
-            if e.id == 'mods.zip_lua':   # the third difference: only Setup refuses a Lua mod. The rest is still the same
-                with unittest.mock.patch.object(mod_layout, 'refuse_lua_mod', lambda *a, **k: None):
+            if e.id == 'mods.zip_script':   # the third difference: only Setup refuses a script mod. The rest is still the same
+                with unittest.mock.patch.object(mod_layout, 'refuse_script_mod', lambda *a, **k: None):
                     self.same(members, game, top)
                 return e.id
             files = [m.name for m in members if m.type == 'file']
@@ -188,7 +188,7 @@ class LayoutTest(unittest.TestCase):
                 for top in self.plan_c(members, game)['choices']:
                     self.same(members, game, top)
         print(f'made up: {said}')
-        self.assertLessEqual({'romfs', 'loader', 'matched', 'data', 'guessed', 'clash', 'mods.zip_lua', *ERRORS[1:7]} - {'archive.empty', 'inner'}, set(said))
+        self.assertLessEqual({'romfs', 'loader', 'matched', 'data', 'guessed', 'clash', 'mods.zip_script', *ERRORS[1:7]} - {'archive.empty', 'inner'}, set(said))
 
     def test_letters_that_differ_only_in_case(self):
         G = mods_archive_test.game('bdat/common.bdat')

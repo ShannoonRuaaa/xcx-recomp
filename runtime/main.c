@@ -1395,7 +1395,7 @@ int main(int argc, char **argv) {
     if (!mode) run_marker_check();   // after log_open: the logs have moved, xcx.1.log is the run before
     test_hooks_init();   // after the settings and the log: whether any test key is set (test_hooks.h)
     if (TEST_HOOKS_ON() && test_key_set("XCX_TEST_CREATOR_LAYOUT")) creator_layout_want(1);   // docs/creator-layout.md
-    wasm_make_init(!mode);   // makes mods with a .wasm ready for this PC; before anything looks at the mods
+    wasm_make_init(!mode, mode ? NULL : rt_mods_look_again);   // makes mods with a .wasm ready for this PC; before anything looks at the mods
     creator_modify_init();   // the creator's Modify row needs the 8-row list while the hairstyles mod is on
     if (!mode) {
         profile_fallback(&cfg);

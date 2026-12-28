@@ -54,9 +54,9 @@ with "Turn <mod> on to change these"; its values are kept.
 | `id`, `label` | the field's id and its label. |
 | `type` | `bool` (a switch, `default` true or false), `integer` (a slider: `min`, `max`, `default`, whole numbers within ±1,000,000) or `enum` (a list: 2 to 8 `options`, each with `id`, `label` and an optional `description`; `default` is an option id). |
 | `description` | optional: a greyed line under the row, also its tooltip. An enum shows the chosen option's description too. |
-| `applies` | optional: `live` (the default) or `next-start`. A next-start field says "Applies at the next start of the game" under its row, and the mod reads the value the page had when the game started until the next start. |
+| `applies` | optional: `live` (the default) or `next-start`. A next-start field says "Applies at the next start of the game" under its row, and the mod reads the value the page had when the game started until the next start; on a page that a script registers, the value from when the script last started. |
 | `shown_when` | optional: `"<field>=<option>"` or `"<field>=true"` / `"=false"`, naming an earlier enum or bool field. The row shows only while that field holds that value: for choices that only mean something under another one. Its value is kept while it is hidden. |
-| `aliases` | optional: up to 8 other words for this setting, each at most 32 bytes, as `["zoom", "fov"]`. An enum with an option whose id is `aliases` can't have any. The list of mods the game keeps (`runtime/mod_catalog.h`) searches them; nothing in the menu shows them yet. |
+| `aliases` | optional: up to 8 other words for this setting, each at most 32 bytes, as `["zoom", "fov"]`. An enum with an option whose id is `aliases` can't have any. They also find this setting in the Mod Catalog's search (F1 > Mods). |
 
 Builds from before `aliases` refuse a version 2 page that has it, and one with translated words (`<field>.aliases`, below). If
 your page should work there too, write the words as `x-aliases` and leave the translated ones out.

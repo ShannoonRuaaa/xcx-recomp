@@ -177,7 +177,7 @@ class PlanTest(unittest.TestCase):
     def assert_lua(self, script, names, *args):
         with self.assertRaises(mod_layout.LayoutError) as e:
             mod_layout.plan(members(*names), *args)
-        self.assertEqual((e.exception.id, e.exception.params), ('mods.zip_lua', {'name': script}))
+        self.assertEqual((e.exception.id, e.exception.params), ('mods.zip_script', {'name': script}))
 
     def test_a_lua_mod_is_refused(self):
         # a script is no game file: unpacked under romfs/ it would never run
@@ -192,7 +192,11 @@ class PlanTest(unittest.TestCase):
                  (('m/build.lua', 'm/main.lua', 'm/mod.json'), 'm/main.lua'),   # the message names main.lua first
                  (('bdat/common.bdat', 'extra/mod.ini', 'extra/main.lua'), 'extra/main.lua'),   # would go under romfs/
                  (('m/mod.json', 'm/main.lua', sd), 'm/main.lua'),   # above the folder that holds romfs
-                 (('mod.ini', 'main.lua', 'romfs/mod/bdat/common.bdat'), 'main.lua')]
+                 (('mod.ini', 'main.lua', 'romfs/mod/bdat/common.bdat'), 'main.lua'),
+                 (('m/mod.json', 'm/main.wasm'), 'm/main.wasm'),   # a WebAssembly script runs from there too
+                 (('m/mod.json', 'm/main.wasm', 'm/romfs/bdat/common.bdat'), 'm/main.wasm'),
+                 (('m/mod.json', 'm/Count.WASM', 'm/bdat/common.bdat'), 'm/Count.WASM'),
+                 (('m/a.wasm', 'm/build.lua', 'm/main.wasm', 'm/mod.json'), 'm/main.wasm')]
         for names, script in cases:
             for g in (self.G, None):
                 with self.subTest(names=names, known=bool(g)):
@@ -210,6 +214,7 @@ class PlanTest(unittest.TestCase):
         cases = [('m/mod.json', 'm/romfs/bdat/common.bdat'),                      # data beside game files
                  ('m/mod.ini', 'm/bdat/common.bdat'),                             # another tool's mod.ini
                  ('m/mod.ini', 'm/tool.lua', 'm/bdat/common.bdat'),               # its script is always main.lua
+                 ('m/mod.ini', 'm/main.wasm', 'm/bdat/common.bdat'),
                  ('m/romfs/bdat/common.bdat', 'm/tools/build.lua', 'm/mod.json'),   # a tool the author left in
                  ('m/romfs/mod.json', 'm/romfs/x.lua', 'm/romfs/bdat/common.bdat'),   # inside the game's files
                  ('m/romfs/bdat/common.bdat', 'extra/mod.ini', 'extra/main.lua'),   # beside the mod: left out
@@ -235,7 +240,11 @@ class PlanTest(unittest.TestCase):
         ini = {'hello/mod.ini': (hello / 'mod.ini').read_bytes(), 'hello/main.lua': (hello / 'main.lua').read_bytes()}
         card = {'hello/mod.json': b'{"version": "1.0.0", "script": "main.lua"}', 'hello/main.lua': b'',
                 'hello/romfs/bdat/common.bdat': b'x'}
-        for files in (ini, card):
+        wasm = {'hello/mod.json': b'{"version": "1.0.0", "script": "main.wasm"}', 'hello/main.wasm': b'\0asm\1\0\0\0'}
+        for files, script in ((ini, 'main.lua'), (card, 'main.lua'), (wasm, 'main.wasm'),
+                              ({**wasm, 'hello/romfs/bdat/common.bdat': b'x'}, 'main.wasm'),
+                              ({**wasm, 'hello/mod.json': b'{"draw": "main.wasm"}'}, 'main.wasm'),   # one that only draws
+                              ({**wasm, 'hello/mod.json': b'{"draw": "main.wasm"' + b' ' * 70000 + b'}'}, 'main.wasm')):
             with tempfile.TemporaryDirectory() as d:
                 path = Path(d) / 'hello.zip'
                 with zipfile.ZipFile(path, 'w') as z:
@@ -244,9 +253,9 @@ class PlanTest(unittest.TestCase):
                 for add in (mods.preview, mods.add_archive):
                     with self.assertRaises(mods.ModError) as e:
                         add(d, path)
-                    self.assertEqual(e.exception.id, 'mods.zip_lua')
+                    self.assertEqual(e.exception.id, 'mods.zip_script')
                 self.assertEqual(list((Path(d) / 'mods').iterdir()), [])
-                self.assertIn('hello/main.lua', en[e.exception.id].format(**e.exception.params))
+                self.assertIn('hello/' + script, en[e.exception.id].format(**e.exception.params))
 
     def test_a_copy_added_as_game_files_is_removed_first(self):
         # what an older Setup made of a Lua mod's archive: after Remove, the mod unpacked by hand switches as a Lua mod
@@ -483,10 +492,10 @@ class ManualTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_a_mod_without_game_files(self):
-        # a mod.json with rules or settings alone installs; one that names a script does not, and leaves nothing behind
+        # a mod.json with rules or settings alone installs; one that names a script or a drawing does not, and leaves nothing behind
         path = Path(self.tmp.name) / 'Rules.zip'
         for card, script in ((b'{"rules": []}', False), (b'{"script": "a.lua"}', True),
-                             (b'{"script": "a.wasm"}', True)):
+                             (b'{"script": "a.wasm"}', True), (b'{"draw": "a.wasm"}', True)):
             with zipfile.ZipFile(path, 'w') as z:
                 z.writestr('Rules/mod.json', card)
                 z.writestr('Rules/readme.txt', b'read me')

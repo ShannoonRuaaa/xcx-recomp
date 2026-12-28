@@ -64,7 +64,6 @@ static const char *const text_it[UI_TEXT_COUNT] = {
     [UI_MODS_KIND_LUA] = "Mod con script. Installazione e commutazione si applicano all'inizio successivo del gioco.",
     [UI_MODS_EMPTY] = "Non ci sono ancora mod. Quando la libreria è stata letta, i suoi mod sono elencati qui per installare.",
     [UI_MODS_LUA] = "Impostazioni Lua mod",
-    [UI_MODS_NO_LUA] = "Nessun mod Lua in esecuzione. Lua mods acceso nella libreria inizio con il prossimo inizio del gioco.",
     [UI_MENU_TAB_CHEATS] = "Trucchi",
     [UI_MENU_CHEATS] = "Trucchi",
     [UI_MENU_CHEATS_DESC] = "Mostra la scheda Cheats, dove gli imbroglioni sono accesi uno ad uno. Off tiene ogni imbroglio; quelli scelti sono tenuti per la prossima volta. F3 la apre.",

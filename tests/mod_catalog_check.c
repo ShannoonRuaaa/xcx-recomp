@@ -4,6 +4,7 @@
 #include "mod_catalog_fixture.c"
 #include "../runtime/mod_catalog_category.c"
 #include "../runtime/mod_catalog_query.c"
+#include "../runtime/mod_catalog_deps.c"
 #include "mod_catalog_deps_stub.h"   // menu_text: a category's name, for the search
 
 #include <stdio.h>
@@ -162,6 +163,27 @@ int main(void) {
     n = cat_query(&f, CAT_SORT_DEFAULT, rows, CAT_MODS_MAX);
     CHECK(n == 1 && rows[0] == cat_find("mira-weather"), "the available chip shows them alone");
     av->flags &= ~(unsigned)CAT_F_AVAILABLE;
+
+    // switching: the fixture's stand-in for the real source
+    CatPlan plan;
+    const int photo = cat_find("photo-plus"), weather = cat_find("mira-weather");
+    CHECK(cat_plan_toggle(photo, 1, &plan) == 1 && plan.turn_on_count == 1 && !strcmp(cat_row(plan.turn_on[0])->id, "pose-kit"),
+          "turning on lists the needed mod that is off");
+    CHECK(cat_plan_toggle(weather, 1, &plan) == 1 && plan.blocked[0], "a missing need blocks");
+    const uint64_t gen = cat_generation();
+    CHECK(cat_set_on(photo, 1) == 0 && cat_row(photo)->on && cat_generation() != gen, "a switch changes the row");
+    CHECK(cat_set_on(-1, 1) == -1 && cat_set_on(cat_count(), 1) == -1, "no such row");
+
+    // a mod in parts: off is every part off, so one of them can go on again alone
+    int part[2], np = 0;
+    for (int i = 0; i + 1 < cat_setting_count() && np < 2; i++)
+        if (g_settings[i].row == g_settings[i + 1].row) part[0] = i, part[1] = i + 1, np = 2;
+    CHECK(np == 2, "the fixture has a mod with two settings");
+    CatRow *pack = (CatRow *)cat_row(g_settings[part[0]].row);
+    pack->flags |= CAT_F_PARTS, pack->on = 1, pack->health = CAT_HEALTH_OK;
+    for (int i = 0; i < 2; i++) strcpy(g_settings[part[i]].stored, "b:1");
+    CHECK(cat_set_on(g_settings[part[0]].row, 0) == 0 && !strcmp(g_settings[part[1]].stored, "b:0"), "off: no part is on");
+    CHECK(cat_set_on_part(part[1], 1) == 0 && pack->on && !strcmp(g_settings[part[0]].stored, "b:0"), "one part on again, not the other");
 
     if (!failed) printf("ok\n");
     return failed;

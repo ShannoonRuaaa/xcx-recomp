@@ -69,8 +69,8 @@ int romfs_mods_numbered(char (*ids)[65], int cap);
 // A mod with a .wasm whose library is not there (romfs_mods_builder): being made, or it could not be, with the whole sentence in why
 #define ROMFS_MOD_BUILDING 8
 #define ROMFS_MOD_UNBUILT 9
-// It got ready only after the game had asked: the game reads each data table once and starts scripts once, so letting the mod in now could
-// give the game some of its tables and not the others. In whole from the next start.
+// It got ready only after the game had asked, and the mod has a part that only a start reads (mod_in_play.h): letting it in now could give the
+// game some of its tables and not the others. In whole from the next start.
 #define ROMFS_MOD_READY 10
 // Who makes what a mod must have compiled before it is let in (runtime/wasm_make.h; without one, as in most tests, nobody). state: 0 for
 // the mod in the folder dir, 1 being made, 2 not made, 3 made too late for this run, with why; romfs_mods_reload when that changes. again: the player switched the mod on,
@@ -93,6 +93,9 @@ static inline int romfs_mods_not_applied(int unmet) {
 #define ROMFS_MOD_WHY 600   // room for the longest why
 int romfs_mods_unmet(const char *id, char *why, size_t cap);
 uint32_t romfs_mods_generation(void);
+// 1 when romfs_mods_unmet and romfs_mods_enabled answer for the mods as the last switch or update (romfs_mods_set, romfs_mods_reload) left
+// them; until then it looks at them itself, unless another thread is.
+int romfs_mods_settled(void);
 // The region set numbers the enabled mods' files use as they are (a romfs/gimmick/<number>/ folder, MOD_SET_FIRST to
 // MOD_SET_GIVEN_LAST of runtime/mod_ids.h), each once, up to cap into out; how many. The hand-out gives them to no
 // set's name.

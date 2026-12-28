@@ -21,6 +21,8 @@ int builtin_mods_ours(const char *id);
 // - marked: the folder is the mod. Its page and switch come from there, and the feature's code asks mod_switch.h.
 int builtin_mods_moved(const char *id);     // on the list and marked
 int builtin_mods_waiting(const char *id);   // on the list, not marked, and xcx.exe doesn't install it either
+// How many marked mods have no folder in the mods folder (XCX Setup puts them back). A look at the disk for each: not per frame.
+int builtin_mods_missing(void);
 const char *builtin_mods_moved_at(int i);   // the i-th marked id, NULL past the last
 
 // Whether our mod id has game files (under romfs/). Those are read at start-up; a mod without any only switches a feature

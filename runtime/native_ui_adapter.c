@@ -148,6 +148,7 @@ extern uint64_t (*rt_native_ui_read64)(uint64_t); // defined below; the tests re
 static void details_label_apply(const char *label);   // defined with the message rows below
 static void details_label_restore(void);
 static void details_timer_apply(Cpu *c, uint64_t view);
+static void details_start_label(Cpu *c, uint64_t view);
 static atomic_int details_open;
 static void details_screen(int open) { atomic_store(&details_open, open); mod_native_ui_details_screen(open); } // the adapter's flag and the mod side's: details_status is taken only while it is open
 static atomic_int details_closing; // set by the close hook: the screen is still fading out, so the hooks keep answering until the squad screen runs again
@@ -275,7 +276,10 @@ static int details_hook(unsigned id, Cpu *c) {
         return 1;
     case HOOK_DETAILS_TIMER:
         if (caller != MAIN + 0x715ca4) return 0;
-        if (details_timer_calls++ == 0) rt_log("native ui: Details countdown refresh replaced by the add-on's status text");
+        if (details_timer_calls++ == 0) {
+            rt_log("native ui: Details countdown refresh replaced by the add-on's status text");
+            details_start_label(c, c->x[0]); // once, after the game's text setup filled the buttons
+        }
         details_timer_apply(c, c->x[0]); // c->x[0] is the Details view; no text from the add-on: the screen keeps its own
         return 1;
     case HOOK_DETAILS_CLOSE: {
@@ -588,6 +592,33 @@ static void details_pane_text(Cpu *c, uint64_t view, uint64_t name, const char *
     uint64_t setter = call(c, 0x915110, 1, pane, 0, 0);
     call(c, 0x9172a0, 2, setter, variant, 0);                        // the pane's text setter
     call(c, 0x926214, 1, variant, 0, 0);                             // the variant released
+}
+// The details screen's Start button. The game labels it "Start Game" (main table row 0x12f3) in the create and join modes,
+// and "Return to Game" (row 0x1325) in the in-squad mode, as its text setup main+0x715888 picks by the screen's mode. Start
+// starts the game only on the squad screen the load's online prompt opened (sim_online_load_squad): there it closes the
+// squad screen and the load goes on into the field. Anywhere else, in the field, it only closes the screen, which is
+// what the in-squad mode's Return to Game says, so that row goes on the button, in the language the game runs in, with
+// the same calls the text setup makes: the message table, the button's pane by its name, the pane's message setter.
+static _Alignas(16) uint8_t details_start_message[0x10]; // {table, row id}, as the text setup keeps it on its stack
+enum { PANE_BUTTON_TEXT = 0x17b9feb, ROW_RETURN_TO_GAME = 0x1325 };
+static void details_start_label(Cpu *c, uint64_t view) {
+    if (details_mode == ONLINE_ADDON_MODE_IN_SQUAD || !readable_writable(view, 0x60)) return; // in squad: the game's own already
+    uint64_t squad = atomic_load(&details_view);
+    if (squad && squad == sim_online_load_squad()) {
+        rt_log("native ui: Details Start keeps Start Game: the squad screen of the load's prompt");
+        return;
+    }
+    uint64_t holder = rt_native_ui_read64(0x7001d55a10ull), manager = holder ? rt_native_ui_read64(holder) : 0;
+    uint64_t table = manager ? call(c, 0x342d24, 2, manager, 0x100, 0) : 0;
+    if (!table) { rt_log("native ui: Details Start keeps Start Game: no message table"); return; }
+    memset(details_start_message, 0, sizeof details_start_message);
+    memcpy(details_start_message, &table, 8);
+    uint16_t row = ROW_RETURN_TO_GAME;
+    memcpy(details_start_message + 8, &row, 2);
+    uint64_t pane = call(c, 0x55f16c, 2, view + 0x48, MAIN + PANE_BUTTON_TEXT, 0); // the Start button, view+0x48
+    uint64_t setter = call(c, 0x915110, 1, pane, 0, 0);
+    call(c, 0x917160, 2, setter, (uint64_t)(uintptr_t)details_start_message, 0);
+    rt_log("native ui: Details Start says Return to Game: the screen was opened in the field");
 }
 static void details_timer_apply(Cpu *c, uint64_t view) {
     ModNativeDetails d;

@@ -12,6 +12,7 @@
 #include "coop_couch.h"
 #include "host.h"
 #include "mod_fetch.h"
+#include "mod_json.h"
 #include "mod_zip.h"
 #include "platform/platform.h"
 #include "sha256.h"
@@ -431,6 +432,24 @@ static void upg_ready_sha(const char *file, char out[65]) {
     free(z);
 }
 
+// Whether xcx-install.json names update/setup-<ver> as the Setup that built this game (installer/state.py, "setup"). Only the end of the path
+// is compared: it is ASCII, so the text has it as it is, with a \\ for each \ on Windows.
+static bool upg_setup_recorded(const char *ver) {
+    char f[UPG_PATH], dir[64];
+    snprintf(f, sizeof f, "%s/../xcx-install.json", g_upg_dir);
+    uint64_t n = 0;
+    char *t = (char *)plat_file_read(f, &n);
+    if (!t) return false;
+    const char *s = json_at(t, t + n, "setup"), *end = t + n;
+    const size_t len = (size_t)snprintf(dir, sizeof dir, "setup-%s", ver);
+    bool found = false;
+    if (s && *s == '"')
+        for (s++; s < end && *s != '"' && !found; s++)
+            found = (size_t)(end - s) > len && !memcmp(s, dir, len) && strchr("\"/\\", s[len]) && strchr("/\\", s[-1]);
+    free(t);
+    return found;
+}
+
 static int upg_scan_entry(const char *name, int kind, uint64_t size, void *ctx) {
     (void)size;
     UpgScan *s = ctx;
@@ -445,6 +464,8 @@ static int upg_scan_entry(const char *name, int kind, uint64_t size, void *ctx) 
         s->kept_setup = true;
         return 1;
     }
+    // This game was built in place by that Setup, with no earlier build to go back to: mods are made ready with it (wasm_setup.c)
+    if (!part && !upd_version_cmp(v, s->have) && upg_setup_recorded(v)) return 1;
     if (part || upd_version_cmp(v, s->have) <= 0) {   // an unfinished download or drop, or a version this game has
         upg_scan_old(s, name);
         return 1;

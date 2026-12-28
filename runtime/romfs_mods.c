@@ -127,6 +127,7 @@ static char root[4096];
 static int root_state;                     // 0 not looked up, 1 found, -1 none
 static char list_seen[LIST_CAP + 1];
 static int64_t list_len_seen = -2;         // -2: never read
+static uint32_t asked, answered;           // the rebuilds asked for (ask_rebuild), and the last one the map holds
 static uint64_t next_check_ms;
 static int claim_logs;
 static int in_world = -1;                  // romfs_game_in_world: -1 not known yet, 0 at the title, 1 in the world
@@ -614,6 +615,7 @@ static void check(int look) {
     looked_here = 0;
     if (due) __atomic_store_n(&next_check_ms, now + CHECK_MS, __ATOMIC_RELAXED);
     if (due && mods_root()) {
+        const uint32_t ask = __atomic_load_n(&asked, __ATOMIC_ACQUIRE);   // before the list is read
         char path[4200];
         static char buf[LIST_CAP + 2];   // under check_lock
         snprintf(path, sizeof path, "%s/romfs-enabled.txt", root);
@@ -627,7 +629,7 @@ static void check(int look) {
         buf[len > 0 ? len : 0] = 0;
         int cut = len > LIST_CAP;
         if (cut) len = (int64_t)list_whole_lines(buf, (size_t)len);
-        if (again || len != list_len_seen || (len > 0 && memcmp(buf, list_seen, (size_t)len))) {
+        if (again || ask != __atomic_load_n(&answered, __ATOMIC_RELAXED) || len != list_len_seen || (len > 0 && memcmp(buf, list_seen, (size_t)len))) {
             if (cut) rt_log("romfs mods: romfs-enabled.txt is longer than %d bytes; the lines past them are not read", LIST_CAP);
             memcpy(list_seen, buf, (size_t)(len > 0 ? len : 0) + 1);
             list_len_seen = len;
@@ -635,6 +637,7 @@ static void check(int look) {
             __atomic_store_n(&changed_at, now, __ATOMIC_RELAXED);
             refresh_sigs();   // the files of the list as it is now (a list change is rare: this is no timer)
         }
+        __atomic_store_n(&answered, ask, __ATOMIC_RELEASE);
     }
     if (look && !looked_here) refresh_sigs();
     // bdat_merge_auto: once the mods have stayed put a moment (a few Up/Down clicks are one change, a file being copied
@@ -650,6 +653,11 @@ static void check(int look) {
 }
 
 static void maybe_reload(void) { check(0); }
+// Rebuilt from the list at the next check even when its bytes are the same.
+static void ask_rebuild(void) {
+    __atomic_add_fetch(&asked, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&next_check_ms, 0, __ATOMIC_RELAXED);
+}
 
 // romfs-enabled.txt's n bytes, NUL-terminated: past LIST_CAP, cut after the last whole line within it. The length kept.
 static size_t list_whole_lines(char *text, size_t n) {
@@ -1503,10 +1511,12 @@ uint32_t romfs_mods_generation(void) { return __atomic_load_n(&generation, __ATO
 
 void romfs_mods_reload(void) {
     __atomic_add_fetch(&generation, 1, __ATOMIC_RELAXED);
-    plat_mutex_lock(&check_lock);
-    list_len_seen = -2;   // rebuilt from the list at the next check even when its bytes are the same
-    plat_mutex_unlock(&check_lock);
-    __atomic_store_n(&next_check_ms, 0, __ATOMIC_RELAXED);
+    ask_rebuild();
+}
+
+int romfs_mods_settled(void) {
+    if (__atomic_load_n(&asked, __ATOMIC_ACQUIRE) != __atomic_load_n(&answered, __ATOMIC_ACQUIRE)) romfs_mods_check_files();
+    return __atomic_load_n(&asked, __ATOMIC_ACQUIRE) == __atomic_load_n(&answered, __ATOMIC_ACQUIRE);
 }
 
 // ---- the list file as lines, for the menu's switches
@@ -1578,6 +1588,7 @@ static int write_lines(char (*lines)[LINE_LEN], int n) {
     plat_file_mkdir_p(root);
     snprintf(path, sizeof path, "%s/romfs-enabled.txt", root);
     int ok = plat_file_write_atomic(path, text, len);
+    for (int i = 0; i < 20 && !ok; i++) plat_sleep_ms(5), ok = plat_file_write_atomic(path, text, len);   // a thread may be reading it, as in mod_library.c
     free(text);
     __atomic_store_n(&next_check_ms, 0, __ATOMIC_RELAXED);   // the next file lookup reads the new list
     return ok;
@@ -1652,7 +1663,9 @@ int romfs_mods_set(const char *id, int on) {
     int ok = write_lines(lines, n);
     free(lines);
     if (ok) {   // read it now: a feature that follows its mod live must not wait until the game opens a file
-        romfs_mods_reload();   // also for a list that is as it was at the last look: a mod turned off and on at once is judged again
+        ask_rebuild();   // also for a list that is as it was at the last look: a mod turned off and on at once is judged again
+        plat_mutex_lock(&check_lock);   // another thread's look, which may have read the list before: over first
+        plat_mutex_unlock(&check_lock);
         maybe_reload();
     }
     rt_log("romfs mods: %s turned %s from the menu%s", id, on ? "on" : "off", ok ? "" : " (the list could not be written)");

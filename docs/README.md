@@ -31,6 +31,11 @@ Simulated online is built to work alongside it, so you'll be able to play among 
 
 ## Notable features
 
+### [Mod Catalog](mod-catalog.md)
+
+Every mod you have as a card with a picture, in one window: F1 > Mods. Search them and their settings, filter them, and turn
+them on and off without leaving the game. When a mod needs another one, the catalog says so and turns on both.
+
 ### [Target Lines](target-lines.md)
 
 In a crowded fight it's hard to tell who's attacking whom. Target Lines draw an arc from each fighter to its target,
@@ -113,7 +118,7 @@ Mods that add new content to the game: regions, enemies, collectibles and more. 
 | [Mod state](mod-state.md) | how a mod remembers events, discoveries and collectibles in your save |
 | [Answered flags and options](mod-flag-answers.md) | flags a built-in feature answers or hears, and the numbers a mod gives a feature in `mod.json` |
 | [Settings pages](mod-settings.md) | a settings page for your mod in F1 > Mods, from `mod.json` or Lua: sections, descriptions, translations; conditions in your tables that follow a setting without a restart; variants and table values picked by a setting |
-| [WebAssembly mods](wasm-mods.md) | a mod's script in C or another language that compiles to WebAssembly: its functions, calls and limits, and making it ready |
+| [WebAssembly mods](wasm-mods.md) | a mod's script, or the box it draws on the field, in C or another language that compiles to WebAssembly: its functions, calls and limits, and making it ready |
 | [Mod logic](mod-logic.md) | game events and actions: a Lua mod that reacts to defeats, loads and areas without slowing the game |
 | [Collectopedia pictures](collectopedia-pictures.md) | giving each new collectible its own picture |
 | [Mod status lines](mod-status.md) | a short line under a mod's row in the Mods tab about the save you have loaded |
@@ -145,6 +150,7 @@ Mods that add new content to the game: regions, enemies, collectibles and more. 
 | [Tester guide](tester-guide.md) | running the build on your own GPU |
 | [Test hooks](testing.md) | automated runs that play the game without anyone at the controller |
 | [Save generator](save-generator.md) | a test save for the end of any chapter, worked out from your own game files |
+| [The Mod Catalog's code](mod-catalog-code.md) | how the catalog is built, and how to add to it |
 | [From an idea to a feature](ideas-and-designs.md) | where ideas and the designs of big features live, and how to move one forward |
 | [Releases and patches](releasing.md) | version numbers, release branches and how a fix reaches the last release |
 

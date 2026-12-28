@@ -4,6 +4,13 @@
 // its share of the page. Prints "ok <n>" or one "FAIL <check>" per failure; the exit code is the failure count.
 #define XCX_MOD_UI_TESTING
 #include "../runtime/ui/mods_page.cpp"
+static bool banner;   // the mod catalog's banner over the list: here only where a check asks for it, as a button (the real one: tests/mod_catalog_grid_test.py)
+bool catalog_launch_pad(float,bool focus_first) {
+    if(!banner)return false;
+    ImGui::Button("Banner");
+    if(focus_first)ImGui::SetFocusID(ImGui::GetItemID(),ImGui::GetCurrentWindow());
+    return focus_first;
+}
 #include <cstdlib>
 #include <cstddef>
 #include <cstdint>
@@ -14,6 +21,8 @@ static ModLibView test_view;
 extern "C" {
 __attribute__((weak)) void modlib_snapshot(ModLibView *v) { *v = test_view; }
 __attribute__((weak)) void modlib_refresh(void) {}
+__attribute__((weak)) int mod_in_play(const char *dir) { return strstr(dir, "live") != nullptr; }
+__attribute__((weak)) const char *romfs_mods_dir(void) { return "mods"; }
 // the test hooks are off here (XCX_NAV_TRACE's call sits behind TEST_HOOKS_ON())
 __attribute__((weak)) int g_test_hooks;
 __attribute__((weak)) int test_key_set(const char *) { return 0; }
@@ -544,7 +553,7 @@ int main() {
            "Down from the tab goes into the library list");
 
     // nothing in the library (offline) and no Lua mods: Down from the tab lands on Refresh; while it loads (Refresh
-    // can't be pressed), ImGui's own move goes on to the menu's Continue instead of being swallowed
+    // can't be pressed), on the catalog's banner, which is always there
     rows = test_view.count;
     test_view.count = 0;
     test_view.generation++;
@@ -553,18 +562,18 @@ int main() {
     frame();
     step(ImGuiKey_GamepadDpadDown);
     frame();
-    ImGuiWindow *page = ImGui::FindWindowByName("Mods");
     verify(GImGui->NavWindow && strstr(GImGui->NavWindow->Name, "##mods_page") && GImGui->NavCursorVisible,
            "an empty library: Down from the tab reaches its Refresh");
     test_view.state = MODLIB_LOADING;
     test_view.generation++;
-    focus_tab = true;
+    focus_tab = banner = true;
     frame();
     frame();
-    for (int k = 0; k < 3; k++) step(ImGuiKey_GamepadDpadDown);
+    step(ImGuiKey_GamepadDpadDown);
     frame();
-    verify(GImGui->NavWindow == page && GImGui->NavId == page->GetID("Continue"),
-           "a loading, empty library: Down from the tab goes on to Continue");
+    verify(GImGui->NavWindow && strstr(GImGui->NavWindow->Name, "##mods_page") && GImGui->NavId == GImGui->NavWindow->GetID("Banner"),
+           "a loading, empty library: Down from the tab reaches the banner");
+    banner = false;
     test_view.state = MODLIB_IDLE;
     test_view.count = rows;
     test_view.generation++;

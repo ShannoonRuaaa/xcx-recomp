@@ -64,7 +64,6 @@ static const char *const text_fr[UI_TEXT_COUNT] = {
     [UI_MODS_KIND_LUA] = "Mod à script. L'installation et la commutation s'appliquent au prochain début du jeu.",
     [UI_MODS_EMPTY] = "Pas encore de mods. Lorsque la bibliothèque a été lue, ses mods sont listés ici pour l'installation.",
     [UI_MODS_LUA] = "Paramètres de Lua mod",
-    [UI_MODS_NO_LUA] = "Pas de mods de Lua. Lua mods activé dans la bibliothèque commencer avec le prochain début du jeu.",
     [UI_MENU_TAB_CHEATS] = "Triches",
     [UI_MENU_CHEATS] = "Triches",
     [UI_MENU_CHEATS_DESC] = "Affiche l'onglet Cheats, où les tricheurs sont activés un par un. Off garde chaque tricheur; ceux choisis sont gardés pour la prochaine fois. F3 l’ouvre.",

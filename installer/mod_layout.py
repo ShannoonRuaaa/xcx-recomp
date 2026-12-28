@@ -33,10 +33,10 @@ files, pictures, archives inside the archive. Files under the chosen top that th
 (a mod may add files) but named, since a misplaced file is the usual reason a mod does nothing.
 
 runtime/mod_layout.c holds the same rules for the game, and tests/mod_layout_c_test.py compares the two: a change here goes
-there too. Only refuse_lua_mod is Setup's alone.
+there too. Only refuse_script_mod is Setup's alone.
 
-A Lua mod (refuse_lua_mod) is refused: its script runs from the mod's own folder, never from the game's files, and a mod
-that is a program is unpacked into mods/ by hand (docs/lua-mods.md).
+A script mod, Lua or WebAssembly (refuse_script_mod), is refused: its script runs from the mod's own folder, never from
+the game's files, and a mod that is a program is unpacked into mods/ by hand (docs/lua-mods.md, docs/wasm-mods.md).
 """
 import re
 from dataclasses import dataclass, field
@@ -300,17 +300,19 @@ def check_members(members):
     return files
 
 
-def refuse_lua_mod(files, scripted, tops=None, below=True):
-    """Raises LayoutError 'mods.zip_lua' when the archive's mod is a Lua mod (docs/lua-mods.md): a main.lua beside a
-    mod.ini, or a .lua file beside a mod.json that scripted(member name) says names a script. tops: the folders the
-    game files were found in; a Lua mod counts there, in a folder above one and, with below, in a folder below one.
-    A Lua mod in a folder beside those is left out like any other file. None: every folder counts, for an archive in
-    which nothing was recognized. Names match in any case."""
+def refuse_script_mod(files, scripted, tops=None, below=True):
+    """Raises LayoutError 'mods.zip_script' when the archive's mod runs a script (docs/lua-mods.md, docs/wasm-mods.md): a
+    main.lua beside a mod.ini, or a .lua or .wasm file beside a mod.json that scripted(member name) says names a script.
+    tops: the folders the game files were found in; such a mod counts there, in a folder above one and, with below, in a
+    folder below one. A script mod in a folder beside those is left out like any other file. None: every folder counts,
+    for an archive in which nothing was recognized. Names match in any case."""
     split = [(name, *name.lower().rpartition('/')[::2]) for name in files]   # (member, folder, file name)
-    scripts = {}   # {folder: the member that is its script}, main.lua before any other
+    scripts, best = {}, {}   # {folder: the member that is its script}: main.lua, else main.wasm, else the first one
     for name, folder, base in split:
-        if base.endswith('.lua') and (base == 'main.lua' or folder not in scripts):
-            scripts[folder] = name
+        if base.endswith(('.lua', '.wasm')):
+            rank = {'main.lua': 0, 'main.wasm': 1}.get(base, 2)
+            if rank < best.get(folder, 3):
+                scripts[folder], best[folder] = name, rank
     tops = None if tops is None else [t.lower() for t in tops]
 
     def within(folder, other):
@@ -323,7 +325,7 @@ def refuse_lua_mod(files, scripted, tops=None, below=True):
             continue
         if (script.lower().split('/')[-1] == 'main.lua' if base == 'mod.ini'
                 else scripted is None or scripted(card)):
-            raise LayoutError('mods.zip_lua', name=script)
+            raise LayoutError('mods.zip_script', name=script)
 
 
 def romfs_holders(files):
@@ -438,12 +440,13 @@ def known_tops(files):
 def plan(members, game=None, top=None, scripted=None):
     """The Plan for an archive's members (archive.Member). game: a GamePaths, or None when unknown. top: the folder
     the player picked as the top of the game's folders (after 'layout.several'), else None. scripted: whether the
-    mod.json with that member name names a script (installer/mods.py, preview); None: one beside a .lua file does."""
+    mod.json with that member name names a script or a module that draws (installer/mods.py, preview); None: one beside a .lua
+    or .wasm file does."""
     files = check_members(members)
     if not files:
         raise LayoutError('archive.empty')
     if top is not None:
-        refuse_lua_mod(files, scripted, [top])
+        refuse_script_mod(files, scripted, [top])
         picks, left = under(files, top)
         if not picks:
             raise LayoutError('mods.zip_no_romfs')
@@ -452,7 +455,7 @@ def plan(members, game=None, top=None, scripted=None):
         return finish(Plan(picks, 'matched' if score else 'guessed', top, score, added, left, root=top), files)
     p = from_romfs(files)
     if p:
-        refuse_lua_mod(files, scripted, romfs_holders(files), below=False)
+        refuse_script_mod(files, scripted, romfs_holders(files), below=False)
         p.matched = sum(1 for g in p.files.values() if in_game(g, game))
         p.added = sorted(g for g in p.files.values() if game and not in_game(g, game))
         return finish(p, files)
@@ -468,7 +471,7 @@ def plan(members, game=None, top=None, scripted=None):
             if len(rivals) > 1:
                 raise LayoutError('layout.several', tops=rivals, choices=', '.join(rivals))
             top = best[0]
-            refuse_lua_mod(files, scripted, [top])
+            refuse_script_mod(files, scripted, [top])
             picks, left = under(files, top)
             added = sorted(g for g in picks.values() if not in_game(g, game))
             return finish(Plan(picks, 'matched', top, high, added, left, root=top), files)
@@ -480,9 +483,9 @@ def plan(members, game=None, top=None, scripted=None):
         rivals = [t for t in known if t.count('/') == top.count('/')]
         if len(rivals) > 1:
             raise LayoutError('layout.several', tops=rivals, choices=', '.join(rivals))
-        refuse_lua_mod(files, scripted, [top])
+        refuse_script_mod(files, scripted, [top])
     else:
-        refuse_lua_mod(files, scripted)
+        refuse_script_mod(files, scripted)
         top = ''
         while True:
             picks, _ = under(files, top)

@@ -15,7 +15,7 @@ cached in toolchain/release-dl/ and checked against the sha256 in PINS; a mismat
                runtime headers, romfs.c, patches.c and mod_menu_adapter.c (compiled per install),
                deps/ (headers and import libraries of SDL3, Opus, libvpx, Vulkan and VMA)
     bin/       xcx_xlate.exe (+ .id), xcx-unpack.exe (tools/build_unpack.py), SDL3.dll (upstream),
-               libopus-0.dll, ninja.exe
+               libopus-0.dll, ninja.exe, wasm2c.exe (tools/build_wasm2c.py; the game runs it on mods, docs/wasm-mods.md)
     mods/      our mods' folders as the setup installs them (installer/mod_folders.py), from tools/data/builtin-mods
     recomp/, tools/, data/, installer/, licenses/, THIRD_PARTY_NOTICES.md, xcx.ini.example, docs/mods/, public API references and examples/mods/
     VERSION    the repository's VERSION plus the commit, 0.1.0+973c626 (VERSION alone outside a git checkout); the
@@ -570,6 +570,16 @@ def build_unpack_tool(out, llvm):
     print(f'xcx-unpack: {exe.stat().st_size} bytes, reads the RAR5 test archives and refuses a symlink')
 
 
+def build_wasm2c_tool(out, llvm):
+    """bin/wasm2c.exe, with which the game makes a mod's .wasm ready (runtime/wasm_setup.c finds it here), and WABT's licenses. Built even
+    with --from: an earlier release may have none."""
+    import build_wasm2c
+    exe = build_wasm2c.build(llvm / 'bin' / 'clang++.exe', out / 'bin' / 'wasm2c.exe', env=clean_env(llvm / 'bin'))
+    build_wasm2c.smoke(exe)
+    build_wasm2c.copy_license(out / 'licenses')
+    print(f'wasm2c: {exe.stat().st_size} bytes')
+
+
 # ---- checks ----------------------------------------------------------------------------------------------------------
 
 def check_folder(out):
@@ -602,6 +612,10 @@ def check_bundle(out):
     if r.returncode:
         sys.exit(f'bundle check: window selftest exit {r.returncode}\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}')
     print('bundle check: the window built every screen and closed')
+    sys.path.insert(0, str(ROOT / 'tools' / 'wasm_mod'))
+    import build_mod
+    build_mod.try_release(out)
+    print('bundle check: its Clang and wasm2c make the library of a mod')
 
 
 def sizes(out):
@@ -709,6 +723,7 @@ def main():
     build_sources(out)
     build_launcher(out, llvm)
     build_unpack_tool(out, llvm)
+    build_wasm2c_tool(out, llvm)
     if not args.src:
         collect_licenses(out)
     check_folder(out)

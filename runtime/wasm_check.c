@@ -11,6 +11,7 @@ enum { FILE_MAX = 1 << 20, CODE_MAX = 256 << 10, BODY_MAX = 32 << 10,   // bytes
 // ---- What the game has, from tools/data/mod_calls.json (tools/wasm_mod/make_api.py writes the .inc). Types as the file has them.
 typedef struct { const char *name, *in, *out; } Form;
 #define I32 "\177"
+#define F32 "\175"
 static const Form imports[] = {
 #define CALL(name, in, out) {name, in, out},
 #define HANDLER(name)
@@ -18,14 +19,14 @@ static const Form imports[] = {
 #undef CALL
 #undef HANDLER
 };
-static const Form exports[] = {
+static const Form exports[] = {{"draw", I32, I32},
 #define CALL(name, in, out)
 #define HANDLER(name) {name, "", ""},
 #include "wasm_calls.inc"
 #undef CALL
 #undef HANDLER
 };
-const char *const wasm_export_names[] = {
+const char *const wasm_export_names[] = {"draw",
 #define CALL(name, in, out)
 #define HANDLER(name) name,
 #include "wasm_calls.inc"
@@ -238,7 +239,7 @@ int wasm_check(const uint8_t *data, size_t n, WasmChecked *out, char *why, size_
     }
     if (!said.bad && (!m->memories || !m->memory)) refuse(&said, "it has no memory the game can read (an export named memory)");
     if (!said.bad) {
-        if (!m->has) refuse(&said, "it has no function the game calls (init, on_started, on_enemy_defeated...)");
+        if (!m->has) refuse(&said, "it has no function the game calls (draw, init, on_started, on_enemy_defeated...)");
         for (int k = 0; k < NEXPORTS && !said.bad; k++) {
             const uint32_t i = m->at[k] - m->nimports;
             if (m->has >> k & 1 && (m->at[k] < m->nimports || i >= m->nfuncs || !is_form(m, &said, m->funcs[i], &exports[k])))

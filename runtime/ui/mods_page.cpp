@@ -8,6 +8,7 @@
 extern "C" {
 #include "mods.h"
 #include "mod_settings.h"
+#include "mod_in_play.h"
 #include "mod_page.h"
 #include "mod_data_pages.h"
 #include "mod_library.h"
@@ -25,6 +26,7 @@ void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 }
 #include "test_hooks.h"
 #include "imgui_internal.h"   // SetFocusID, NavMoveRequestCancel
+#include "ui/catalog_window.h"   // catalog_launch_pad
 #include "ui/option_rows.h"   // opt_section: the menu's section heading
 #ifdef XCX_MOD_UI_TESTING
 struct ModsWidget {ImGuiID id;ImGuiWindow *window;ImVec2 low,high;char mod[65],field[65];bool disabled;};
@@ -196,6 +198,20 @@ static bool row_title(const char *label,bool selected) {
     ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(),ImGui::GetFontSize(),at,ImGui::GetColorU32(ImGuiCol_Text),label,
                                         nullptr,wrap,&clip);
     return pressed;
+}
+
+// Whether switching the script mod applies at once (mod_in_play.h, and its script when that runs: it may have made what only a start can).
+// Its folder is looked at once, and again when the library changed. at: 0 the library's open row, 1 the script chosen below.
+static ModSnapshot *lua_snapshot;   // the snapshot mods_page draws (lua_page_set's action names its generation)
+static uint64_t library_gen;        // the library's, as last drawn
+static bool in_play(const char *id,int at) {
+    static struct { char id[65]; uint64_t gen; bool yes; } seen[2];
+    if(lua_snapshot)for(int i=0;i<lua_snapshot->count;++i){const ModView &m=lua_snapshot->mods[i];if(!strcmp(m.id,id)&&(m.at_start||m.status==MOD_LOADED))return !m.at_start;}
+    if(strcmp(seen[at].id,id)||library_gen!=seen[at].gen){
+        char dir[4300];const int n=snprintf(dir,sizeof dir,"%s/%s",romfs_mods_dir(),id);
+        snprintf(seen[at].id,sizeof seen[at].id,"%s",id);seen[at].gen=library_gen;seen[at].yes=n<(int)sizeof dir&&mod_in_play(dir)!=0;
+    }
+    return seen[at].yes;
 }
 
 // An enabled game-file mod left out (romfs_mods_unmet: as the file map decided), for its requirements or for a
@@ -655,17 +671,14 @@ static void replace_question(const ModLibAsk &q,bool update) {
     pane_item(false);   // Left from it goes to Replace
 }
 
-static bool lib_focusable;   // the library drew something the tab's first focus can take: a row, or Refresh enabled
-static bool library_focusable() { return lib_focusable; }
 // The mod library (runtime/mod_library.c): its mods and the installed ones on the left, the picked one's text and
 // buttons on the right. Jobs run on the library's thread; this only reads its view and asks. Returns whether a row
 // took the first focus.
 static bool library(float scale,bool focus_first) {
-    static ModLibView v;modlib_snapshot(&v);
+    static ModLibView v;modlib_snapshot(&v);library_gen=v.generation;
     int kept=0;   // without the entries that only their own page or XCX Setup installs
     for(int i=0;i<v.count;++i)if(v.rows[i].installed||!v.rows[i].manual){if(kept!=i)v.rows[kept]=v.rows[i];kept++;}
     v.count=kept;
-    lib_focusable=v.count>0||v.state==MODLIB_IDLE;
     static char picked[65],confirm_remove[65];
     opt_section(menu_text(UI_MODS_LIBRARY));
     bool idle=v.state==MODLIB_IDLE;
@@ -783,12 +796,14 @@ static bool library(float scale,bool focus_first) {
         }
         if(r.notes[0]){ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",r.notes);ImGui::PopTextWrapPos();}
         if(!(r.builtin&&r.no_files)){   // our own mod without game files: the line about them (the next area, saves) isn't so
-            const char *kind=menu_text(strcmp(r.kind,"lua")?UI_MODS_KIND_ROMFS:UI_MODS_KIND_LUA);
+            const char *kind=menu_text(strcmp(r.kind,"lua")?UI_MODS_KIND_ROMFS:!r.installed?UI_MODS_KIND_LUA_NEW:in_play(r.id,0)?UI_MODS_KIND_LUA_NOW:UI_MODS_KIND_LUA);
             ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",kind);ImGui::PopTextWrapPos();
 #ifdef XCX_MOD_UI_TESTING
             snprintf(lib_pane_kind,sizeof lib_pane_kind,"%s",kind);
 #endif
         }
+        if(strcmp(r.kind,"lua")&&r.enabled&&lua_snapshot)   // game files with a script that waits for a start: why it does not run yet
+            for(int i=0;i<lua_snapshot->count;++i){const ModView &m=lua_snapshot->mods[i];if(m.at_start&&m.status==MOD_DISABLED&&!strcmp(m.id,r.id))ImGui::TextWrapped("%s",m.diagnostic);}
         if(r.installed&&r.enabled&&!strcmp(r.kind,"romfs")){   // its place in the Mod priority list below
             static char rank_id[65];static int rank,ranks;static double rank_next;static uint64_t rank_gen=~0ull;
             if(strcmp(rank_id,r.id)||(v.generation!=rank_gen&&idle)||ImGui::GetTime()>=rank_next){   // as mod_priority
@@ -883,7 +898,6 @@ static void nav_trace(const char *where,bool first) {
            r.Min.x,r.Min.y,r.Max.x,r.Max.y,in.Min.x,in.Min.y,in.Max.x,in.Max.y,list_focused,list_focused_frame,want_focus);
 }
 
-static ModSnapshot *lua_snapshot;   // the snapshot mods_page draws (lua_page_set's action names its generation)
 static void lua_page_set(const ModView &page,const ModField &f,int value,PageChange how){
     if(how==PAGE_LET_GO)return;   // the Lua mod has the value from the last move (its runtime saves each change)
     ModAction a={};a.generation=lua_snapshot->generation;a.session=lua_snapshot->session;a.type=f.type;a.value=value;
@@ -925,6 +939,7 @@ void mods_page(float scale,float bottom,bool focus_first) {
     bool first_try=focus_first;
     if(ImGui::BeginChild("##mods_page",ImVec2(0,ImGui::GetContentRegionAvail().y-bottom),ImGuiChildFlags_NavFlattened)) {
         if(focus_first)ImGui::SetScrollY(0);   // the page's top, as the other tabs
+        if(catalog_launch_pad(scale,focus_first))focus_first=false;   // the banner that opens the catalog first
         // Lua mod author mode (docs/lua-mods.md): said at the top, where nobody misses it
         if(rt_mods_author_on()){ImGui::PushTextWrapPos(0);ImGui::TextColored(ImVec4(1.0f,0.85f,0.4f,1),"%s",menu_text(UI_MODS_AUTHOR_MODE));ImGui::PopTextWrapPos();}
         if(library(scale,focus_first))focus_first=false;
@@ -998,12 +1013,12 @@ void mods_page(float scale,float bottom,bool focus_first) {
             if(mod.ui_status[0])ImGui::TextWrapped("%s",mod.ui_status);
             if(snapshot.pending)ImGui::TextDisabled("Applying settings...");
             if(snapshot.notice[0])ImGui::TextWrapped("%s",snapshot.notice);
-            ImGui::Separator();ImGui::TextWrapped("Package and enable/disable changes take effect after restart.");
+            ImGui::Separator();ImGui::TextWrapped("%s",menu_text(in_play(mod.id,1)?UI_MODS_KIND_LUA_NOW:UI_MODS_KIND_LUA));
             ImGui::PopID();ImGui::EndTable();
         }
     }
     ImGui::EndChild();
-    can_focus=snapshot.count>0||library_focusable();
+    can_focus=true;   // the catalog's banner is always there to take the focus
     if(first_try){   // held when the focus is now in this page, else tried again next frame
         ImGuiWindow *nav=GImGui->NavWindow;
         bool held=GImGui->NavId&&nav&&strstr(nav->Name,"##mods_page");

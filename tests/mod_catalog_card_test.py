@@ -94,9 +94,9 @@ def build_source_check(out, extra=()):
             '#include <SDL3/SDL_clipboard.h>\nbool SDL_SetClipboardText(const char *t) { (void)t; return false; }\n')
         stub = [f'-I{sdl}', str(sdl / 'sdl_stub.c')]
     exe = out / ('mod_catalog_source_check' + ext)
-    files = ['mod_catalog_source.c', 'mod_catalog.c', 'mod_catalog_card.c', 'mod_catalog_category.c', 'mod_catalog_query.c',
+    files = ['mod_catalog_source.c', 'mod_in_play.c', 'mod_catalog.c', 'mod_catalog_card.c', 'mod_catalog_category.c', 'mod_catalog_query.c',
              'mod_catalog_features.c', 'mod_catalog_deps.c', 'mod_catalog_version.c', 'mod_catalog_paths.c',
-             'mod_catalog_dump.c', 'mod_page.c', 'mod_data_pages.c', 'mod_settings.c',
+             'mod_catalog_dump.c', 'mod_catalog_remote.c', 'mod_catalog_seen.c', 'sha256.c', 'mod_page.c', 'mod_data_pages.c', 'mod_settings.c',
              f'platform/{plat}.c', 'platform/common.c']
     subprocess.run([clang(), '-O1', '-std=gnu17', '-Wall', '-Wextra', '-Wno-missing-field-initializers',
                     '-Wno-sign-compare', '-Wno-bitwise-instead-of-logical', '-Werror=implicit-function-declaration', '-DXCX_MOD_PAGES_TESTING',
@@ -305,6 +305,14 @@ class ModCatalogCardTest(unittest.TestCase):
         r = self.rows(self.run_check('en', 'rows', extra=('lua:lua-camera:1:', 'unmet:lua-camera:x')))['lua-camera']
         self.assertEqual(r['health'], '0:')
 
+    def test_a_mod_in_parts_goes_on_whole_or_not_at_all(self):
+        lib = [[f'pack-{x}', 'romfs', '0', '0', '0', 'pack', f'Pack {x}', 'X', '1.0.0', '', ''] for x in 'abc']
+        (self.mods / 'lib.tsv').write_text('\n'.join('\t'.join(r) for r in lib) + '\n', encoding='utf-8', newline='\n')
+        out = self.run_check('en', 'rows', 'full:pack-b', 'set:pack:1', 'on', 'full:', 'set:pack:1', 'on',
+                             'stuck:pack-b', 'set:pack:0', 'on', 'stuck:', 'set:pack:0', 'on').splitlines()
+        self.assertEqual([x.rstrip() for x in out if x in ('set -1', 'set 0') or x.split(' ')[0] == 'on'],
+                         ['set -1', 'on', 'set 0', 'on pack-a pack-b pack-c', 'set -1', 'on pack-a pack-b pack-c', 'set 0', 'on'])
+
     def test_a_mod_json_over_1_mb_is_named_once(self):
         self.write('pose-kit/mod.json', json.dumps({'card': {'tagline': 'Too much'}, 'x-notes': 'x' * (1 << 20)}))
         out = self.run_check('en', 'rows', 'switch:old-pose:1', 'switch:old-pose:0', 'rows')
@@ -371,11 +379,16 @@ class ModCatalogCardTest(unittest.TestCase):
         rows = self.rows(self.run_check('en', 'rows'))
         self.assertEqual(rows['lua-camera']['health'], '1:On, but not running: only 64 script mods run at once')
 
-    def test_a_script_mod_waits_for_a_start(self):
-        for extra in ((), ('lua:json-lua:1:',), ('lua:json-lua:2:',)):
-            for manifest in ({}, {'applies': 'area'}):
-                self.write('json-lua/mod.json', json.dumps({'script': 'main.lua', 'api': 2, 'card': {'author': 'Ann'}, **manifest}))
-                self.assertEqual(self.rows(self.run_check('en', 'rows', extra=extra))['json-lua']['applies'], '3', (extra, manifest))
+    def test_when_a_script_mod_switches(self):
+        """By its files (mod_in_play.c), not by its card: at once, or from the next start with a part that only a start reads."""
+        for more, want in (({}, '0'), ({'applies': 'area'}, '0'), ({'applies': 'restart'}, '0'), ({'regions': []}, '3'), ({'api': 1}, '3')):
+            self.write('json-lua/mod.json', json.dumps({'script': 'main.lua', 'api': 2, 'card': {'author': 'Ann'}, **more}))
+            for extra in ((), ('lua:json-lua:2:',)):
+                self.assertEqual(self.rows(self.run_check('en', 'rows', extra=extra))['json-lua']['applies'], want, (extra, more))
+        self.write('json-lua/mod.json', json.dumps({'script': 'main.lua', 'api': 2, 'card': {'author': 'Ann'}}))
+        self.assertEqual(self.rows(self.run_check('en', 'rows', extra=('lua:json-lua:1:',)))['json-lua']['applies'], '0')   # it runs
+        self.write('json-lua/romfs/a.bin', 'x')
+        self.assertEqual(self.rows(self.run_check('en', 'rows'))['json-lua']['applies'], '3')
 
     def test_settings_in_english(self):
         sets = self.settings_of(self.run_check('en', 'rows'))
@@ -465,10 +478,10 @@ class CatalogDumpSwitchTest(unittest.TestCase):
         self.assertRegex(rows, r'(?m)^CFG_KEY\("CATALOG_DUMP"\)')
         self.assertIn('test_key_set("XCX_CATALOG_DUMP")', (ROOT / 'runtime/mod_catalog_dump.c').read_text(encoding='utf-8'))
 
-    def test_nothing_else_turns_the_list_on(self):
+    def test_only_the_mods_tab_and_the_dump_turn_the_list_on(self):
         calls = [p.name for p in sorted((ROOT / 'runtime').rglob('*.c*'))
                  if 'cat_source_install();' in p.read_text(encoding='utf-8')]
-        self.assertEqual(calls, ['mod_catalog_dump.c'])
+        self.assertEqual(sorted(calls), ['catalog_window.cpp', 'mod_catalog_dump.c'])
 
 
 if __name__ == '__main__':

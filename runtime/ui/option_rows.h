@@ -24,6 +24,9 @@ void opt_focus_first(void);
 // For a page that draws items of its own above its rows: true when opt_focus_first was asked for; the caller gives one of
 // its own items the cursor and the rows leave it alone.
 bool opt_take_focus_first(void);
+// Right after the Begin of a window whose cursor we place ourselves: when the window has just appeared, Dear ImGui's own
+// pick of its first item is dropped. It would take the cursor back a frame later.
+void opt_keep_cursor(void);
 // Such a page, before its opt_begin, for each of its own items that has the mouse (hovered) or the cursor: the description
 // pane shows desc. The mouse's item wins over the cursor's, among these and against the rows.
 void opt_desc(UiTextId desc, bool hovered);

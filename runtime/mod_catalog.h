@@ -83,6 +83,7 @@ enum {
 enum {
     CAT_F_BUILTIN = 1u << 0,      // ships with the game build (builtin_mods.c); can't be removed
     CAT_F_LIBRARY = 1u << 1,      // shared code other mods build on (card "library": true)
+    CAT_F_NEW = 1u << 2,          // it came after the player's first visit to the catalog, and they have not looked at it (cat_row_seen)
     CAT_F_SETTINGS = 1u << 3,     // has a settings page (mod.json "settings", or its script's)
     CAT_F_LUA = 1u << 4,          // runs a script
     CAT_F_DATA = 1u << 5,         // a mod of game files (romfs)
@@ -95,6 +96,7 @@ enum {
     CAT_F_MANUAL = 1u << 13,      // Available, but downloaded from its homepage (the library can't fetch it)
     CAT_F_NO_FILES = 1u << 17,    // CAT_F_DATA by the list it is switched in, but it changes no game files
     CAT_F_UPDATE_PAGE = 1u << 18, // installed, with a newer version on its homepage only (the library can't fetch it)
+    CAT_F_UPDATED = 1u << 23,     // installed, at a newer version than the player saw last (cat_row_seen); never with CAT_F_NEW
 };
 
 // One mod.json "depends" or "conflicts" entry (mod.ini requires= reads as depends with any version). Not mod.json
@@ -203,8 +205,22 @@ uint64_t cat_generation(void);
 int cat_count(void);
 const CatRow *cat_row(int i);              // NULL out of range
 int cat_find(const char *id);              // the row of a mod id, or -1
+// The player has looked at the row's mod at the version it has: it stops being CAT_F_NEW or CAT_F_UPDATED, now and at later
+// starts. Cheap when that is known already.
+void cat_row_seen(int row);
 int cat_setting_count(void);
 const CatSetting *cat_setting(int i);      // all mods' settings, grouped by row in row order
+
+// The absolute path of one of a row's pictures (rel: its cover, icon or a shot, as the row gives it), for the UI to load: 1 when
+// out holds a path inside the mod's own folder that passed the path rules (mod_catalog_paths.c) and the file is there, or the
+// library's picture (mod_catalog_remote.h); 0 when there is none (no folder, a bad path, a missing file, too long for cap).
+int cat_picture_path(int row, const char *rel, char *out, size_t cap);
+
+// Turns a mod on or off as the player asked (after any confirm, cat_plan_toggle). Returns 0 when done or queued (the row then
+// says CAT_F_PENDING if it waits), -1 when refused (health blocked, the lists could not be written, not installed).
+int cat_set_on(int row, int on);
+// The same for one part of a folded row (CAT_F_PARTS): part is its setting (cat_setting). The other parts stay as they are.
+int cat_set_on_part(int part, int on);
 
 // The name of a CAT_SRC_* in the menu language ("Included", "Nexus Mods", "GameBanana", "Mod library", "Imported").
 const char *cat_source_name(int source);
@@ -220,6 +236,7 @@ enum {
     CAT_CHIP_ON = 1u << 0, CAT_CHIP_OURS = 1u << 1, CAT_CHIP_COMMUNITY = 1u << 2, CAT_CHIP_BUILTIN = 1u << 3,
     CAT_CHIP_SETTINGS = 1u << 6,
     CAT_CHIP_ATTENTION = 1u << 7,   // health note or blocked
+    CAT_CHIP_NEW = 1u << 8,         // CAT_F_NEW
     CAT_CHIP_AVAILABLE = 1u << 9,   // in the library, not installed (CAT_F_AVAILABLE)
     CAT_CHIP_UPDATE = 1u << 10,     // installed, and there is an update (CAT_F_UPDATE, CAT_F_UPDATE_PAGE)
     CAT_CHIP_OFF = 1u << 11,        // installed and not on
@@ -228,7 +245,7 @@ enum {
 
 typedef enum {
     // every order puts Available rows (not installed) after the installed ones
-    CAT_SORT_DEFAULT = 0,       // blocked first, then on, then name; Library rows after the mods that use them
+    CAT_SORT_DEFAULT = 0,       // blocked first, then new, then on, then name; Library rows after the mods that use them
     CAT_SORT_NAME, CAT_SORT_RECENT, CAT_SORT_AUTHOR, CAT_SORT_CATEGORY, CAT_SORT_ATTENTION,
     CAT_SORT_COUNT
 } CatSort;
@@ -252,6 +269,26 @@ int cat_chip_count(unsigned chip);
 // Settings whose label, description, key or aliases contain q (any case: ASCII and Cyrillic), in the menu language or in
 // English, at most cap, as indexes for cat_setting; returns how many matched. "" matches none.
 int cat_search_settings(const char *q, int *out, int cap);
+
+// ---- dependencies: what else changes when a row turns on or off, for the one confirm.
+// Both lists are transitive and hold each row once. turn_on is in the order to turn them on (what is needed first),
+// turn_off in the order to turn them off (what needs the others first).
+typedef struct {
+    int turn_on[CAT_MODS_MAX], turn_on_count;     // rows it needs that are off (turning on)
+    int turn_on_part[CAT_MODS_MAX];               // 0: the row itself; else 1 + the setting (cat_setting) of the one part of it
+    int turn_off[CAT_MODS_MAX], turn_off_count;   // rows on that need it (turning off), or clash with what turns on
+    char blocked[CAT_WHY];                     // why it can't change at all ("Needs Weather Core 1.2: not installed"), "" if it can
+} CatPlan;
+// Fills plan for turning row on (on = 1) or off; returns 1 when the change needs the confirm (anything listed or blocked).
+int cat_plan_toggle(int row, int on, CatPlan *plan);
+// The same for turning several rows on together (some may be on already, and stay on); two of them that conflict block it.
+int cat_plan_on(const int *rows, int n, CatPlan *plan);
+// Turns the plan's turn_on[i] on, the row or its one part; as cat_set_on answers. on = 0 takes it back.
+int cat_plan_switch(const CatPlan *plan, int i, int on);
+// What to call what a plan turns on: the row's name, with the part's behind it (part: as turn_on_part has it, 0 none).
+void cat_plan_name(int row, int part, char *out, size_t cap);
+// The row a depends entry is about: its entry's for a part. -1 when there is none.
+int cat_dep_row(const CatDep *d);
 
 #ifdef __cplusplus
 }

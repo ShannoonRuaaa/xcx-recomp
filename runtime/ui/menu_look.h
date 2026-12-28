@@ -55,8 +55,22 @@ float group_head(ImDrawList *dl, ImVec2 p, float w, const char *name, float scal
 // else a key or a shoulder button (a rounded box).
 float cap(ImDrawList *dl, float x, float cy, const char *t, float scale, bool round);
 float cap_width(const char *t, float scale, bool round);
+// A stick moved up and down: a disc as cap's with the stick's letter t, an arrowhead over and under it.
+float stick_cap(ImDrawList *dl, float x, float cy, const char *t, float scale);
+float stick_cap_width(const char *t, float scale);
+
+// A small slanted button with label t in text size fs and an arrowhead after it, for a card or strip that is itself the
+// item (Try it, Credits); on: its card has the cursor or the mouse. The label and its arrowhead sit in the middle, with
+// the same space to each slanted edge at half height. Every size is a whole pixel.
+ImVec2 chip_size(const char *t, float fs);
+void chip(ImDrawList *dl, ImVec2 a, const char *t, float fs, bool on);
 
 // A button in the menu's look (Continue, Quit, a prompt's answers): a nav item like ImGui::Button.
 bool button(const char *label, ImVec2 size, float scale);
+
+// Whether a line may break between the characters prev and c (code points) because one of them is Chinese, Japanese or Korean
+// (ImGui's own wrap breaks at spaces only): not before closing punctuation or after an opening bracket. A space is a break of
+// its own (not counted here).
+bool cjk_break(unsigned prev, unsigned c);
 
 }   // namespace look

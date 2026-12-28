@@ -49,6 +49,13 @@ int mod_game_flag_get(const char *owner, const char *name, uint32_t *value);
 // *value set; 0 when its rules have no such value (or none loaded).
 int mod_game_value_get(const char *owner, const char *name, uint32_t *value);
 
+
+// For a script about to start while the game runs: whether the mod's rules and data are in (or left out for good): 1 yes, 0 not yet, -1 while
+// its .wasm is made ready for this PC. And the save.loaded of the save being played, which it missed: 1 with it in e, 0 with no save loaded or
+// its event still to come.
+int mod_game_there(const char *owner);
+int mod_game_loaded(ModGameEvent *e);
+int mod_game_features_known(void);   // 0 early in a start, while a mod that needs a feature of this build is left out for that alone
 // The version of the package that wrote its part of the save that loaded last (save.loaded's saved_version). 1 with it
 // in out; 0 when that save has no part of this package's (a New Game, or saved without it).
 int mod_game_saved_version(const char *owner, char *out, int cap);

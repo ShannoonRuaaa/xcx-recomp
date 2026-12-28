@@ -193,7 +193,7 @@ int probe_cfg(void) {
     m = cfg_meta("ASYNC_PREEMPT");
     CHECK(m && EQ(m->values, "0|1|2") && !m->live, "meta: async_preempt takes 0|1|2 and needs a restart");
     m = cfg_meta("STICK_DEADZONE_L");
-    CHECK(m && EQ(m->def, "7.63") && EQ(m->values, "0..40") && m->live, "meta: stick deadzone is 7.63 by default, 0..40, live");
+    CHECK(m && EQ(m->def, "7.63") && EQ(m->values, "0..50") && m->live, "meta: stick deadzone is 7.63 by default, 0..50, live");
     m = cfg_meta("STICK_DEADZONE_SHAPE");
     CHECK(m && EQ(m->def, "axis") && EQ(m->values, "axis|round") && m->live, "meta: deadzone shape is per axis by default, live");
     m = cfg_meta("STICK_CENTER_R");

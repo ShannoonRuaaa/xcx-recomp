@@ -272,6 +272,7 @@
       "all_or_nothing": {"takes": "all-or-nothing"},
       "logic": {"takes": "l-logic"},
       "script": {"takes": "script"},
+      "draw": {"takes": "any"},
       "api": {"takes": "api"},
       "features": {"takes": "features"},
       "options": {"takes": "options"},

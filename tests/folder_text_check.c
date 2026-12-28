@@ -319,9 +319,11 @@ static void two_readers(void) {
     // (taken here: a reader may start only after the first changes below)
     void *held = (void *)(uintptr_t)folder_text(&race, 0);
     PlatThread *t[2] = {plat_thread_new(reader, held, "reader 1"), plat_thread_new(reader, held, "reader 2")};
-    const uint64_t end = plat_now_ms() + 1000;
+    // a second, and on until both counts are over 1000: the lock is not fair, and this loop takes it right back
+    const uint64_t end = plat_now_ms() + 1000, last = end + 29000;
     int changes = 0;
-    while (plat_now_ms() < end) __atomic_store_n(&menu, langs[++changes % 3], __ATOMIC_RELAXED), cfg_v++, folder_texts_poll();
+    while (plat_now_ms() < end || ((__atomic_load_n(&reads, __ATOMIC_RELAXED) <= 1000 || changes <= 1000) && plat_now_ms() < last))
+        __atomic_store_n(&menu, langs[++changes % 3], __ATOMIC_RELAXED), cfg_v++, folder_texts_poll();
     __atomic_store_n(&stop, 1, __ATOMIC_RELEASE);
     plat_thread_join(t[0]), plat_thread_join(t[1]);
     WANT(!wrong && reads > 1000 && changes > 1000, "%d wrong of %d reads, %d changes", wrong, reads, changes);

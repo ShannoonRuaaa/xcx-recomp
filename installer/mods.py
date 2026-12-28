@@ -82,6 +82,7 @@ INSTALL_WAYS = 1
 INDEX_MAX_ENTRIES = 5000
 INDEX_MAX = 64 << 20             # bytes of a list. runtime/mod_library.c, INDEX_MAX
 AGENT = 'XCX-Setup-mods'
+CARD_MAX = 1 << 20              # the longest mod.json (runtime/mod_page.c, JSON_MAX)
 UNPACK_LIMIT = 16 << 30          # bytes a game-file mod may unpack to
 # What a mod hosted in the library may bring (package_name, package_ok)
 PACKAGE_FILES = 64
@@ -201,10 +202,10 @@ JSON_SCRIPT = re.compile(rb'[ \t\r\n]*:[ \t\r\n]*"([^"\\]*)"')
 JSON_MEMBER = re.compile(rb'[ \t\r\n]*:')
 
 
-def names_script(data):
+def names_script(data, key=b'script', kinds=(b'.lua', b'.wasm')):
     """Whether the bytes of a mod.json name a script, found as the game finds it (runtime/mod_json.h, json_names_script):
     the first top-level "script" counts, and neither a byte order mark nor JSON that is wrong elsewhere hides it. A
-    strict reader here would call a mod harmless whose code the game runs."""
+    strict reader here would call a mod harmless whose code the game runs. key, kinds: another key and its file's endings."""
     depth = at = 0
     while token := JSON_TOKEN.search(data, at):
         at = token.end()
@@ -212,9 +213,9 @@ def names_script(data):
             depth += 1 if token[0] in b'{[' else -1
         elif not token[2]:   # a string without its end
             return False
-        elif depth == 1 and token[1] == b'script' and JSON_MEMBER.match(data, at):
+        elif depth == 1 and token[1] == key and JSON_MEMBER.match(data, at):
             value = JSON_SCRIPT.match(data, at)
-            return bool(value) and (len(value[1]) > 4 and value[1].endswith(b'.lua') or len(value[1]) > 5 and value[1].endswith(b'.wasm'))
+            return bool(value) and any(len(value[1]) > len(k) and value[1].endswith(k) for k in kinds)
     return False
 
 
@@ -234,8 +235,13 @@ def script_mod(folder):
 
 
 def card_has_script(data):
-    """Whether a mod.json's bytes make its mod a Lua mod: names_script, in a file the game reads."""
+    """Whether a mod.json's bytes make its mod a script mod: names_script, in a file the game reads."""
     return len(data) <= 65536 and b'\0' not in data and names_script(data)
+
+
+def card_has_program(data):
+    """card_has_script, or its "draw" names a .wasm file (runtime/mod_draw.c): both are run from the mod's own folder."""
+    return card_has_script(data) or names_script(data, b'draw', (b'.wasm',))   # the script's limit is not this one's
 
 
 LISTS = {'romfs': 'romfs-enabled.txt', 'lua': 'enabled.txt'}
@@ -665,6 +671,9 @@ def installed(dest, notes=None):
             row['needs'] = needs_of(folder, caps)
             state, why = last.get(folder.name, ('', ''))
             row['unfit'] = why if state == 'not applied' else None
+        elif script_mod(folder):   # a .wasm the game can't use, say
+            state, why = last.get(folder.name, ('', ''))
+            row['unfit'] = why if state == 'not applied' else None
         out.append(row)
     return out
 
@@ -683,9 +692,9 @@ STATUS_FILE = 'mod-status.txt'
 
 
 def last_status(root):
-    """What the game said of each enabled game-file mod at its last start (mods/mod-status.txt, runtime/romfs_mods.c
+    """What the game said of each enabled mod at its last start (mods/mod-status.txt, runtime/romfs_mods.c
     write_status): {folder: (state, reason)}. "not applied" is a mod that is all or nothing with a file that doesn't
-    fit the game, or made for another game version (runtime/mod_whole.c); the window shows its reason."""
+    fit the game, made for another game version (runtime/mod_whole.c), or with a .wasm the game can't use; the window shows its reason."""
     try:
         text = (Path(root) / STATUS_FILE).read_text(encoding='utf-8', errors='replace')
     except OSError:
@@ -1054,11 +1063,11 @@ def preview(dest, path, top=None, layout=None):
         members = archive.members(path, layout)
 
         def scripted(name):
-            if next(m.size for m in members if m.name == name) > 65536:   # looked at before it is unpacked
+            if next(m.size for m in members if m.name == name) > CARD_MAX:   # looked at before it is unpacked
                 return False
             with tempfile.TemporaryDirectory() as tmp:
-                archive.extract(path, layout, {name: 'mod.json'}, Path(tmp) / 'card', 65536)
-                return card_has_script((Path(tmp) / 'card' / 'mod.json').read_bytes())
+                archive.extract(path, layout, {name: 'mod.json'}, Path(tmp) / 'card', CARD_MAX)
+                return card_has_program((Path(tmp) / 'card' / 'mod.json').read_bytes())
         p = mod_layout.plan(members, GamePaths.of_install(dest), top, scripted)
     except (archive.ArchiveError, mod_layout.LayoutError) as e:
         raise ModError(e.id, **e.params) from e
@@ -1080,7 +1089,7 @@ def unpack_romfs(path, folder, dest=None, plan=None, layout=None):
         count = archive.extract(path, layout, picks, Path(folder), UNPACK_LIMIT)
     except archive.ArchiveError as e:
         raise ModError(e.id, **e.params) from e
-    if p.how == 'data' and not data_only(Path(folder)):   # its mod.json names a script, which only the library brings
+    if p.how == 'data' and (not data_only(Path(folder)) or card_has_program((Path(folder) / 'mod.json').read_bytes())):   # it names a program, which only the library brings
         raise ModError('mods.zip_no_romfs')
     return count
 

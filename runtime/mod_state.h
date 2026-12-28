@@ -138,6 +138,7 @@ uint32_t mod_state_switches(void);
 uint32_t mod_state_save_loads(void);
 // 1 when owner's values are read: an enabled mod with a mod.json, or a runtime owner.
 int mod_state_owner_on(const char *owner);
+int mod_state_read(uint32_t generation);   // 1 when the enabled mods were read at this romfs_mods_generation (or never are: XCX_MOD_STATE=0)
 int mod_state_current(void);
 // As mod_state_current, and also 1 while the game has moved its own save time in the world (a fast travel, a wipe, a jump
 // into another zone, a save) and the state is yet to follow it, two seconds later or at the save's Commit: the same play

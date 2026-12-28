@@ -92,7 +92,8 @@ You lose what you played after making the copy. It's still in the folder you ren
 | "The mod library could not be reached" | Check your internet connection and click **Refresh**. You can still add mods you downloaded. |
 | Your file ends in `.7z`, and you can't pick it or Setup says "7z archives are not read yet" | Unpack it (with 7-Zip on Windows, Ark on a Steam Deck), pack what was inside into a zip, and add the zip. |
 | "The archive holds no game files XCX Recomp can use" | Look inside the file. If there's another zip in it, unpack the outer one and add the inner one. If there's only an `exefs` folder, the mod is code for the Switch and can't work here. If there's only a `cheats` folder, make a folder for the mod inside `mods` in your game's folder, put `cheats` in it (the folder's name must be all lowercase), and see [Mods with cheats](#mods-with-cheats). If there's a `mod.json` but no game files, no `main.lua` and no file ending in `.wasm`, the mod is made of rules or data only. This needs a version after 0.2.1, and its XCX Setup adds such a file as it is, so update first and add the file again. If you still see this message, something in the file besides the mod stops it, so put the mod in by hand: unpack the file. The folder that has `mod.json` right inside it needs a name that starts with a lowercase letter and has only lowercase letters, numbers and dashes. If there's no such folder, make one and put `mod.json` in it. Then follow steps 3 to 5 of [Lua mods](#lua-mods). |
-| Setup says its choice of files is a guess, or names `main.lua` or a file ending in `.wasm` | If it names `main.lua`, click **Cancel** and see [Lua mods](#lua-mods). If it names a file ending in `.wasm`, click **Cancel** too: that is a [WebAssembly mod](wasm-mods.md), and Setup can't add one from an archive. If it names neither, read the mod's own instructions before you go on. |
+| Setup says "This mod has a script" | Nothing was installed. Follow the steps in [Lua mods](#lua-mods); they are the same for a file ending in `.wasm`. |
+| Setup says its choice of files is a guess, or names `main.lua` or a file ending in `.wasm` | If it names `main.lua`, click **Cancel** and see [Lua mods](#lua-mods). If it names a file ending in `.wasm`, click **Cancel** too: Setup can't add a mod like that from an archive, and the steps in [Lua mods](#lua-mods) are the same for it. If it names neither, read the mod's own instructions before you go on. |
 | The mod isn't in the list | In XCX Setup, click **Refresh**. If a line about the mod appears, it says what's wrong. |
 | The mod says **Off** | Click it, then **Turn on**. |
 | "On, not loaded" or "On, not applied" | The rest of the line says why. If it "needs" something, update XCX Recomp. If it was made for another version of the game, look for a newer one on the mod's page. |
@@ -133,6 +134,10 @@ instead:
    delete that copy.
 4. Move the mod's folder into `mods`.
 5. In XCX Setup, open **Mods**, click **Refresh**, click the mod and then **Turn on**.
+
+A mod with a file named `main.wasm` is a small program too, so the same goes for it: only install one from someone you
+trust. Follow the same steps, looking for `main.wasm` in place of `main.lua`. The game first makes such a mod ready on your
+PC, and some need one more start before they're used; the mod's line under F1, **Mods** says so. This needs a version after 0.2.1.
 
 ---
 

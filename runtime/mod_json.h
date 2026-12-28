@@ -47,6 +47,14 @@ static inline int json_names_script(const char *text, size_t size) {
     return v && str && json_script_stem(v, n);
 }
 
+// 1 when the top-level "draw" names a .wasm file (mod_draw.c): installer/mods.py, card_has_program, looks at the same.
+static inline int json_names_draw(const char *text, size_t size) {
+    int str = 0;
+    size_t n = 0;
+    const char *v = json_value(text, text + size, "draw", &str, &n);
+    return v && str && n > 5 && !memcmp(v + n - 5, ".wasm", 5);
+}
+
 // A string of the top level, copied; 0 when it isn't there or doesn't fit.
 static inline int json_copy(const char *text, size_t size, const char *key, char *out, size_t cap) {
     int str = 0;

@@ -1,8 +1,8 @@
 // Works out which files of a player's own archive are the game's and where they go, from its entries' names only. The
 // rules are those of installer/mod_layout.py, which says why each is there; tests/mod_layout_c_test.py holds both to the
 // same answers. Three differences, all on purpose: this never guesses (Setup, which may not know the game's files, reads an
-// archive by its folder names and asks), it refuses a file where another file needs a folder, and it does not refuse a Lua
-// mod (Setup does, refuse_lua_mod): the script is left out, or placed below romfs/ as a file the game does not have, so
+// archive by its folder names and asks), it refuses a file where another file needs a folder, and it does not refuse a
+// script mod (Setup does, refuse_script_mod): the script is left out, or placed below romfs/ as a file the game does not have, so
 // whoever unpacks the archive has to look for one among all its entries.
 #pragma once
 #include "mod_archive.h"

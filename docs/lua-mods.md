@@ -30,7 +30,7 @@ requires=
 
 `id` must match the enabled ID/directory. `version` is three dot-separated numeric components, at most 31 bytes. `api` is `1`, or `2` for the game events and actions below; `language` is exactly `lua55-basic-v1`. Required packages are comma-separated IDs in `requires`, without spaces or duplicates, up to 16. V1 has no dependency version ranges: release/package compatibility beyond the host API/language must be documented explicitly by package authors. Required packages are not downloaded for the player, and there is no inter-mod service bus.
 
-`main.lua` is at most 65,536 bytes and is loaded in text-only mode. Bytecode and native Lua modules are unavailable. The native host validates enabled packages and reads source into owned snapshots before executing any script. Parsing/execution use those bytes, not a later filesystem read. Updates become visible after process restart.
+`main.lua` is at most 65,536 bytes and is loaded in text-only mode. Bytecode and native Lua modules are unavailable. The native host validates enabled packages and reads source into owned snapshots before executing any script. Parsing/execution use those bytes, not a later filesystem read. An update from the Mods tab starts the script again when its bytes changed, if it can switch in play (below); a script replaced by hand is read at the next start, or the next time any mod is switched in the Mods tab.
 
 ## Lifecycle API
 
@@ -60,7 +60,7 @@ All three callback fields and the `events` table shown above are required. Unkno
 Initialization order is topological, with lexical ID tie-breaking. Missing/disabled/rejected dependencies and cycles quarantine affected packages, preserving unrelated valid ones. Failed initialization prevents dependent startup. A later event fault prevents that mod and its dependents from further event delivery. A fault in a game event (`api=2`: an error, or a handler past its step budget)
 lasts until the next save load: the game's outcome was never changed by the mod, the Mods tab shows why it stopped, and
 from that load's `game.save.loaded` event on it hears game events again; events from before the load never reach it. What it registered at start stays off until
-the next start. Cleanup still runs in reverse initialization order, including captured cleanup after partial initialization. No callback retry or transactional rollback is promised.
+the next start, or until the mod is turned off and on if it can switch in play (below). Cleanup still runs in reverse initialization order, including captured cleanup after partial initialization. No callback retry or transactional rollback is promised.
 
 ## Game events and actions (api=2)
 
@@ -107,9 +107,9 @@ return {
 - `host.answer.set(question, number)` answers a question the game asks mods, such as `chest-bonus` (the list is in
   [mod-logic.md](mod-logic.md), "Answers"). The answer stands until the next `set`, also across a save load, so set it
   again in `game.save.loaded`, not only in `init`: a mod that stopped with an error and runs again after a load has none,
-  and in `init` a package whose `mod.json` has `requires` is not let in yet (`false`). While the mod's data half is
-  switched off its answer is left out; switched on again, the last one counts until the next `set`. A mod without a data
-  half answers until the next start.
+  and in `init` at the game's start a package whose `mod.json` has `requires` is not let in yet (`false`). While the mod's data half is
+  switched off its answer is left out. Switched on again, a script that started anew has none until its next `set`; for one
+  that waits for the next start (under "Turned on or off while the game runs") the last one counts. A mod without a data half answers until the next start.
   `true` means it was taken; `false` that it wasn't (the mod's data half is switched off, or no room). A question this
   build doesn't ask is an error: check `host.has('answer.chest-bonus')` first. A handler runs a moment after its event,
   so a number that must count for that very defeat belongs in rules.
@@ -140,7 +140,7 @@ mods. Write against them, not against what one build happens to do:
 - **An event carries what a handler needs to judge it.** A read inside a handler (`host.flag`, a value) is the game as
   it is now, not as it was when the event happened.
 - **Actions are requests.** They are checked, queued and applied by the game; a return value of `true` means accepted.
-- **Lua state may restart at any save load.** Today a state lives until the game closes, but a later build may start
+- **Lua state may restart at any save load.** Today a state lives until the mod is turned off or the game closes, but a later build may start
   a mod's script again at a save load (to recover it after a fault, or to free memory). Keep what must last in the
   mod's flags, and rebuild the rest on `game.save.loaded`.
 - **What a mod listens for is fixed by the end of `init`.** The `events` table is read once, when the package starts.
@@ -173,7 +173,7 @@ everything the rules above leave open, so a mod that leans on one build's habits
 - **Each script starts again at every save load.** Its Lua state is closed, and the script runs again up to the end of
   `init` (not `host.started`) before `game.save.loaded` reaches it. What `init` registered the first time (settings,
   menu entries, online add-ons) stands; a second registration changes nothing, raises no error and, where a call
-  answers, answers `true`. A script whose `init` fails when it starts again stays off until the game restarts. The
+  answers, answers `true`. A script whose `init` fails when it starts again stays off until the game restarts, or the mod is turned off and on if it can switch in play. The
   restart comes with the save load event, so it happens while at least one mod has a game event handler.
 - **A game event handler gets only the floor of steps** (`host.limits.steps_floor`; `host.limits.steps_per_event`
   says so in this mode), each its own, whatever the mods before it left. One that needs more stops, as past any
@@ -198,12 +198,34 @@ The folder has no `mod.ini`. `script` names the Lua file (lower-case letters, di
 the display label; `api` is `1` or `2` and defaults to `2`; `coop` is `"shared"` (the default) or `"local"`. Only these
 top-level members are read; strings with escapes are refused. The package is still enabled through `enabled.txt`; the game's Mods tab and XCX Setup list it as a Lua
 mod (as a game-file mod when the folder also has a `romfs` folder), and turning it on or off there switches its script
-(`enabled.txt`) and its data (`romfs-enabled.txt`) together. A script starts with the game, so one switched off while
-the game runs keeps running until the next start, hearing no game event, and its actions are refused. The same holds
-when the folder is left out as a data mod (its `requires`, `game_versions` or all or nothing; `docs/mod-state.md`),
-so a mod is never half on. A mod with both a script and a `romfs` folder needs a `mod.json`: with a `mod.ini`, only its
-`romfs` folder is switched on. A mod whose data needs its script puts `"requires": ["game-events"]` in its `mod.json`, so
+(`enabled.txt`) and its data (`romfs-enabled.txt`) together. Actions are refused, and no game event is heard, while the
+folder is left out as a data mod (its `requires`, `game_versions` or all or nothing; `docs/mod-state.md`), so a mod is
+never half on. A mod with both a script and a `romfs` folder needs a `mod.json`: with a `mod.ini`, only its `romfs`
+folder is switched on. A mod whose data needs its script puts `"requires": ["game-events"]` in its `mod.json`, so
 a build without game events leaves its data out too.
+
+**Turned on or off while the game runs**, the script of such a mod starts or stops at once, as its rules, drawing and
+settings do. No other mod notices.
+
+- On: its script runs from the first line, `init` and `host.started` as at a start. With a save loaded it then hears
+  `game.save.loaded` for it, so a mod that sets itself up there needs nothing more.
+- Off: `shutdown` runs, then its variables and settings page are gone. What it keeps in flags stays with the save, and
+  its settings in `mod-settings`.
+- On again, or updated in the Mods tab with another script: a new start, with nothing left from before. An update that
+  adds a part for the start only stops the script until then.
+
+The script waits for the next start when a part of the mod can only be set up there:
+
+- one of the folders `romfs`, `cheats`, `variants`, `minimap`, `mapscreen`, `collectopedia` and `native`, or a `provider.ini`;
+- a `mod.json` key other than `id`, `name`, `version`, `author`, `description`, `scope`, `coop`, `requires`,
+  `game_versions`, `all_or_nothing`, `flags`, `settings`, `was`, `logic`, `draw`, `script`, `api`, `card`, `applies`,
+  `depends` and `conflicts`: also one this build does not know;
+- `"api": 1`, a `mod.ini`, or a mod that started with the game and needs this one;
+- a script that calls `host.menu.register` or `host.online.register_addon`.
+
+Started in play, those two answer `nil, "unavailable"` and the script stays off until then.
+Turned off, such a mod keeps running until the next start, hearing no game event, and its actions are refused. The
+Mods tab says under each script mod which of the two it is.
 
 `coop` says whether the mod changes what two games in co-op must agree on. `"shared"`: it does (flags, items, rules),
 so both players need it. `"local"`: its effects stay in this game (a toast, a log, a count only this player sees), so
@@ -228,7 +250,7 @@ The bootstrap opens libraries only inside a protected call and installs whitelis
 
 ## Execution and lifetime
 
-All Lua calls run on one dedicated host thread. The game/render/input threads do not enter Lua. Package snapshots are owned by the host until the worker has finished. Callback references remain owned by their state until close; the host closes states only after event delivery stops. No Lua call occurs while the coordinator lock is held.
+All Lua calls run on one dedicated host thread. The game/render/input threads do not enter Lua. Package snapshots are owned by the host until the worker has finished. Callback references remain owned by their state until close; a state is closed after its last event: when its mod is turned off, or once event delivery stops. No Lua call occurs while the coordinator lock is held.
 
 Experimental limits for this initial interface (current values; scripts read them in `host.limits`):
 
@@ -245,7 +267,7 @@ Normal `plat_exit(0)` stops delivery, cancels unstarted delivery, wakes/joins th
 
 ## Update and platform boundaries
 
-Close the process, replace only package files and restart. Supported script-only updates require no executable relinking, generation or native compilation. New host services require a native rebuild; new verified game hooks may additionally require regeneration. There is no hot reload. The Mods tab and XCX Setup install and update packages from the mod library; unpack a Lua mod from anywhere else into `mods/` by hand. A script change applies at the next start.
+Close the process, replace only package files and restart. Supported script-only updates require no executable relinking, generation or native compilation. New host services require a native rebuild; new verified game hooks may additionally require regeneration. Nothing watches the files for changes. The Mods tab and XCX Setup install and update packages from the mod library; unpack a Lua mod from anywhere else into `mods/` by hand. A script changed by hand applies the next time a mod is switched in the Mods tab (as above), or at the next start.
 
 Keep profile/save/settings/log paths out of package update operations. Existing save-flow tools are unchanged. Python is used by development/build tests, not by the running mod loader.
 
@@ -267,7 +289,7 @@ Integers must be Lua integers within ±1,000,000, with valid min/max/default. Bo
 
 The optional descriptor callback `events['settings.changed']` receives a fresh copied table `{page=page_id, field=field_id, value=typed_value}`. Enum values are symbolic IDs, never display labels or positions. This runs on the existing dispatch thread under the same instruction/memory limits. The host applies and attempts to save the validated value before the callback; callback failure does not roll it back. A fault quarantines the mod and dependents, retains the page layout and diagnostic, and disables its settings.
 
-Rendering copies native snapshots and queues actions; it never enters Lua. Actions carry generation/session tokens and stable mod/field IDs. Leaving Mods, closing the overlay, entering text input, losing the renderer or shutting down cancels unstarted actions. An already executing action may finish. Wait for the save acknowledgement before leaving the page. Turning a script on or off, in the Mods tab or XCX Setup, applies at the next start; there is no hot unload. A `mod.json` package's data switches at once, and its script, once turned off, hears no more game events.
+Rendering copies native snapshots and queues actions; it never enters Lua. Actions carry generation/session tokens and stable mod/field IDs. Leaving Mods, closing the overlay, entering text input, losing the renderer or shutting down cancels unstarted actions. An already executing action may finish. Wait for the save acknowledgement before leaving the page. Turning a script on or off in the Mods tab applies at once where it can (see "Turned on or off while the game runs"); a change made in XCX Setup while the game is open comes in at the next switch in the Mods tab, or at the next start.
 
 Settings live beside the executable in `mod-settings/<mod-id>.ini`, independently of an overridden package root, profiles and account IDs. The bounded version-1 format uses typed values and stable enum IDs. A stored value of the wrong type, out of range or there twice returns only its own field to the declared default, with a visible note that counts them; a file that can't be read or isn't version 1 leaves every field at its default. Startup does not overwrite the file, and every save that would lose something of it first keeps the file as a copy: `<mod-id>.ini.bak`, then `.bak2` up to `.bak9`. Missing fields use current defaults, existing valid values survive default changes, and the lines of removed fields stay in the file while they fit in its 4 KB. Renaming a field creates a new identity, unless the package's `mod.json` [names the old one](mod-settings.md#renaming-a-setting), which works for a page registered here too. Enum reordering preserves the symbolic choice.
 

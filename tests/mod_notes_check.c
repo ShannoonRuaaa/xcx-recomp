@@ -23,6 +23,10 @@ void mod_settings_names(const ModSettingsNames *names) { (void)names; }
 
 static const char *mods_dir, *lang = "en";
 const char *romfs_mods_dir(void) { return mods_dir; }
+// where a listed mod's pictures are (mod_catalog_paths.c): no list here
+const CatRow *cat_row(int i) { return (void)i, NULL; }
+int cat_source_file(int row, const char *rel, char *out, size_t cap) { return (void)row, (void)rel, (void)out, (void)cap, 0; }
+int cat_remote_path(const char *id, const char *rel, char *out, size_t cap) { return (void)id, (void)rel, (void)out, (void)cap, 0; }
 unsigned cfg_version(void) { return 1; }
 const char *cfg_value(const char *name) { return strcmp(name, "XCX_MENU_LANG") ? NULL : lang; }
 const char *ov_language(void) { return lang; }

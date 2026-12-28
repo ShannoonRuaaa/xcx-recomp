@@ -25,7 +25,7 @@ from installer import mods   # noqa: E402
 
 SOURCES = ['mod_notes', 'mod_catalog_notes', 'mod_catalog_card', 'mod_catalog_paths', 'mod_catalog_version', 'mod_catalog_category', 'mod_page', 'ui_text', 'mod_state',
            'mod_ids', 'mod_strict', 'bdat_merge', 'gimk_merge', 'mod_settings', 'mod_package', 'mod_events', 'mod_was', 'folder_json', 'mod_check', 'sha256', 'platform/tool_run',
-           'wasm_check', 'wasm_build', 'wasm_key', 'wasm_kit', 'wasm_lib', 'wasm_make', 'wasm_setup']
+           'wasm_check', 'wasm_build', 'wasm_key', 'wasm_kit', 'wasm_lib', 'wasm_make', 'mod_in_play', 'wasm_setup']
 WASM = (b'\0asm\1\0\0\0' b'\1\4\1\x60\0\0' b'\3\2\1\0' b'\5\4\1\1\1\1'   # the least the game takes: a memory and an empty init
         b'\7\x11\2\6memory\2\0\4init\0\0' b'\x0a\4\1\2\0\x0b')
 CASE_KEYS = {'about', 'folder', 'pad', 'game', 'notes', 'setup'}
@@ -205,6 +205,25 @@ class GameTest(Laid, unittest.TestCase):
                     want = [['error', code, 'mod']] + ([['error', 'json-last-comma', 'file']] if how == 'broken' else [])
                     self.assertEqual(game['whole'], 'lost')
                     self.assertEqual([x.split(' ')[:3] for x in notes], want)
+
+    def test_a_mod_that_draws(self):
+        """"draw" (mod_draw.c): a wrong name or no "wasm-draw" costs the box, a file the game can't use the whole mod (wasm_make.c)."""
+        need = {'requires': ['wasm-draw']}
+        for n, (data, body, want) in enumerate((
+                ({'draw': 'box.wasm', **need}, WASM, []), ({'draw': 'box.wasm'}, WASM, [['error', 'draw-requires', 'value']]),
+                ({'draw': 'box.wasm', 'requires': ['wasm-mods']}, WASM, [['error', 'draw-requires', 'value']]),
+                *(({'draw': bad, **need}, WASM, [['error', 'bad-draw-name', 'value']]) for bad in ('Box.wasm', 'box.lua', '.wasm', '../box.wasm', 'b' * 70 + '.wasm', 5)),
+                ({'draw': 'box.wasm', **need}, None, [['error', 'script-missing', 'mod']]),
+                ({'draw': 'box.wasm', **need}, b'hello', [['error', 'wasm-file', 'mod']]),
+                ({'draw': 'box.wasm', **need}, b'\0' * ((1 << 20) + 1), [['error', 'script-big', 'mod']]),
+                # one file for both: what is wrong with it is said once
+                ({'script': 'box.wasm', 'draw': 'box.wasm', 'requires': ['wasm-mods', 'wasm-draw']}, WASM, []),
+                ({'script': 'box.wasm', 'draw': 'box.wasm', 'requires': ['wasm-mods', 'wasm-draw']}, b'hello', [['error', 'wasm-file', 'mod']]))):
+            with self.subTest(data, n=n):
+                folder = self.made(f'draw-{n}', data, 'box.wasm' if body is not None else None, body)
+                game, notes = self.ask(self.exe, self.env, folder)
+                self.assertEqual([x.split(' ')[:3] for x in notes], want)
+                self.assertEqual(game['whole'], 'lost' if any(w[2] == 'mod' for w in want) else 'used')
 
     def link(self, at, to):
         """1 when it could be made: Windows lets anybody link a folder (a junction), a file only some."""

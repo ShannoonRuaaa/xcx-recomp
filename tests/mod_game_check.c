@@ -17,6 +17,12 @@ const char *test_key(const char *k) { (void)k; return NULL; }
 int mod_state_saved_version(const char *o, char *out, int cap) { (void)o, (void)out, (void)cap; return 0; }
 int mod_state_flag_value(const char *o, const char *n, uint32_t *v) { (void)o, (void)n, (void)v; return 0; }
 uint32_t mod_rules_value(const char *o, const char *n, int *found) { (void)o, (void)n; *found = 0; return 0; }
+static int settled = 1, state_read = 1, rules_read = 1, verdict;
+int romfs_mods_settled(void) { return settled; }
+#define FILES_GEN 1000   // romfs_mods_generation counts apart from mod_rules_mods_generation
+int mod_state_read(uint32_t g) { return state_read && g == FILES_GEN; }
+int mod_rules_read(uint32_t g) { return rules_read && g == FILES_GEN; }
+int mod_capabilities_ready(void) { return 1; }
 int mod_question(const char *n) { return strcmp(n, "chest-bonus") ? -1 : 0; }
 static char answered[64];
 int mod_rules_script_answer(const char *o, const char *n, uint32_t v) { snprintf(answered, sizeof answered, "%s %s %u", o, n, v); return 1; }
@@ -24,14 +30,19 @@ static int game_2_0_0 = 1;   // no capability here: none is registered yet when 
 int dev_warp_available(void) { return game_2_0_0; }
 void mod_rules_script_drop(const char *o) { snprintf(answered, sizeof answered, "%s gone", o); }
 static int unmet;   // the capabilities a mod requires aren't registered yet
-int romfs_mods_unmet(const char *id, char *why, size_t cap) { snprintf(why, cap, "unmet"); return unmet && !strcmp(id, "needs"); }
+int romfs_mods_unmet(const char *id, char *why, size_t cap) { snprintf(why, cap, "unmet"); return unmet && !strcmp(id, "needs") ? 1 : verdict; }
 static uint32_t gen;
 uint32_t mod_rules_mods_generation(void) { return gen; }
+uint32_t romfs_mods_generation(void) { return FILES_GEN; }
+static int data_on;
+int mod_state_owner_on(const char *o) { (void)o; return data_on; }
 static int data_off;
 int mod_rules_mod_off(const char *o) { return data_off && strcmp(o, "plain"); }
 int mod_action_flag(const char *o, const char *n, uint32_t v) { (void)o, (void)n, (void)v; return 1; }
 int mod_action_item(const char *o, uint32_t t, uint32_t i, uint32_t c) { (void)o, (void)t, (void)i, (void)c; return 1; }
 int mod_action_toast(const char *o, const char *t) { (void)o, (void)t; return 1; }
+static int world;
+int mod_events_loaded(uint32_t *loads) { *loads = 3; return world; }
 
 // mod_events.c's side: which kinds got a listener, and their names
 static ModEventFn fns[MOD_EV_KINDS];
@@ -122,6 +133,29 @@ int main(void) {
     mod_game_want(mod_game_kind("party.wiped"));
     WANT(listens[MOD_EV_PARTY_WIPED] == 1, "listened at the next want (%d)", listens[MOD_EV_PARTY_WIPED]);
 
+    // a script started in play: the save.loaded it missed, unless none was fired yet or it is still in the queue
+    WANT(!mod_game_loaded(&g), "no save is loaded");
+    world = 1;
+    WANT(mod_game_loaded(&g) && g.kind == MOD_EV_SAVE_LOADED && g.fired_ns && !strcmp(g.name, "save.loaded"), "the load it missed");
+    fire(MOD_EV_SAVE_LOADED, 0, 0, 0);
+    ModGameEvent h;
+    WANT(!mod_game_loaded(&h), "it will hear the one in the queue");
+    WANT(mod_game_take(&h) && mod_game_loaded(&h), "taken by then");
+    WANT(!mod_game_there("both"), "its data is not in");
+    data_on = 1;
+    WANT(mod_game_there("both"), "its data is in");
+    int *const old[] = {&settled, &state_read, &rules_read};   // updated or switched: who has not read the mods since answers for the mod before
+    for (int i = 0; i < 3; i++) {
+        *old[i] = 0;
+        WANT(mod_game_there("both") == 0, "%d is of the mod before", i);
+        *old[i] = 1;
+    }
+    verdict = ROMFS_MOD_BUILDING;
+    WANT(mod_game_there("both") == -1, "being made");
+    verdict = ROMFS_MOD_VERSION, data_on = 0;
+    WANT(mod_game_there("both") == 1, "left out for good");
+    verdict = 0;
+    data_on = 0;
     // answers go to the rules' side under the package's id
     WANT(mod_game_question("chest-bonus") && !mod_game_question("weather"), "the questions the game asks");
     game_2_0_0 = 0;   // another game version: the hook isn't there

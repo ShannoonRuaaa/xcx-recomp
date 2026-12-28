@@ -518,7 +518,7 @@ static void tune_refresh(void) {
     static const char *const center_key[2] = {"XCX_STICK_CENTER_L", "XCX_STICK_CENTER_R"};
     for (int s = 0; s < 2; s++) {
         double d = cfg_double(dead_key[s]);
-        tune[s].dead = (float)(d < 0 ? 0 : d > 40 ? 0.4 : d / 100);   // the setting's range, 0..40 (cfg.c)
+        tune[s].dead = (float)(d < 0 ? 0 : d > 50 ? 0.5 : d / 100);   // the setting's range, 0..50 (cfg.c)
         input_stick_center_parse(cfg_get(center_key[s]), &tune[s].cx, &tune[s].cy);
     }
 }
@@ -911,7 +911,7 @@ int input_pad_sticks(int16_t raw[4], int32_t shaped[4]) {
     return ok;
 }
 
-int input_pad_read(uint64_t *buttons, int32_t *lx, int32_t *ly) {
+int input_pad_read(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *ry) {
     uint64_t b = 0;
     int32_t sl[2] = {0, 0}, sr[2] = {0, 0};
     plat_mutex_lock(&lock);
@@ -922,6 +922,7 @@ int input_pad_read(uint64_t *buttons, int32_t *lx, int32_t *ly) {
     *buttons = b;
     *lx = sl[0];
     *ly = sl[1];
+    if (ry) *ry = sr[1];
     return ok;
 }
 

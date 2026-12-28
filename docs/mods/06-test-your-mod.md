@@ -49,10 +49,10 @@ a file in it. The same goes when `mods` itself is a link, and the check doesn't 
 | --- | --- |
 | The check finds nothing | [Check the files](#check-the-files). |
 | It is listed | Find it on F1/Esc → Mods. A mod without a script is there by its folder's name. Not there? The folder has to be right inside `mods`, with a name of `a-z`, `0-9`, `.`, `_` and `-` that starts with a letter, and `mod.json` or `mod.ini` right inside it. For a mod with a script, see also [04 · Compatibility and troubleshooting](04-compatibility.md#troubleshoot). |
-| It runs | Turn it on, restart the game and look at its row. A mod that isn't loaded or applied has the reason there. |
+| It runs | Turn it on, restart the game if its row says so, and look at the row. A mod that isn't loaded or applied has the reason there. |
 | It does what you say it does | Play it. Try each setting at both ends. |
 | It survives a save | Save, quit, load, and look again. |
-| It can be turned off | Turn it off, restart, and load a save made with it. |
+| It can be turned off | Turn it off, restart if its row says so, and load a save made with it. |
 | It lives with others | Turn on another mod that changes the same thing, and swap the two under **Mod priority**. |
 
 ## Where to look when something is wrong
@@ -73,5 +73,5 @@ xcx.exe --check-mods
 It prints a line for each such mod that is on, and compares it with your game's files. A mod that only has a `.wasm` script gets a
 line when the game hasn't made the script ready yet or can't use it. It doesn't look at rules, Lua scripts or cards.
 
-For a Lua mod, turn on F1 > **Advanced** > **Diagnostics** > **Lua mod author mode** while you test. It runs your script under
+For a Lua mod, turn on F1 > **Advanced** > **Diagnostics** > **Script mod author mode** while you test. It runs your script under
 the harshest conditions the game allows, so what survives there survives on other people's computers.

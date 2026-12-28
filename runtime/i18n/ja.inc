@@ -57,7 +57,6 @@ static const char *const text_ja[UI_TEXT_COUNT] = {
     [UI_MODS_KIND_LUA] = "ルアモッド。 ゲームの次の開始時にインストールと切り替えを行います。",
     [UI_MODS_EMPTY] = "未更新。 ライブラリが読み込まれたとき、そのモジュールはここにインストールします。",
     [UI_MODS_LUA] = "Lua Mod設定",
-    [UI_MODS_NO_LUA] = "Lua mods を実行していません。 Lua mods は、ライブラリでゲームの次の開始から始まります。",
     [UI_MENU_TAB_CHEATS] = "チート",
     [UI_MENU_CHEATS] = "チート",
     [UI_MENU_CHEATS_DESC] = "チートが1つずつ切り替わるCheatsタブを表示します。 オフは、すべての不正行為を防止します。選択したものは、次の時間のために保持されます。F3で開けます。",

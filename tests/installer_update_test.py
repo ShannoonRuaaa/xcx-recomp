@@ -878,6 +878,18 @@ class SwapSafetyTest(Bed):
         self.assertEqual(self.apply(), 0)   # and the staged build still goes in
         self.assertEqual(self.exe(), 'exe 0.2.1')
 
+    def test_play_between_a_crash_mid_swap_and_the_next_run(self):
+        with mock.patch('installer.update.rename', failing_replace(4, Crash)):
+            with self.assertRaises(Crash):
+                self.apply()
+        before = (self.game / state.NAME).read_bytes()
+        state.note_setup(self.game, self.game / 'another Setup')   # Play in a Setup that lies elsewhere
+        self.assertEqual((self.game / state.NAME).read_bytes(), before)
+        self.assertEqual(self.cli('0.2.1', '--rollback', '--dest', str(self.game)), update.FAILED)
+        self.whole_old()
+        state.note_setup(self.game, self.game / 'another Setup')   # the journal is gone: recorded again
+        self.assertEqual(state.load(self.game)['setup'], str(self.game / 'another Setup'))
+
     def test_a_crash_mid_rollback_then_rollback_again(self):
         self.assertEqual(self.apply(), 0)
         with mock.patch('installer.update.rename', failing_replace(3, Crash)):

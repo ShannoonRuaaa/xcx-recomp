@@ -35,6 +35,8 @@ static const ImU32 kDim = IM_COL32(140, 158, 170, 255);
 static float g_scale = 1;
 static bool g_focus_req, g_take_first;   // opt_focus_first: requested / this page's first row takes it
 static char g_focus_key[64];             // opt_focus_key: the row that takes the cursor when it is next drawn
+static ImGuiID g_key_id;                 // the row opt_focus_key found last, and in which frame
+static int g_key_frame;
 static bool g_held;                      // the last row's left / right has been held a while (steppers go faster)
 static float g_bottom;                   // opt_reserve_bottom: kept free under the panes
 static bool g_disable_next;              // opt_disable_next: the next row is greyed out with g_disable_note
@@ -105,6 +107,21 @@ bool opt_take_focus_first(void) {
     g_focus_req = false;
     if (asked) ImGui::NavMoveRequestCancel();   // as opt_begin does for its first row
     return asked;
+}
+
+// The item just drawn took opt_focus_key's cursor (found) or did so a frame or two ago. A page drawn for the first time
+// has no height yet and can't scroll, so the row is scrolled to again in the next two frames.
+static void key_row_scroll(bool found) {
+    const ImGuiID id = ImGui::GetItemID();
+    if (found) g_key_id = id, g_key_frame = ImGui::GetFrameCount();
+    else if (id == g_key_id && ImGui::GetFrameCount() - g_key_frame <= 2) ImGui::ScrollToItem(ImGuiScrollFlags_KeepVisibleEdgeY);
+}
+
+void opt_keep_cursor(void) {
+    if (!ImGui::IsWindowAppearing()) return;
+    ImGuiContext *g = ImGui::GetCurrentContext();
+    g->NavInitRequest = false;
+    g->NavInitResult.ID = 0;
 }
 
 void opt_reserve_bottom(float h) { g_bottom = h; }
@@ -351,6 +368,7 @@ static int row(const char *key, UiTextId label, UiTextId desc, const RowView &v)
         g_take_first = false;
         if (to_key) g_focus_key[0] = 0;
     }
+    key_row_scroll(to_key);
     bool hov = ImGui::IsItemHovered(), foc = ImGui::IsItemFocused() && ImGui::GetCurrentContext()->NavCursorVisible;
     g_row_current = hov || foc;
     int step = clicked && !off ? 2 : 0;
@@ -721,6 +739,7 @@ int opt_bind_row(const char *key, const char *label, const char *sub, UiTextId d
             g_take_first = false;
             if (to_key) g_focus_key[0] = 0;
         }
+        key_row_scroll(to_key);
         bool hov = ImGui::IsItemHovered(), foc = ImGui::IsItemFocused() && ImGui::GetCurrentContext()->NavCursorVisible;
         row_foc |= foc;
         row_hov |= hov;

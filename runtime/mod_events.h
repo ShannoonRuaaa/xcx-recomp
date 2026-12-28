@@ -59,6 +59,8 @@ int mod_events_listened(uint32_t kind);   // 1 when a listener for this kind was
 
 // The present thread, every present (runtime/boot.c, after mod_state_update): fires save.loaded and zone.entered.
 void mod_events_update(void);
+// Whether the save being played has had its save.loaded, with the event's loads in it. From any thread.
+int mod_events_loaded(uint32_t *loads);
 
 // ---- Actions
 // Each asks for one change and returns 1 when it is queued, 0 when it is refused (logged, a line per reason and owner):

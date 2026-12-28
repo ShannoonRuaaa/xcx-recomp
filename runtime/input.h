@@ -38,7 +38,9 @@ int input_key_free(int key);   // 1 while no button is bound to that KEY_ id (in
 #define INPUT_QUIT_HOLD_NS 1000000000ull
 typedef struct { int held, fired; uint64_t since; } InputQuitHold;
 int input_quit_gate(InputQuitHold *q, uint64_t now_ns, uint64_t *buttons);
-int input_pad_read(uint64_t *buttons, int32_t *lx, int32_t *ly);
+// The open gamepad for the F1 menu: its Switch buttons, the left stick, and how far the right stick is up (ry, up +; may
+// be NULL). 0 without one.
+int input_pad_read(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *ry);
 // The Controls tab's stick view and calibration: the open gamepad's raw stick axes (lx, ly, rx, ry as SDL reports them,
 // y down) and the sticks the game sees after XCX_STICK_DEADZONE_* and XCX_STICK_CENTER_* (lx, ly, rx, ry, up +y).
 // 0 and zeros without a connected gamepad. Any thread.

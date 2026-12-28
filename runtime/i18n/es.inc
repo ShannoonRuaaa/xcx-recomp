@@ -65,7 +65,6 @@ static const char *const text_es[UI_TEXT_COUNT] = {
     [UI_MODS_KIND_LUA] = "Mod de script. Instalación y conmutación se aplican en el próximo comienzo del juego.",
     [UI_MODS_EMPTY] = "Todavía no hay mods. Cuando la biblioteca ha sido leída, sus mods se enumeran aquí para instalar.",
     [UI_MODS_LUA] = "Ajustes Lua mod",
-    [UI_MODS_NO_LUA] = "No hay mods de Lua corriendo. Lua mods encendido en la biblioteca comienza con el próximo comienzo del juego.",
     [UI_MENU_TAB_CHEATS] = "Trucos",
     [UI_MENU_CHEATS] = "Trucos",
     [UI_MENU_CHEATS_DESC] = "Muestra la pestaña Cheats, donde los tramposos se activan uno por uno. Fuera guarda cada engaño; los elegidos se guardan para la próxima vez. F3 la abre.",

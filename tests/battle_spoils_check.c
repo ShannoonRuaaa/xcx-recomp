@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "../runtime/battle_spoils.c"
+static int seen_up;   // the window told as up (game_field.c)
+void field_spoils_seen(void) { seen_up++; }
 
 const char rt_game_name[] = GAME;
 static int fails;
@@ -141,8 +143,11 @@ static void hand_over(void) {
     c->x[0] = (uint64_t)(uintptr_t)win;
     window_starts(), on = 1, memcpy(win + STEP, &two, 4);   // switched on while the game's window is up: it stays
     if (rt_battle_spoils_step(c) || n_calls) fails++, puts("FAIL hand-over: a window begun at Original taken");
+    if (!seen_up) fails++, puts("FAIL a window the player sees, not told as up");
+    seen_up = 0;
     window_starts(), on = 0;   // switched off after step 1: this window is still ours
     if (rt_battle_spoils_step(c) != 1) fails++, puts("FAIL hand-over: step 2 ran");
+    if (seen_up) fails++, puts("FAIL a window nobody sees told as up");
     memcpy(&step, win + STEP, 4);
     int gave = 0;
     for (int i = 0; i < n_calls; i++) gave += calls[i] == GIVE, fails += calls[i] == AFTER || calls[i] == DONE;

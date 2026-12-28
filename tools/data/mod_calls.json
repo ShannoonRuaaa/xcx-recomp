@@ -1,19 +1,31 @@
 {
- "about": "What a WebAssembly mod may ask the game for. The calls the game's check lets a module import (runtime/wasm_calls.inc) and the author's header (tools/wasm_mod/mod_api.h) are made from here by tools/wasm_mod/make_api.py; tools/wasm_mod/shim.c answers the calls. in/out: i32, or text (a pointer and a length: two i32). c: its name in the C header when it is another. handlers: what a module may export for the game to call, all without arguments.",
+ "about": "What a WebAssembly mod may ask the game for. The calls the game's check lets a module import (runtime/wasm_calls.inc) and the author's header (tools/wasm_mod/mod_api.h) are made from here by tools/wasm_mod/make_api.py; tools/wasm_mod/shim.c answers the calls. in/out: i32, f32, or text, bytes or room (a pointer and a length, two i32: UTF-8, any bytes, a place the game writes to). c: its name in the C header when it is another. handlers: what a module may export for the game to call, all without arguments; draw(ms), which gives an i32, is beside them.",
  "calls": [
-  {"name": "log", "c": "mod_log", "in": ["text s"], "say": "a line in the game's log, at most 256 bytes; 16 lines a run"},
-  {"name": "has", "in": ["text name"], "out": "i32", "say": "1 when this build has it: \"game.enemy.defeated\", \"event.seq\" (host.has in docs/lua-mods.md)"},
-  {"name": "limit", "in": ["text name"], "out": "i32", "say": "one of this build's limits: \"steps_per_event\", \"memory\", \"event_queue\"; 0 when it has no such one"},
-  {"name": "event_get", "in": ["i32 field"], "out": "i32", "say": "a field of the event being handled; 0 when it has no such one"},
-  {"name": "flag", "in": ["text name"], "out": "i32", "say": "one of the mod's flags (\"flags\" in mod.json); 0 for a name that is not there, and in init and on_started"},
+  {"name": "log", "c": "mod_log", "in": ["text s"], "say": "script: a line in the game's log, at most 256 bytes; 16 lines a run"},
+  {"name": "has", "in": ["text name"], "out": "i32", "say": "script: 1 when this build has it: \"game.enemy.defeated\", \"event.seq\" (host.has in docs/lua-mods.md)"},
+  {"name": "limit", "in": ["text name"], "out": "i32", "say": "script: one of this build's limits: \"steps_per_event\", \"memory\", \"event_queue\"; 0 when it has no such one"},
+  {"name": "event_get", "in": ["i32 field"], "out": "i32", "say": "script: a field of the event being handled; 0 when it has no such one"},
+  {"name": "flag", "in": ["text name"], "out": "i32", "say": "script: one of the mod's flags (\"flags\" in mod.json); 0 for a name that is not there, and in init and on_started"},
   {"name": "value", "in": ["text name"], "out": "i32", "say": "a value of the mod's rules (\"logic\", \"values\" in mod.json); 0 for a name that is not there, and in init and on_started"},
   {"name": "setting", "in": ["text name"], "out": "i32", "say": "a setting of the mod's page: 1 or 0 for on or off, a choice's place in its list from 0, a number as it is"},
-  {"name": "action_flag", "in": ["text name", "i32 value"], "out": "i32", "say": "sets one of the mod's flags. As every action: 1 taken, 0 refused (the log says why), as all are in init and on_started"},
-  {"name": "action_give", "in": ["i32 type", "i32 id", "i32 count"], "out": "i32", "say": "gives the player an item: type 1 to 63 but not 27, id 1 to 8191, count 1 to 99"},
-  {"name": "action_toast", "in": ["text s"], "out": "i32", "say": "a line on a card at the left, 1 to 95 bytes, in the player's language"}
+  {"name": "action_flag", "in": ["text name", "i32 value"], "out": "i32", "say": "script: sets one of the mod's flags. As every action: 1 taken, 0 refused (the log says why), as all are in init and on_started"},
+  {"name": "action_give", "in": ["i32 type", "i32 id", "i32 count"], "out": "i32", "say": "script: gives the player an item: type 1 to 63 but not 27, id 1 to 8191, count 1 to 99"},
+  {"name": "action_toast", "in": ["text s"], "out": "i32", "say": "script: a line on a card at the left, 1 to 95 bytes, in the player's language"},
+  {"name": "now", "out": "i32", "say": "draw: ms, the clock draw(ms) runs on; compare by subtracting: it wraps"},
+  {"name": "box", "in": ["i32 anchor", "f32 w", "f32 h"], "say": "draw: once: the size of the mod's box, at most 320 x 180"},
+  {"name": "panel", "in": ["i32 style", "f32 x", "f32 y", "f32 w", "f32 h", "f32 slant"], "say": "draw: a slanted readout as the game's HUD has; slant: how far its top leans to the right, in pixels, at most w"},
+  {"name": "quad", "in": ["f32 x0", "f32 y0", "f32 x1", "f32 y1", "f32 x2", "f32 y2", "f32 x3", "f32 y3", "i32 fill", "i32 line", "f32 width", "i32 flags"], "say": "draw: four points, filled and outlined; a point given twice in a row makes a triangle; colors are 0xRRGGBBAA, the outline 0 to 8 wide"},
+  {"name": "text", "in": ["text s", "f32 x", "f32 y", "f32 size", "f32 angle", "i32 color", "i32 flags"], "say": "draw: at most 64 bytes, size 6 to 60, angle in radians about x y; {name} in it is the mod's text of that name (\"logic\", \"texts\" in mod.json) in the player's language"},
+  {"name": "bar", "in": ["f32 x", "f32 y", "f32 w", "f32 h", "f32 share", "i32 color"], "say": "draw: filled to share, 0 to 1"},
+  {"name": "state", "in": ["room to"], "out": "i32", "say": "draw: the bytes the script gave last with show, into your memory: how many, never more than len"},
+  {"name": "show", "in": ["bytes from"], "say": "script: hands draw at most 256 bytes, which state gives it; more stops the script"}
  ],
  "handlers": ["init", "on_started", "on_settings_changed", "on_enemy_defeated", "on_save_loaded", "on_zone_entered", "on_fast_traveled", "on_party_wiped", "on_zone_moved", "on_city_entered"],
  "constants": [
-  ["event_get's fields: which event of its kind this is, when it happened (ms, compare by subtracting); a defeat's row, family and kind; a zone and the one before", {"EVENT_SEQ": 0, "EVENT_TIME": 1, "EVENT_ROW": 2, "EVENT_FAMILY": 3, "EVENT_KIND": 4, "EVENT_ZONE": 5, "EVENT_FROM": 6}]
+  ["event_get's fields: which event of its kind this is, when it happened (ms, compare by subtracting); a defeat's row, family and kind; a zone and the one before", {"EVENT_SEQ": 0, "EVENT_TIME": 1, "EVENT_ROW": 2, "EVENT_FAMILY": 3, "EVENT_KIND": 4, "EVENT_ZONE": 5, "EVENT_FROM": 6}],
+  ["box's anchor: under the mini-map, below the boxes of other mods", {"UNDER_MINIMAP": 0}],
+  ["panel's style", {"PANEL_DARK": 0, "PANEL_STARS": 1}],
+  ["quad's flags: the outline is a line through the points, not closed", {"OPEN": 1}],
+  ["text's flags: x is the middle or the right end, y the middle", {"CENTER": 1, "RIGHT": 2, "MIDDLE": 4}]
  ]
 }

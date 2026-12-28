@@ -317,6 +317,25 @@ int main(void) {
         memcpy(&sel, screen + 0x90, 4);
         if (sel != want) printf("FAIL squad screen first card: %u, want %u\n", sel, want), fails++;
     }
+    // The squad screen an online choice at the prompt opens is the load's (its Start button keeps Start Game); the next
+    // one built, and one built after an Offline choice, is not.
+    static uint8_t later[0x100];
+    Cpu lc2 = {0};
+    lc2.x[19] = (uint64_t)(uintptr_t)later;
+    for (unsigned pick = 2; pick <= 4; pick += 2) {
+        coop = 1, applied = mode_set = ONLINE_COOP, world = 1;
+        Cpu ac = {0};
+        ac.x[20] = pick;
+        memset(page + PROMPT_HYBRID_SHOWN, 0, 4);
+        sim_prompt_answer(&ac);
+        sim_squad_card(&sc);
+        CHECK(sim_online_load_squad() == (pick == 2 ? (uint64_t)(uintptr_t)screen : 0));
+        sim_squad_card(&lc2);
+        CHECK(sim_online_load_squad() == 0);
+    }
+    world = 0, owner = OWN_GAME, set_on = set_was, applied = mode_set = ONLINE_SIMULATED;
+    sim_online_poll();
+    coop = 0;
 
     online_ext_session(0);
     fails_connected();

@@ -27,6 +27,7 @@ void rt_log(const char *fmt, ...) {
 // real locks, for two_threads(): a lock taken twice by one thread hangs here as it would in the game
 void plat_mutex_lock(PlatMutex *m) { while (__atomic_exchange_n(&m->p, (void *)1, __ATOMIC_ACQUIRE)) sched_yield(); }
 void plat_mutex_unlock(PlatMutex *m) { __atomic_store_n(&m->p, NULL, __ATOMIC_RELEASE); }
+void plat_sleep_ms(uint32_t ms) { (void)ms; }
 static uint64_t now_ns = 1;
 uint64_t kern_now_ns(void) { return now_ns; }
 static uint32_t loads = 1;
@@ -878,6 +879,38 @@ static void updated_in_place(void) {
     WANT(!swapped.wrong, "%u of %u answers neither the old nor the new one", swapped.wrong, swapped.asks);
 }
 
+// A mod's next version finds the kept values of the one before in the save: a new one starts at 0, a dropped one stays there,
+// a lower "max" caps what is read and not what is kept, and the version before finds all of it again.
+static void updated_values(void) {
+#define COUNTS "\"rules\": [{\"on\": \"enemy.defeated\", \"do\": [\"add kills 1\"]}]}"
+    static const char V1[] = "{\"values\": {\"kills\": {\"keep\": \"save\"}, \"old\": {\"keep\": \"save\"}}, " COUNTS;
+    static const char V2[] = "{\"values\": {\"new\": {\"keep\": \"save\"}, \"kills\": {\"keep\": \"save\", \"max\": 20}}, " COUNTS;
+    static const char V3[] = "{\"values\": {\"kills\": {}}, " COUNTS;   // counted, no longer kept
+    char err[300];
+    uint32_t v = 0;
+    mod_state_set_value("ledger", "logic/kills", 50), mod_state_set_value("ledger", "logic/old", 7);
+    WANT(load("ledger", V1, err), "%s", err);
+    loads++, mod_events_update();
+    fire(MOD_EV_ENEMY_DEFEATED, 1, 2, 3);
+    WANT(val("ledger", "kills") == 51 && val("ledger", "old") == 7, "the first version: %u, %u", val("ledger", "kills"), val("ledger", "old"));
+    WANT(load("ledger", V2, err), "%s", err);   // in the middle of play: no load in between
+    mod_events_update();
+    fire(MOD_EV_ENEMY_DEFEATED, 1, 2, 3);
+    WANT(val("ledger", "kills") == 20 && val("ledger", "new") == 0, "the next one: %u, %u", val("ledger", "kills"), val("ledger", "new"));
+    WANT(mod_state_value("ledger", "logic/kills", &v) && v == 51, "a lower max leaves the kept value: %u", v);
+    WANT(mod_state_value("ledger", "logic/old", &v) && v == 7, "a dropped value stays: %u", v);
+    WANT(!mod_state_value("ledger", "logic/new", &v), "a new value is not kept before it changes");
+    WANT(load("ledger", V3, err), "%s", err);
+    loads++, mod_events_update();
+    fire(MOD_EV_ENEMY_DEFEATED, 1, 2, 3);
+    WANT(val("ledger", "kills") == 1 && mod_state_value("ledger", "logic/kills", &v) && v == 51, "no longer kept: the save's stays: %u", v);
+    WANT(load("ledger", V1, err), "%s", err);   // back to the first version
+    loads++, mod_events_update();
+    WANT(val("ledger", "kills") == 51 && val("ledger", "old") == 7, "back: %u, %u", val("ledger", "kills"), val("ledger", "old"));
+    drop_logic("ledger");
+#undef COUNTS
+}
+
 // examples/mods/kill-chain-rules/mod.json, the file itself, against a model of what its page says (argument "example <file>").
 static void example(const char *path) {
     static char text[8192];
@@ -1203,6 +1236,17 @@ static void left_out_test(void) {
     // a mods switch that leaves a mod's logic as it was keeps its values (a switch is no load)
     fire(MOD_EV_ENEMY_DEFEATED, 1, 0, 0);
     WANT(val("fine", "z") == 1, "fine ran");
+    // what a mod's drawing reads: all values at once, -1 while they are not there, and the version moves when they come
+    static ModRulesValues drawn;
+    WANT(mod_rules_values("fine", &drawn) >= 1 && mod_rules_values("data-only", &drawn) == -1, "the values for a drawing");
+    owner_off = "fine", generation++;
+    logics[logic_of("fine")]->started = 0;
+    mod_rules_update();
+    WANT(mod_rules_values("fine", &drawn) == -1, "values before the mod state knows the mod");
+    const uint32_t version_was = mod_rules_version();
+    owner_off = NULL, start_when_ready(logics[logic_of("fine")], mod_state_save_loads());
+    WANT(mod_rules_version() != version_was && mod_rules_values("fine", &drawn) >= 1, "they came and nothing said so");
+    fire(MOD_EV_ENEMY_DEFEATED, 1, 0, 0);
     generation++;
     mod_rules_update();
     WANT(val("fine", "z") == 1 && nlogics == 3, "an unchanged logic keeps its values across a switch: %u", val("fine", "z"));
@@ -1276,6 +1320,7 @@ int main(int argc, char **argv) {
     off_is_never();
     two_threads();
     updated_in_place();
+    updated_values();
     sums();
     asked_now();
     many();

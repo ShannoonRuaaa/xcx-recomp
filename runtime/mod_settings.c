@@ -33,7 +33,16 @@ void mod_ui_publish(const ModView *view) {
     take(); int slot=-1;
     for (int i=0;i<snapshot.count;++i) if (!strcmp(view->id,snapshot.mods[i].id)) slot=i;
     if (slot<0 && snapshot.count<MOD_UI_MAX) slot=snapshot.count++;
+    for (int i=0;slot<0 && i<snapshot.count;++i) if (snapshot.mods[i].status==MOD_DISABLED) slot=i;   // full: that of one that is off
     if (slot>=0 && !stopped) {snapshot.mods[slot]=*view;++snapshot.changes;}
+    release();
+}
+void mod_ui_only(int (*known)(void *of,const char *id),void *of) {
+    take();
+    for (int i=0;i<snapshot.count && !stopped;++i) {
+        ModView *v=&snapshot.mods[i];
+        if ((v->status==MOD_STARTING || v->status==MOD_INCOMPATIBLE) && !known(of,v->id)) {v->status=MOD_DISABLED;v->at_start=0;v->diagnostic[0]=0;++snapshot.changes;}
+    }
     release();
 }
 // Copies the header and the views in use only: the Mods tab takes a snapshot every frame.

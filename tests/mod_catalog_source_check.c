@@ -28,12 +28,21 @@
 //                                    "dump off" when it didn't start the list (XCX_CATALOG_DUMP is not set)
 //   rows                             every row and setting, a line each
 //   switch:<id>:<0|1>                the library turns the mod on or off (as the Mods tab does); waits for the next set
+//   set:<id>:<0|1>                   cat_set_on: "set <result>", then the rows with it when it was taken
+//   full:<id>, stuck:<id>, on        turning the mod on, or off, is refused from here on; "on <ids>", what the library has on
+//   install:<id>                     the library installs a listed mod, off (as the Mods tab does); waits for the set
+//   update:<id>:<version>            the library replaced the mod's folder: its library.ini and version, on / off as it was
+//   show, quit                       the catalog's window opens (cat_showing); the game closes (cat_at_quit)
+//   page:<id>                        the player knows the mod, as the window says of one they switch (cat_row_seen): "page <1 the rows changed>"
+//   saved:<id>                       waits until the record of known mods on the disk has the mod: "saved <0|1>"
 //   pageset:<id>:<field>:<n>         mod_data_page_set, then how the rows follow: "pageset <set> soon=<within 2 s>"
 //   search:<text>                    "search <ids of cat_query's rows>" and "settings <keys>"
 //   has:<text>:<query>               "has <0|1>" (cat_text_has)
 //   @<file>                          the commands in a UTF-8 file, one per line (Windows' argv is not UTF-8)
-// The environment's OURS=<ids, spaces between> are the marked mods (builtin_mods_moved).
+// The environment's OURS=<ids, spaces between> are the marked mods (builtin_mods_moved), OURS_MISSING how many
+// have no folder.
 #include "../runtime/mod_catalog_source.h"
+#include "../runtime/mod_fetch.h"
 #include "../runtime/mod_data_pages.h"
 #include "../runtime/mod_ids.h"
 #include "../runtime/mod_library.h"
@@ -76,6 +85,7 @@ void rt_mods_shutdown(void) {}
 
 // ---- stubs
 static char mods[1024], lang[16] = "en";
+static char settings_dir[1024];
 static ModLibView lib;
 static int offline;
 static uint64_t late_ms, first_look_ms;   // late:<ms>
@@ -178,6 +188,10 @@ void modlib_snapshot(ModLibView *v) {
     }
     plat_mutex_unlock(&lib_lock);
 }
+const char *mod_fetch_ex(const char *url, const char *path, uint64_t max, FetchProgress progress, void *ctx, FetchJob *job) {
+    (void)url, (void)path, (void)max, (void)progress, (void)ctx;
+    return "offline";
+}
 int modlib_requires(const char *id, char out[MODLIB_REQUIRES_CAP]) {   // <id>.requires in the mods folder
     char path[1200];
     snprintf(path, sizeof path, "%s/%s.requires", mods, id);
@@ -205,6 +219,8 @@ static int set_enabled(const char *id, int on) {
     plat_mutex_unlock(&lib_lock);
     return found;
 }
+static char full_at[65], stuck[65];   // full:<id>, stuck:<id>: this one can't be turned on, or off
+int modlib_set_enabled(const char *id, int on) { return strcmp(id, on ? full_at : stuck) && set_enabled(id, on); }
 int romfs_mods_priority(char (*ids)[65], int cap) {
     int n = 0;
     plat_mutex_lock(&lib_lock);
@@ -246,6 +262,7 @@ int builtin_mods_moved(const char *id) {
     snprintf(one, sizeof one, " %s ", id);
     return strstr(all, one) != NULL;
 }
+int builtin_mods_missing(void) { return getenv("OURS_MISSING") ? atoi(getenv("OURS_MISSING")) : 0; }
 int rt_target_lines_available(void) { return !no_hooks; }
 #ifndef XCX_NO_TEST_HOOKS
 int g_test_hooks = 1;
@@ -326,6 +343,7 @@ static void print_rows(void) {
         for (int b = 0; b < 14; b++)
             if (r->flags & 1u << b) snprintf(flags + strlen(flags), sizeof flags - strlen(flags), "%c", letters[b]);
         if (r->flags & CAT_F_UPDATE_PAGE) strcat(flags, "W");
+        if (r->flags & CAT_F_UPDATED) strcat(flags, "Y");
         char cats[200] = "";   // every category the row lists, primary first
         CatCategory cl[CAT_CATEGORY_COUNT];
         for (int c = 0, nc = cat_row_categories(r, cl); c < nc; c++)
@@ -474,6 +492,73 @@ static int run_one(char *a) {
         const uint64_t gen = cat_generation();
         if (!set_enabled(a + 7, atoi(c + 1)) || !next_set(gen)) return 1;
         settle();
+    } else if (!strncmp(a, "set:", 4)) {
+        char *c = strchr(a + 4, ':');
+        if (!c) return 2;
+        *c = 0;
+        const uint64_t gen = cat_generation();
+        const int r = cat_set_on(cat_find(a + 4), atoi(c + 1));
+        printf("set %d\n", r);
+        if (!r && !next_set(gen)) return 1;
+        settle();
+    } else if (!strncmp(a, "full:", 5)) {
+        snprintf(full_at, sizeof full_at, "%s", a + 5);
+    } else if (!strncmp(a, "stuck:", 6)) {
+        snprintf(stuck, sizeof stuck, "%s", a + 6);
+    } else if (!strcmp(a, "on")) {
+        plat_mutex_lock(&lib_lock);
+        printf("on");
+        for (int i = 0; i < lib.count; i++)
+            if (lib.rows[i].enabled) printf(" %s", lib.rows[i].id);
+        printf("\n");
+        plat_mutex_unlock(&lib_lock);
+    } else if (!strncmp(a, "install:", 8)) {
+        const uint64_t gen = cat_generation();
+        plat_mutex_lock(&lib_lock);
+        for (int i = 0; i < lib.count; i++) {
+            ModLibRow *r = &lib.rows[i];
+            if (!strcmp(r->id, a + 8)) r->installed = 1, memcpy(r->have_version, r->version, sizeof r->have_version);
+        }
+        lib.generation++;
+        plat_mutex_unlock(&lib_lock);
+        if (!next_set(gen)) return 1;
+        settle();
+    } else if (!strncmp(a, "update:", 7)) {
+        char *c = strchr(a + 7, ':'), path[1200], text[80];
+        if (!c) return 2;
+        *c = 0;
+        snprintf(path, sizeof path, "%s/%s/library.ini", mods, a + 7);
+        const int len = snprintf(text, sizeof text, "version=%s\n", c + 1);
+        if (!plat_file_write(path, text, (size_t)len)) return 1;
+        const uint64_t gen = cat_generation();
+        plat_mutex_lock(&lib_lock);
+        for (int i = 0; i < lib.count; i++)
+            if (!strcmp(lib.rows[i].id, a + 7)) snprintf(lib.rows[i].have_version, sizeof lib.rows[i].have_version, "%s", c + 1);
+        lib.generation++;
+        plat_mutex_unlock(&lib_lock);
+        if (!next_set(gen)) return 1;
+        settle();
+    } else if (!strncmp(a, "page:", 5)) {
+        const uint64_t gen = cat_generation();
+        cat_row_seen(cat_find(a + 5));
+        printf("page %d\n", cat_generation() != gen);
+    } else if (!strncmp(a, "saved:", 6)) {
+        char path[1200], line[80];
+        snprintf(path, sizeof path, "%s/mod-catalog-seen.txt", settings_dir);
+        snprintf(line, sizeof line, "\n%s\t", a + 6);
+        int there = 0;
+        for (int i = 0; i < 250 && !there; i++) {
+            uint64_t n = 0;
+            char *text = (char *)plat_file_read(path, &n);
+            there = text && strstr(text, line);   // plat_file_read ends it with a 0
+            free(text);
+            if (!there) plat_sleep_ms(20);
+        }
+        printf("saved %d\n", there);
+    } else if (!strcmp(a, "show")) {
+        cat_showing();
+    } else if (!strcmp(a, "quit")) {
+        cat_at_quit();
     } else if (!strncmp(a, "pageset:", 8)) {
         char *c = strchr(a + 8, ':'), *d = c ? strchr(c + 1, ':') : NULL;
         if (!d) return 2;
@@ -525,7 +610,11 @@ int main(int argc, char **argv) {
     snprintf(mods, sizeof mods, "%s", argv[1]);
     snprintf(lang, sizeof lang, "%s", argv[3]);
     mod_data_pages_root(mods);
+    snprintf(settings_dir, sizeof settings_dir, "%s", argv[2]);
     mod_settings_directory(argv[2]);
+    char seen[1100];   // the record of known mods, in the test's folder instead of beside the program
+    snprintf(seen, sizeof seen, "%s/mod-catalog-seen.txt", argv[2]);
+    cat_source_seen_file(seen);
     read_lib();
     for (int i = 4; i < argc; i++) {
         int r = run_one(argv[i]);

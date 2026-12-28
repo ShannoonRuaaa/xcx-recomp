@@ -8,6 +8,7 @@
 // library's picked mod.
 #define XCX_MOD_UI_TESTING
 #include "../runtime/ui/mods_page.cpp"
+bool catalog_launch_pad(float,bool) {return false;}   // the mod catalog's banner: tests/mod_catalog_grid_test.py
 #include <cstdlib>
 #include <cstddef>
 #include <cstdint>
@@ -24,6 +25,8 @@ static int test_write_ok = 1;   // what romfs_mods_move and romfs_mods_set answe
 extern "C" {
 __attribute__((weak)) void modlib_snapshot(ModLibView *v) { *v = test_view; }
 __attribute__((weak)) void modlib_refresh(void) {}
+__attribute__((weak)) int mod_in_play(const char *dir) { return strstr(dir, "live") != nullptr; }
+__attribute__((weak)) const char *romfs_mods_dir(void) { return "mods"; }
 // the test hooks are off here (XCX_NAV_TRACE's call sits behind TEST_HOOKS_ON())
 __attribute__((weak)) int g_test_hooks;
 __attribute__((weak)) int test_key_set(const char *) { return 0; }

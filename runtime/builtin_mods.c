@@ -60,7 +60,7 @@ typedef struct {
     int moved;
 } OurMod;
 #ifndef OUR_MODS   // tests/builtin_mods_check.c gives a list of its own
-#define OUR_MODS {"stack-size", 1}, {"target-lines", 1},
+#define OUR_MODS {"stack-size", 1}, {"target-lines", 1}, {"creator.hairstyles", 1},
 #endif
 static const OurMod our_mods[] = {OUR_MODS {0, 0}};
 
@@ -115,6 +115,16 @@ const char *builtin_mods_moved_at(int i) {
 int builtin_mods_waiting(const char *id) { return our_mod(id) && !builtin_mods_moved(id) && !shipped(id, NULL); }
 
 int builtin_mods_ships(const char *id) { return id && (shipped(id, NULL) || builtin_mods_moved(id)); }
+
+int builtin_mods_missing(void) {
+    const char *dir = romfs_mods_dir();
+    int n = 0;
+    for (const OurMod *m = our_mods; m->id; m++) {
+        char path[PATH_CAP];
+        n += builtin_mods_moved(m->id) && dir && pathf(path, "%s/%s/mod.json", dir, m->id) && plat_fs_kind(path) != PLAT_FS_FILE;
+    }
+    return n;
+}
 
 static int any_entry(const char *name, int kind, uint64_t size, void *ctx) {
     (void)kind, (void)size;
