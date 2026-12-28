@@ -75,9 +75,9 @@ int main(void) {
     char names[4][AUDIO_DEVICE_NAME_MAX];
     CHECK(audio_output_devices(names, 4) == 0, "no list while SDL audio is not up");
     audio_up = 1;
-    CHECK(audio_output_devices(names, 4) == 3, "empty, over-long and unnamed devices are left out");
-    CHECK(!strcmp(names[0], "Speakers") && !strcmp(names[1], "Headphones") && !strcmp(names[2], "Speakers"),
-          "the list keeps SDL's order and repeats");
+    CHECK(audio_output_devices(names, 4) == 2, "skip duplicate, empty, over-long and unnamed devices");
+    CHECK(!strcmp(names[0], "Speakers") && !strcmp(names[1], "Headphones"),
+          "the list keeps the first occurrence of each name");
     CHECK(audio_output_devices(names, 2) == 2 && !strcmp(names[1], "Headphones"), "the list stops at max");
 
     CHECK(!device_switch_needed(1, 0, 1), "the worker stays on the device it plays on");

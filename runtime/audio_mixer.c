@@ -187,7 +187,11 @@ int audio_output_devices(char (*names)[AUDIO_DEVICE_NAME_MAX], int max) {
     SDL_AudioDeviceID *ids = SDL_GetAudioPlaybackDevices(&n);
     for (int i = 0; ids && i < n && k < max; i++) {
         const char *name = SDL_GetAudioDeviceName(ids[i]);
-        if (name && *name && strlen(name) < AUDIO_DEVICE_NAME_MAX) snprintf(names[k++], AUDIO_DEVICE_NAME_MAX, "%s", name);
+        if (device_is_default(name) || strlen(name) >= AUDIO_DEVICE_NAME_MAX) continue;
+        // The setting identifies a device by name. Repeating one traps the menu on its first occurrence.
+        int j = 0;
+        while (j < k && strcmp(names[j], name)) j++;
+        if (j == k) snprintf(names[k++], AUDIO_DEVICE_NAME_MAX, "%s", name);
     }
     SDL_free(ids);
     return k;
@@ -209,6 +213,11 @@ static void output_open(Mixer *m, int rate) {
     if (!found) rt_log("audio: XCX_AUDIO_DEVICE '%s' is not connected: the system default plays", want);
     SDL_AudioSpec spec = {SDL_AUDIO_F32, 2, rate};
     m->stream = SDL_OpenAudioDeviceStream(id, &spec, sdl_pull, m);
+    if (!m->stream && id != SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK) {
+        rt_log("audio: cannot open '%s' (%s), trying the default output", want, SDL_GetError());
+        id = SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
+        m->stream = SDL_OpenAudioDeviceStream(id, &spec, sdl_pull, m);
+    }
     if (!m->stream) {
         rt_log("audio: no output device (%s): mixing without sound", SDL_GetError());
         return;
@@ -222,9 +231,10 @@ static void output_open(Mixer *m, int rate) {
     m->device_ok = 1;
     m->open_id = id;
     m->watch_ver = cfg_version();
-    if (!device_is_default(want)) output_worker_start(m);   // watches the chosen device from the start
     const char *name = SDL_GetAudioDeviceName(SDL_GetAudioStreamDevice(m->stream));
     rt_log("audio: SDL device '%s' opened, %d Hz stereo float, prefill %d ms", name ? name : "?", rate, m->prefill * 5);
+    // Hand off only after the last startup access to the stream.
+    if (!device_is_default(want)) output_worker_start(m);
 }
 
 // ---- switching the output device while the game plays (XCX_AUDIO_DEVICE is live)
@@ -245,12 +255,32 @@ static void output_switch(Mixer *m, SDL_AudioDeviceID id) {
         m->failed_id = id;   // not tried again until the setting or the device list leads elsewhere
         return;
     }
-    SDL_DestroyAudioStream(m->stream);   // closes the old device; returns once its callback has finished
+    // Keep the previous output available until the replacement starts. Only one callback may consume the ring.
+    if (!SDL_PauseAudioStreamDevice(m->stream)) {
+        SDL_DestroyAudioStream(s);
+        return;
+    }
+    // Wait out an in-flight pull without holding an SDL stream lock while starting a device.
+    if (!SDL_LockAudioStream(m->stream)) {
+        SDL_ResumeAudioStreamDevice(m->stream);
+        SDL_DestroyAudioStream(s);
+        return;
+    }
+    SDL_UnlockAudioStream(m->stream);
+    int ready = m->ready;
+    m->ready = 0;
+    if (!SDL_ResumeAudioStreamDevice(s)) {
+        rt_log("audio: starting the replacement failed (%s)", SDL_GetError());
+        m->ready = ready;
+        SDL_ResumeAudioStreamDevice(m->stream);
+        SDL_DestroyAudioStream(s);
+        m->failed_id = id;
+        return;
+    }
+    SDL_DestroyAudioStream(m->stream);
     m->stream = s;
     m->open_id = id;
     m->failed_id = 0;
-    m->ready = 0;   // no callback runs until the resume: prefill starts over, and the ring trims what piled up
-    if (!SDL_ResumeAudioStreamDevice(s)) rt_log("audio: starting the output failed (%s)", SDL_GetError());
     const char *name = SDL_GetAudioDeviceName(SDL_GetAudioStreamDevice(s));
     rt_log("audio: SDL device '%s' switched, %d Hz stereo float, prefill %d ms", name ? name : "?", m->rate,
            m->prefill * 5);
