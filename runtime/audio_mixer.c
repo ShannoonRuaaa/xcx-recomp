@@ -149,6 +149,40 @@ static void SDLCALL sdl_pull(void *user, SDL_AudioStream *stream, int additional
     }
 }
 
+// XCX_AUDIO_DEVICE: the playback device by the name SDL reports (SDL_GetAudioDeviceName), since SDL's device ids
+// change between runs. Unset, empty or "default": the system default, which SDL follows when the system changes it.
+// Ported from TotK Recomp's runtime/audio_mixer.c @ a08476d1.
+static int device_is_default(const char *want) { return !want || !*want || !strcmp(want, "default"); }
+
+// The device for `want`: the first playback device of that name, *found 1; else the system default, *found 0 for a name
+// SDL does not list (unplugged). The default asks SDL nothing.
+static SDL_AudioDeviceID device_pick(const char *want, int *found) {
+    *found = 1;
+    if (device_is_default(want)) return SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
+    int n = 0;
+    SDL_AudioDeviceID *ids = SDL_GetAudioPlaybackDevices(&n), id = 0;
+    for (int i = 0; ids && i < n && !id; i++) {
+        const char *name = SDL_GetAudioDeviceName(ids[i]);
+        if (name && !strcmp(name, want)) id = ids[i];
+    }
+    SDL_free(ids);
+    *found = id != 0;
+    return id ? id : SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
+}
+
+// The playback devices SDL lists now, by name, at most max; 0 while SDL audio is not up (XCX_AUDIO=none, no output).
+int audio_output_devices(char (*names)[AUDIO_DEVICE_NAME_MAX], int max) {
+    if (!SDL_WasInit(SDL_INIT_AUDIO)) return 0;
+    int n = 0, k = 0;
+    SDL_AudioDeviceID *ids = SDL_GetAudioPlaybackDevices(&n);
+    for (int i = 0; ids && i < n && k < max; i++) {
+        const char *name = SDL_GetAudioDeviceName(ids[i]);
+        if (name && *name && strlen(name) < AUDIO_DEVICE_NAME_MAX) snprintf(names[k++], AUDIO_DEVICE_NAME_MAX, "%s", name);
+    }
+    SDL_free(ids);
+    return k;
+}
+
 static void output_open(Mixer *m, int rate) {
     const char *mode = cfg_get("XCX_AUDIO");
     if ((mode && !strcmp(mode, "none")) || cfg_get("XCX_AUDIO_OFF")) {
@@ -159,8 +193,12 @@ static void output_open(Mixer *m, int rate) {
         rt_log("audio: SDL audio init failed (%s): mixing without sound", SDL_GetError());
         return;
     }
+    const char *want = cfg_get("XCX_AUDIO_DEVICE");
+    int found;
+    SDL_AudioDeviceID id = device_pick(want, &found);
+    if (!found) rt_log("audio: XCX_AUDIO_DEVICE '%s' is not connected: the system default plays", want);
     SDL_AudioSpec spec = {SDL_AUDIO_F32, 2, rate};
-    m->stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, sdl_pull, m);
+    m->stream = SDL_OpenAudioDeviceStream(id, &spec, sdl_pull, m);
     if (!m->stream) {
         rt_log("audio: no output device (%s): mixing without sound", SDL_GetError());
         return;

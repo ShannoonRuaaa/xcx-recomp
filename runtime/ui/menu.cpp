@@ -88,6 +88,9 @@ int rt_battle_music_available(void);
 extern int vk_mirror_on;   // vk_memory.c: pools used as buffers get a device-local mirror (discrete GPU, or XCX_MEMORY=mirror|verify)
 extern const char rt_game_name[];   // the game version shown, "2.0.0" (tools/build_game.py)
 extern const char rt_port_version[];
+// audren.h pulls in cpu.h through host.h: the one call the Sound tab needs from it, as declared there.
+enum { AUDIO_DEVICE_NAME_MAX = 256 };
+int audio_output_devices(char (*names)[AUDIO_DEVICE_NAME_MAX], int max);
 int rt_grass_available(void);
 int rt_objlod_available(void);
 int rt_objlod_status(float *now_m, float *max_m, float *busy_ms, float *budget_ms);
@@ -1189,13 +1192,41 @@ static void tab_game(float scale) {
     opt_end();
 }
 
-// Sound: the volume, the speaker setup (stereo or 5.1), the voices' language, when a fight changes the music and whether
-// Overdrive brings in its own theme.
+// The output device row: System default (XCX_AUDIO_DEVICE unset) and the playback devices SDL lists, by name. The list
+// is read again when the tab comes into view and once a second while it shows, so a device plugged in or out appears
+// without reopening the menu. A chosen device that is unplugged keeps its name as the value; the mixer plays on the
+// system default meanwhile (audio_mixer.c output_open). The row takes effect at the next start.
+enum { MAX_AUDIO_DEVICES = 16 };
+static char g_audio_names[MAX_AUDIO_DEVICES][AUDIO_DEVICE_NAME_MAX];
+static int g_audio_n;
+
+static void row_audio_device(void) {
+    static int last_frame = -2;
+    static double next_list;
+    int frame = ImGui::GetFrameCount();
+    double now = ImGui::GetTime();
+    if (frame != last_frame + 1 || now >= next_list) {
+        g_audio_n = audio_output_devices(g_audio_names, MAX_AUDIO_DEVICES);
+        next_list = now + 1.0;
+    }
+    last_frame = frame;
+    const char *vals[MAX_AUDIO_DEVICES + 1], *names[MAX_AUDIO_DEVICES + 1];
+    vals[0] = "";
+    names[0] = menu_text(UI_MENU_AUDIO_DEVICE_DEFAULT);
+    for (int i = 0; i < g_audio_n; i++) vals[i + 1] = names[i + 1] = g_audio_names[i];
+    int cur = strcmp(cfg_value("XCX_AUDIO_DEVICE"), "default") ? -1 : 0;   // "default" in xcx.ini is the first row
+    opt_choice_list("XCX_AUDIO_DEVICE", UI_MENU_AUDIO_DEVICE, vals, names, g_audio_n + 1, UI_MENU_AUDIO_DEVICE_DESC,
+                    cur);
+}
+
+// Sound: the volume, the speaker setup (stereo or 5.1), the output device, the voices' language, when a fight changes
+// the music and whether Overdrive brings in its own theme.
 static void tab_sound(float scale) {
     opt_begin("##sound", scale);
     opt_slider("XCX_VOLUME", UI_MENU_VOLUME, 0, 100, UI_MENU_VOLUME_DESC, 5, "%.0f %%");
     static const UiTextId speakers[] = {UI_MENU_SPEAKER_STEREO, UI_MENU_SPEAKER_51, UI_MENU_AUTO};
     opt_choice("XCX_SPEAKER_SETUP", UI_MENU_SPEAKER_SETUP, speakers, 3, UI_MENU_SPEAKER_SETUP_DESC);
+    row_audio_device();
     static const UiTextId voice[] = {UI_MENU_GAME_LANG_AUTO, UI_MENU_VOICE_JA, UI_MENU_VOICE_EN};
     opt_choice("XCX_VOICE_LANG", UI_MENU_VOICE_LANG, voice, 3, UI_MENU_VOICE_LANG_DESC);
     if (!rt_battle_music_available()) opt_disable_next(UI_MENU_NEEDS_GAME_200);

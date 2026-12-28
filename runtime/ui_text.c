@@ -536,6 +536,9 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                    "to a home theater system gets; for headphones and stereo speakers, keep Stereo. "
                                    "Automatic follows the system's speaker setup: 5.1 when it has six or more channels.",
     [UI_MENU_SPEAKER_STEREO] = "Stereo", [UI_MENU_SPEAKER_51] = "5.1",
+    [UI_MENU_AUDIO_DEVICE] = "Output device",
+    [UI_MENU_AUDIO_DEVICE_DESC] = "Where the sound plays. System default follows the system default device. A chosen device that is not connected falls back to the system default.",
+    [UI_MENU_AUDIO_DEVICE_DEFAULT] = "System default",
 
     [UI_MENU_MOTION] = "Motion controls", [UI_MENU_MOTION_DESC] = "Aiming with the controller's gyroscope.",
     [UI_MENU_RUMBLE_STRENGTH] = "Vibration strength",
@@ -1302,6 +1305,9 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     // No "5.1" in this text: the pane wraps after an ASCII period, and CJK text has no other break before it.
     [UI_MENU_SPEAKER_SETUP_DESC] = "游戏按多少个扬声器混音。六声道环绕声相当于主机连接家庭影院；使用耳机或立体声音箱时请保持立体声。自动：跟随系统的扬声器设置，六声道或更多时使用环绕声。",
     [UI_MENU_SPEAKER_STEREO] = "立体声", [UI_MENU_SPEAKER_51] = "5.1",
+    [UI_MENU_AUDIO_DEVICE] = "输出设备",
+    [UI_MENU_AUDIO_DEVICE_DESC] = "声音从哪个设备播放。系统默认跟随 Windows 的默认设备。所选设备被拔出时改用系统默认，设备重新连接后恢复。",
+    [UI_MENU_AUDIO_DEVICE_DEFAULT] = "系统默认",
     [UI_MENU_MOTION] = "体感控制",
     [UI_MENU_MOTION_DESC] = "用控制器的陀螺仪瞄准。",
     [UI_MENU_RUMBLE_STRENGTH] = "振动强度",

@@ -240,6 +240,10 @@
 # clearing an earlier override does not restore the previous saved bit. Takes effect when the game next applies its
 # options, as on loading a save. Game version 2.0.0 only.
 # voice_lang =
+# Output device (the Sound tab's row): the playback device by the name the system reports, or unset, empty or
+# "default" for the system default. A chosen device that is not connected plays on the system default. Takes
+# effect at the next start.
+# audio_device =
 # When a fight changes the music (the Sound tab's Battle music). original (default) is the game's own: every fight.
 # big_fights keeps the field's music playing through ordinary fights; Tyrants, bosses, scripted fights and enemies with a
 # track of their own keep theirs. Takes effect with the next fight. Game version 2.0.0 only.
