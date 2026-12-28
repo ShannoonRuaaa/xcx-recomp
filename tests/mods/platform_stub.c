@@ -7,6 +7,7 @@
 #include <unistd.h>
 #include <sys/syscall.h>
 #include <stdatomic.h>
+const char *cfg_get(const char *name) { return getenv(name); }
 int test_threads_created,test_threads_joined;
 atomic_int test_threads_finished;
 struct PlatThread { pthread_t thread; PlatThreadFn fn; void *arg; };

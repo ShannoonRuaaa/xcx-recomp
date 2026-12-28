@@ -1,5 +1,6 @@
 // Ordinary-game lifecycle adapter. Lua executes only on this dedicated host thread.
 #include "mods.h"
+#include "cfg.h"
 #include "mod_internal.h"
 #include "mod_game.h"
 #include "mod_menu.h"
@@ -54,8 +55,10 @@ void rt_mods_start(void) {
         if(s && (size_t)(s-settings)+14<sizeof settings)strcpy(s+1,"mod-settings");else settings[0]=0;
     }
     mod_ui_reset(settings);
-    char root[4096]; const char *configured=getenv("XCX_MOD_DIR");
-    if (configured) {
+    char root[4096];
+    // Script mods and file replacements must use the same configured folder.
+    const char *configured = cfg_get("XCX_MOD_DIR");
+    if (configured && *configured) {
 #ifdef _WIN32
         int absolute=(strlen(configured)>2 && configured[1]==':' && (configured[2]=='/' || configured[2]=='\\'));
 #else
