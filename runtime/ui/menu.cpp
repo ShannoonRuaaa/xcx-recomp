@@ -1451,7 +1451,7 @@ static bool ctl_back(void) {
 static int ctl_page_of(const char *key) {
     if (!strncmp(key, "BIND_", 5)) return strstr(key, "#2") ? CTL_PAD : CTL_KEYS;
     static const struct { const char *prefix; int page; } rows[] = {
-        {"XCX_GLYPH_", CTL_HOME}, {"XCX_PAD_LAYOUT", CTL_PAD}, {"XCX_MOTION", CTL_PAD}, {"XCX_RUMBLE_", CTL_PAD},
+        {"XCX_GLYPH_", CTL_HOME}, {"XCX_PAD_LAYOUT", CTL_PAD}, {"XCX_MOTION", CTL_PAD}, {"XCX_GYRO_", CTL_PAD}, {"##gyro_calib", CTL_PAD}, {"XCX_RUMBLE_", CTL_PAD},
         {"XCX_STICK_", CTL_PAD}, {"##stick_", CTL_PAD}, {"##binds_reset_pad", CTL_PAD}, {"XCX_MOUSE_SENS", CTL_KEYS},
         {"XCX_WALK_", CTL_KEYS}, {"XCX_KEY_LAYOUT", CTL_KEYS}, {"##binds_reset_keys", CTL_KEYS},
     };
