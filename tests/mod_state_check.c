@@ -136,6 +136,7 @@ void rt_fatal(const char *fmt, ...) {
 }
 void rt_mods_shutdown(void) {}   // the platform layer's exit path
 const char *cfg_get(const char *name) { return getenv(name); }
+int cfg_bool(const char *name) { (void)name; return 0; }   // platform/linux.c's CJK font lookup
 int fs_save_busy(void) { return busy; }
 const char *romfs_mods_dir(void) { return getenv("XCX_MOD_DIR"); }
 // runtime/mod_ids.c's profile (its records file) and bdat_merge.c's name hash
