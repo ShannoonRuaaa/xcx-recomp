@@ -52,6 +52,7 @@ void rt_fatal(const char *fmt, ...) {
 void rt_mods_shutdown(void) {}
 void mem_thaw(uint64_t a, uint64_t n) { (void)a; (void)n; }
 const char *cfg_get(const char *name) { (void)name; return NULL; }
+int cfg_bool(const char *name) { (void)name; return 0; }   // platform/linux.c's CJK font lookup; no fontconfig here
 const RtLoaded *ldr_module(int i) { (void)i; return NULL; }
 int ldr_count(void) { return 0; }
 const char *ldr_describe(uint64_t a, char *buf, int n) { (void)a; (void)n; return buf; }

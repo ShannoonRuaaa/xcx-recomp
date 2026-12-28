@@ -6,6 +6,7 @@
 #include "../runtime/mod_archive.h"
 #include "../runtime/platform/platform.h"
 
+int cfg_bool(const char *name) { (void)name; return 0; }   // platform/linux.c font lookup
 void rt_mods_shutdown(void) {}
 
 static int cancel_after;
