@@ -163,8 +163,8 @@ static void integrate(double R[3][3], const double gyro[3], const double acc[3],
 // progress is dropped, and the menu's calibrate entry does nothing. The saved keys stay untouched, so turning it
 // back on restores the last calibration.
 int motion_calibration_enabled(void) {
-    static int on = -1;
-    static unsigned seen;
+    static _Thread_local int on = -1;
+    static _Thread_local unsigned seen;
     unsigned v = cfg_version();
     if (on < 0 || v != seen) {
         seen = v;
@@ -176,8 +176,8 @@ int motion_calibration_enabled(void) {
 // The tracker's own switch (XCX_GYRO_AUTO_BIAS, live, default 0: subtracting a learned bias made aiming feel worse
 // in play, cause unknown). Off, nothing is learned or subtracted.
 int motion_auto_bias_enabled(void) {
-    static int on = -1;
-    static unsigned seen;
+    static _Thread_local int on = -1;
+    static _Thread_local unsigned seen;
     unsigned v = cfg_version();
     if (on < 0 || v != seen) {
         seen = v;
@@ -324,6 +324,7 @@ void motion_feed(MotionFusion *m, const double acc[3], const double gyro_raw[3],
     if (dt > 0.05) {   // a gap (no controller, sensors were off): no integration and no rest across it
         dt = 0.004;
         m->rest_s = 0;
+        if (!m->drift_settled) m->learn_s = 0;
         m->win_n = m->win_i = 0;
     }
     // Calibration: the player holds the controller still, so the raw gyro reads the bias. With the switch off an
@@ -449,6 +450,9 @@ void motion_bias_load(MotionFusion *m) {
 void motion_bias_reset(MotionFusion *m) {
     plat_mutex_lock(&m->lock);
     memset(m->gyro_bias, 0, sizeof m->gyro_bias);
+    // The new controller has its own orientation. Do not return the previous controller's samples.
+    m->restart = 1;
+    m->produced = m->last_ns = 0;
     // An attempt that was collecting belongs to the previous controller: its samples must not complete against this
     // one, and its name must not label a bias measured from another controller.
     m->calibrating = 0;
@@ -515,6 +519,7 @@ int probe_motion(void) {
     PROBE_CHECK(motion_calib_poll(m, t + 7000000000ull) == MOTION_CALIB_DONE,
                 "a timeout with a bias in effect keeps reporting it");
     motion_bias_reset(m);
+    PROBE_CHECK(!motion_read(m, out, 2, t + 4000000), "changing controllers clears old samples");
     PROBE_CHECK(motion_calib_poll(m, t + 7000000000ull) == MOTION_CALIB_NONE, "reset clears the outcome");
     motion_feed(m, acc, bias, t + 8000000000ull);
     PROBE_CHECK(motion_read(m, out, 2, t + 8000000000ull) >= 1 && fabs(out[0].gyro[2] - bias[2] / (2 * M_PI)) < 1e-5,
@@ -536,6 +541,8 @@ int probe_motion(void) {
     motion_feed(d, acc, residual, dt_ns + 4000000);
     PROBE_CHECK(motion_read(d, out, 2, dt_ns + 4000000) >= 1 && fabs(out[0].gyro[0] - residual[0] / (2 * M_PI)) < 1e-5,
                 "turning the tracker off stops the subtraction");
+    free(m);
+    free(d);
     #undef PROBE_CHECK
     if (fails) rt_log("motion probe: %d failures", fails);
     else rt_log("motion probe: ok");
