@@ -13,10 +13,12 @@
 // game's own (word), its numbers in the game's numeral font. Gear in focus has a card at the panel's right, a small
 // form of the game's own item details: kind, name, rarity, level, Attack or Defense, and its battle traits with their
 // tier and what each gives. The numerals, the icons and the frame's pieces are loaded once Battle spoils is
-// Streamlined (ui/game_font.cpp, ui/ui_pieces.cpp): at Original nothing is read or loaded here. An overlay because,
+// Streamlined (ui/game_font.cpp, ui/ui_pieces.cpp), the numerals also once a mod that draws a box is on: with neither
+// nothing is read or loaded here. An overlay because,
 // with the window gone, the game has no screen of its own that lists what a fight gave.
 #include "ui/spoils_panel.h"
 #include "ui/menu.h"
+#include "mod_draw.h"
 #include "ui/game_font.h"
 #include "ui/ui_pieces.h"
 #include "imgui_internal.h"
@@ -38,8 +40,10 @@ void gfx_fit_rect(int cw, int ch, int dw, int dh, int out[4]);
 static uint32_t g_font_gen;   // rt_spoils_list_glyphs as of the atlas
 static ImFont *g_numerals;    // the game's numeral font in the atlas, NULL when it couldn't be read
 
-// The game's numerals and icons are read once Battle spoils is Streamlined: at Original nothing is read or loaded.
-static bool g_font_on, g_icons;   // the atlas has the numerals; the icon sheet is up
+// The game's numerals and icons are read once Battle spoils is Streamlined, the numerals also for a mod that draws a box: with neither
+// nothing is read or loaded.
+static bool g_font_on, g_icons;   // the atlas was made for the panel; the icon sheet is up
+static bool g_numerals_asked;     // the atlas was made with the numerals, if they can be read
 static VkPhysicalDevice g_phys;
 static VkDevice g_dev;
 static VkQueue g_queue;
@@ -48,7 +52,7 @@ static VkFormat g_format;
 static void assets_up(void);
 
 bool spoils_panel_font_old(void) {
-    return g_font_gen != rt_spoils_list_glyphs(NULL) || (rt_battle_spoils_on() && (!g_font_on || (g_dev && !g_icons)));
+    return g_font_gen != rt_spoils_list_glyphs(NULL) || (mod_draw_boxes() && !g_numerals_asked) || (rt_battle_spoils_on() && (!g_font_on || (g_dev && !g_icons)));
 }
 bool spoils_panel_live(void) { return rt_spoils_list_live(); }
 
@@ -58,13 +62,16 @@ static void names_font(ImFontAtlas *fa, float px, const void *latin, int latin_s
 void spoils_panel_font(ImFontAtlas *fa, float px, const void *latin, int latin_size, const ImWchar *ranges) {
     names_font(fa, px, latin, latin_size);
     g_font_on = rt_battle_spoils_on();
-    g_numerals = g_font_on ? game_font_add(fa, px, latin, latin_size, ranges) : NULL;
+    g_numerals_asked = g_font_on || mod_draw_boxes();
+    g_numerals = g_numerals_asked ? game_font_add(fa, px, latin, latin_size, ranges) : NULL;
     if (g_numerals) {
         fa->Build();
         game_font_bake(fa);   // the game's glyphs into the alpha pixels before the upload converts them
     }
     if (g_font_on && g_dev && !g_icons) assets_up();
 }
+
+ImFont *spoils_panel_numerals(void) { return g_numerals; }
 
 static void spoils_frame_register(void);
 

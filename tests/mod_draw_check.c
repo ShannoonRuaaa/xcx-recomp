@@ -49,6 +49,13 @@ int mod_wasm_shown(const char *id, uint32_t *version, uint8_t bytes[WASM_MOD_STA
     return *version = shown_v, bytes[0] = (uint8_t)shown_v, *n = 1, 1;
 }
 
+// The player's target: the enemy (its address here is its family), looked up how often.
+static uint64_t foe;
+static int looks, unread;
+uint64_t battle_actor_leader(void) { return 1; }
+int battle_actor_target(uint64_t act, uint64_t *out) { looks++; return act == 1 && !(unread & 1) && (*out = foe, 1); }
+int battle_actor_family(uint64_t act, uint32_t *out) { return act && !(unread & 2) && (*out = (uint32_t)act, 1); }
+
 // The files, as the platform reads them.
 static int files_read;
 uint8_t *plat_file_read(const char *path, uint64_t *size) {
@@ -172,6 +179,20 @@ int main(int argc, char **argv) {
     no_box = 0, said[0] = 0, pages_v++, mod_draw_wants();
     int i0 = 0, i2 = 2;
     WANT(!strcmp(mod_draw_text("label", &i0), "a's label") && !strcmp(mod_draw_text("label", &i2), "b's label") && !mod_draw_text("x", &i0), "texts");
+    // the target's family, looked up every 100 ms for all the boxes together
+    foe = 600, looks = 0;
+    WANT(frame(0, 1000) && frame(2, 1000) && fake['a'].feed.target == 600 && fake['b'].feed.target == 600 && looks == 1, "a target: %u, %d looks", fake['a'].feed.target, looks);
+    foe = 700;
+    WANT(frame(0, 1099) && fake['a'].feed.target == 600 && looks == 1 && frame(0, 1100) && fake['a'].feed.target == 700 && looks == 2, "another target");
+    foe = 0;
+    WANT(frame(0, 1200) && !fake['a'].feed.target, "no target");
+    foe = 700, frame(0, 1300), unread = 1;
+    WANT(frame(0, 1400) && !fake['a'].feed.target, "it can't be read");
+    unread = 0, frame(0, 1500), unread = 2;
+    WANT(frame(0, 1600) && !fake['a'].feed.target, "its family can't be read");
+    unread = 0, looks = 0;
+    for (uint64_t ms = 2000; ms < 2100; ms++) mod_draw_frame(1, ms, &b, &s, &n);
+    WANT(!looks, "looked up for a mod that is not asked");
     // a load: the stopped one starts again, the others go on as they are
     loads++;
     WANT(mod_draw_wants() && fake['l'].starts == 2 && fake['a'].starts == 1 && !frame(1, 13) && heard("loops: stopped"), "a load");

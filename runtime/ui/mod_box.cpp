@@ -1,5 +1,6 @@
 // Draws a mod's box (mod_box.h). Every number and text here comes from the mod: wasm_draw_shape() says first whether it can be drawn.
 #include "mod_box.h"
+#include "imgui_internal.h"
 #include <string.h>
 #include <math.h>
 
@@ -61,8 +62,18 @@ static void draw_text(ImDrawList *dl, const WasmShape &s, const char *str, ImVec
     }
 }
 
+// The numerals' font has Latin and Cyrillic letters too (game_font_add), but not every character a mod's words may have.
+static bool has_all(ImFont *f, const char *s) {
+    while (*s) {
+        unsigned c;
+        s += ImTextCharFromUtf8(&c, s, NULL);
+        if (c > IM_UNICODE_CODEPOINT_MAX || !f->FindGlyphNoFallback((ImWchar)c)) return false;
+    }
+    return true;
+}
+
 void mod_box_draw(ImDrawList *dl, const WasmBox *box, const WasmShape *shapes, int n, float right, float top, float u, ImFont *font,
-                  uint64_t now_ms, WasmDrawName name, ModBoxLeftOut left_out, int mod) {
+                  ImFont *numerals, uint64_t now_ms, WasmDrawName name, ModBoxLeftOut left_out, int mod) {
     if (const char *why = wasm_draw_box(box)) {
         left_out(mod, why);
         return;
@@ -96,7 +107,9 @@ void mod_box_draw(ImDrawList *dl, const WasmBox *box, const WasmShape *shapes, i
             if (m > 1 && s.line & 255 && v[8] > 0) dl->AddPolyline(q, m, color_of(s.line), s.style & WASM_QUAD_OPEN ? 0 : ImDrawFlags_Closed, v[8] * u);
             break;
         }
-        case WASM_SHAPE_TEXT: draw_text(dl, s, str, p0, u, font); break;
+        case WASM_SHAPE_TEXT:
+            draw_text(dl, s, str, p0, u, s.style & WASM_TEXT_NUMERALS && numerals && has_all(numerals, str) ? numerals : font);
+            break;
         case WASM_SHAPE_BAR: {
             const float y1 = top + (v[1] + v[3]) * u, x1 = X + (v[0] + v[2]) * u;
             dl->AddRectFilled(p0, ImVec2(x1, y1), IM_COL32(60, 66, 80, 200));

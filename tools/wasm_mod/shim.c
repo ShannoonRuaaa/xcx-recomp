@@ -142,6 +142,7 @@ void w2c_host_show(H, u32 p, u32 n) {
     ask(S, WASM_ASK_SHOW, p, n, 0, 0, 0);
 }
 u32 w2c_host_now(H) { return only(S, WASM_MOD_DRAWS), cost(S, 0), S->ms; }
+u32 w2c_host_target(H) { return only(S, WASM_MOD_DRAWS), cost(S, 0), S->feed->target; }
 u32 w2c_host_state(H, u32 p, u32 cap) {   // the bytes written: never more than cap
     only(S, WASM_MOD_DRAWS), cost(S, S->len);
     const uint32_t n = S->len < cap ? S->len : cap;

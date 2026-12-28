@@ -1,4 +1,4 @@
-// The game's own numeral font and item icon sheet for our overlays (game_font.h), used by the Battle spoils panel.
+// The game's own numeral font and item icon sheet for our overlays (game_font.h), used by the Battle spoils panel and, the numerals, by mods' boxes.
 // Both files are read from the player's game at run time; the port carries none of their content.
 //
 // numeric.wifnt ('LAFT'): a header, a hash table from codepoint to glyph, a glyph table of (codepoint u16, left u8,

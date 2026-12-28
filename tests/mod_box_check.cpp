@@ -7,13 +7,14 @@ static int fails;
 #define WANT(ok, ...) do { if (!(ok)) fails++, printf("line %d: ", __LINE__), printf(__VA_ARGS__), puts(""); } while (0)
 static int left[2];
 static void left_out(int mod, const char *why) { (void)why, left[mod]++; }
+static ImFont *numerals;
 static const char *name(const char *n, void *mod) { return *(const int *)mod == 1 && !strcmp(n, "label") ? "ab" : NULL; }
 
 // The box at the top right of a 1280 x 720 picture: how many corners it added, and the last clip they are cut to.
 static int draw(const WasmBox &b, const WasmShape *s, int n, ImVec4 *clip = nullptr) {
     ImDrawList *dl = ImGui::GetForegroundDrawList();
     const int before = dl->VtxBuffer.Size;
-    mod_box_draw(dl, &b, s, n, 1240, 302, 1, ImGui::GetFont(), 1000, name, left_out, 1);
+    mod_box_draw(dl, &b, s, n, 1240, 302, 1, ImGui::GetFont(), numerals, 1000, name, left_out, 1);
     for (const ImDrawCmd &c : dl->CmdBuffer)
         if (clip && c.ElemCount) *clip = c.ClipRect;
     return dl->VtxBuffer.Size - before;
@@ -30,6 +31,12 @@ int main() {
     ImGui::CreateContext();
     ImGuiIO &io = ImGui::GetIO();
     io.DisplaySize = ImVec2(1280, 720), io.IniFilename = nullptr;
+    // a second font with digits alone, as wide again: what is drawn in it shows by its size (the game's has Latin and Cyrillic beside them)
+    io.Fonts->AddFontDefault();
+    static const ImWchar digits[] = {'0', '9', 0};
+    ImFontConfig fc;
+    fc.SizePixels = 13, fc.GlyphRanges = digits, fc.GlyphMinAdvanceX = 14;
+    numerals = io.Fonts->AddFontDefault(&fc);
     unsigned char *px;
     int w, h;
     io.Fonts->GetTexDataAsRGBA32(&px, &w, &h);
@@ -55,6 +62,22 @@ int main() {
     WasmShape two[2] = {text("ab", NAN, 2, 0), text("ab", 2, 2, 0)};
     WANT(draw(tall, two, 2) == 8 && left[1] == 1 && !left[0], "one bad shape of two");
     WANT(!draw({0, 4000, 10}, two, 2) && left[1] == 2, "a box too large");
+    // the number font, for a text it has every character of
+    const auto wide = [&](const char *t, uint32_t style) {
+        WasmShape k = text(t, 2, 2, 0);
+        k.style = style;
+        const int from = ImGui::GetForegroundDrawList()->VtxBuffer.Size, c = draw({0, 300, 120}, &k, 1);
+        float l = 1e9f, r = 0;
+        for (int i = from; i < from + c; i++) l = fminf(l, dl->VtxBuffer[i].pos.x), r = fmaxf(r, dl->VtxBuffer[i].pos.x);
+        return c ? r - l : 0;
+    };
+    const float plain = wide("111", 0);
+    WANT(wide("111", WASM_TEXT_NUMERALS) > plain + 10, "a number in the number font: %g, %g without", wide("111", WASM_TEXT_NUMERALS), plain);
+    WANT(wide("1 1", WASM_TEXT_NUMERALS) == wide("1 1", 0) && wide("1x1", WASM_TEXT_NUMERALS) == wide("1x1", 0), "a character it does not have");
+    ImFont *const had = numerals;
+    numerals = nullptr;
+    WANT(wide("111", WASM_TEXT_NUMERALS) == plain, "without a number font");
+    numerals = had;
     // the panels
     WasmShape panel = {};
     panel.what = WASM_SHAPE_PANEL, panel.v[2] = 40, panel.v[3] = 20, panel.v[4] = 6, panel.style = WASM_PANEL_DARK;

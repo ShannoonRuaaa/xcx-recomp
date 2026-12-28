@@ -52,6 +52,8 @@ MOD_IMPORT(action_toast) uint32_t action_toast_n(const char *s, uint32_t len);
 static inline uint32_t action_toast(const char *s) { return action_toast_n(s, mod_length(s)); }
 // draw: ms, the clock draw(ms) runs on; compare by subtracting: it wraps
 MOD_IMPORT(now) uint32_t now(void);
+// draw: the family of the enemy the player has targeted, the number EVENT_FAMILY and event.family give; 0 for none, or one the game counts under no family
+MOD_IMPORT(target) uint32_t target(void);
 // draw: once: the size of the mod's box, at most 320 x 180
 MOD_IMPORT(box) void box(uint32_t anchor, float w, float h);
 // draw: a slanted readout as the game's HUD has; slant: how far its top leans to the right, in pixels, at most w
@@ -75,5 +77,5 @@ enum { UNDER_MINIMAP = 0 };
 enum { PANEL_DARK = 0, PANEL_STARS = 1 };
 // quad's flags: the outline is a line through the points, not closed
 enum { OPEN = 1 };
-// text's flags: x is the middle or the right end, y the middle
-enum { CENTER = 1, RIGHT = 2, MIDDLE = 4 };
+// text's flags: x is the middle or the right end, y the middle; the font of the game's own numbers
+enum { CENTER = 1, RIGHT = 2, MIDDLE = 4, NUMERALS = 8 };

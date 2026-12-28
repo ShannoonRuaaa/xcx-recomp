@@ -77,7 +77,7 @@ class Shape(ctypes.Structure):
 
 
 class Feed(ctypes.Structure):
-    _fields_ = [('nvalues', U), ('nsettings', U), ('value_names', ctypes.c_char_p), ('values', ptr(U)), ('setting_names', ctypes.c_char_p), ('settings', ptr(U))]
+    _fields_ = [('nvalues', U), ('nsettings', U), ('target', U), ('value_names', ctypes.c_char_p), ('values', ptr(U)), ('setting_names', ctypes.c_char_p), ('settings', ptr(U))]
 
 
 class Api(ctypes.Structure):
@@ -504,7 +504,7 @@ class Build(unittest.TestCase):
             out[0] = answer
             return says
         self.host = ANSWER(host)   # kept: the library has only its address
-        self.assertEqual((api.abi, api.size), (2, ctypes.sizeof(Api)))
+        self.assertEqual((api.abi, api.size), (3, ctypes.sizeof(Api)))
         api.host(self.host, 77)
         return api
 
@@ -676,7 +676,7 @@ class Build(unittest.TestCase):
         return b''.join(b''.join(f32(x) if isinstance(x, float) else x if isinstance(x, bytes) else i32(x) for x in args) + b'\x10' + leb(self.CALLS[name]) for name, *args in calls)
 
     def one(self, api, ms=5, state=b'', steps=10000, values=(7,), settings=(3,)):
-        feed = Feed(len(values), len(settings), b'chain'.ljust(48, b'\0'), (U * 1)(*values), b'big'.ljust(65, b'\0'), (U * 1)(*settings))
+        feed = Feed(len(values), len(settings), 600, b'chain'.ljust(48, b'\0'), (U * 1)(*values), b'big'.ljust(65, b'\0'), (U * 1)(*settings))
         stay, box, shapes = ctypes.c_int(9), ptr(Box)(), ptr(Shape)()
         code = api.draw(ms, feed, state, len(state), steps, stay)
         n = api.shapes(box, shapes)
@@ -686,8 +686,8 @@ class Build(unittest.TestCase):
         code = self.shape_calls(
             ('box', 0, 112.0, 30.5), ('panel', 1, 1.0, 2.0, 3.0, 4.0, 5.0), ('quad', *map(float, range(8)), 0x11, 0x22, 1.5, 1),
             ('text', 5, 3, 1.0, 2.0, 13.0, 0.5, 0x33, 6), ('bar', 1.0, 2.0, 3.0, 4.0, 0.25, 0x44))
-        # one more panel, its style each time what is read: a value, a setting, the clock, the state's bytes with their number, a name that is not there
-        read = [self.shape_calls(('value', 0, 5)), self.shape_calls(('setting', 8, 3)), self.shape_calls(('now',)), self.shape_calls(('state', 100, 4)),
+        # one more panel, its style each time what is read: a value, a setting, the clock, the player's target, the state's bytes with their number, a name that is not there
+        read = [self.shape_calls(('value', 0, 5)), self.shape_calls(('setting', 8, 3)), self.shape_calls(('now',)), self.shape_calls(('target',)), self.shape_calls(('state', 100, 4)),
                 i32(100) + b'\x2d\0\0', self.shape_calls(('value', 5, 3))]
         code += b''.join(self.shape_calls(('panel', x, 0.0, 0.0, 0.0, 0.0, 0.0)) for x in read)
         api = self.load(module(imports=self.EVERY, after=self.HELLO, draw=code + b'\x20\0'))   # stays while ms is not 0
@@ -698,10 +698,10 @@ class Build(unittest.TestCase):
         self.assertEqual([(s.what, s.style, s.color, s.line, list(s.v), bytes(s.text[:s.len])) for s in shapes[:4]], [
             (0, 1, 0, 0, [1, 2, 3, 4, 5, 0, 0, 0, 0], b''), (1, 1, 0x11, 0x22, [*range(8), 1.5], b''), (2, 6, 0x33, 0, [1, 2, 13, 0.5, 0, 0, 0, 0, 0], b'{a}'),
             (3, 0, 0x44, 0, [1, 2, 3, 4, 0.25, 0, 0, 0, 0], b'')])
-        self.assertEqual([s.style for s in shapes[4:]], [7, 3, 5, 4, ord('a'), 0])
+        self.assertEqual([s.style for s in shapes[4:]], [7, 3, 5, 600, 4, ord('a'), 0])
         self.assertEqual(api.missed(), b'{a}')
         self.assertEqual(self.one(api, ms=0, state=b'z')[:2], (OK, 0))
-        self.assertEqual([s.style for s in self.one(api, state=b'z')[3][4:]], [7, 3, 5, 1, ord('z'), 0])
+        self.assertEqual([s.style for s in self.one(api, state=b'z')[3][4:]], [7, 3, 5, 600, 1, ord('z'), 0])
         self.assertEqual(self.asked, [])   # the game is not asked in the middle of a frame
 
     def test_what_stops_a_draw(self):
@@ -721,8 +721,8 @@ class Build(unittest.TestCase):
         return api
 
     def test_what_only_a_draw_may_ask(self):
-        for call in (('box', 0, 1.0, 1.0), ('panel', 0, 0.0, 0.0, 0.0, 0.0, 0.0), ('now',), ('state', 0, 1)):
-            api = self.load(module(self.shape_calls(call) + b'\x1a' * (call[0] in ('now', 'state')), imports=self.EVERY))
+        for call in (('box', 0, 1.0, 1.0), ('panel', 0, 0.0, 0.0, 0.0, 0.0, 0.0), ('now',), ('target',), ('state', 0, 1)):
+            api = self.load(module(self.shape_calls(call) + b'\x1a' * (call[0] in ('now', 'target', 'state')), imports=self.EVERY))
             self.assertEqual((api.start(1000), api.call(0, None, 1000)), (OK, WRONG_PLACE), call)
         api = self.load(module(self.shape_calls(('show', 0, 5)), imports=self.EVERY, after=self.HELLO))
         self.assertEqual((api.start(1000), api.call(0, None, 1000), self.asked), (OK, OK, [(77, SHOW, b'chain', 0, 0, 0)]))

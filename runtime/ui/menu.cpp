@@ -4522,7 +4522,7 @@ static void mod_boxes_draw(const MenuTarget *t) {
         if (!mod_draw_frame(i, now_ms, &b, &s, &n)) continue;
         const float at = top;
         if (wasm_draw_box(b) || mod_draw_place(&top, b->h))   // a box the game doesn't allow takes no room: mod_box_draw says why
-            mod_box_draw(dl, b, s, n, right, y0 + at * u, u, ImGui::GetFont(), now_ms, mod_draw_text, mod_draw_left_out, i);
+            mod_box_draw(dl, b, s, n, right, y0 + at * u, u, ImGui::GetFont(), spoils_panel_numerals(), now_ms, mod_draw_text, mod_draw_left_out, i);
         else
             mod_draw_left_out(i, "all of it: no room left under the mini-map and the other boxes");
     }

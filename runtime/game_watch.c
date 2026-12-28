@@ -2,7 +2,7 @@
 // each defeated enemy, told as the mods' events (mod_events.h).
 //
 // Three entry hooks of its own (recomp/field.py), on the game thread:
-// - main+0x1d45f0, the game counting a defeat toward the enemy's family for its achievements (x0 = the enemy; its u16 at
+// - main+0x1d45f0, the game counting a defeat toward the enemy's family for its achievements (x0 = the enemy's battle part, *(actor+0x200); its u16 at
 //   +0x3d66 is the family's play statistic id, 512..705: all suids share one). It runs just before the defeat report
 //   (main+0x17dad0, game_field.c rt_field_defeat), which takes the family for enemy.defeated.
 // - main+0x12f960 and main+0x130340, the game's two map jumps (x0 = the request): every door, story or mission warp and

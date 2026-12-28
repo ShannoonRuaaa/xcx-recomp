@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 
-enum { WASM_MOD_ABI = 2, WASM_MOD_TEXT = 64, WASM_MOD_STATE = 256, WASM_MOD_SHAPES = 64 };
+enum { WASM_MOD_ABI = 3, WASM_MOD_TEXT = 64, WASM_MOD_STATE = 256, WASM_MOD_SHAPES = 64 };
 
 // Why a call did not return on its own. Below 100: wasm2c's own traps (out of bounds, deep recursion, division...).
 enum { WASM_MOD_OK = 0, WASM_MOD_OUT_OF_STEPS = 100, WASM_MOD_BAD_POINTER, WASM_MOD_NO_STACK, WASM_MOD_NOT_LIVE,
@@ -22,7 +22,8 @@ enum { WASM_ANCHOR_MINIMAP };   // under the mini-map, right aligned
 enum { WASM_SHAPE_PANEL, WASM_SHAPE_QUAD, WASM_SHAPE_TEXT, WASM_SHAPE_BAR, WASM_SHAPE_KINDS };
 enum { WASM_PANEL_DARK, WASM_PANEL_STARS, WASM_PANELS };   // a slanted HUD readout; the top item rarity's starfield
 enum { WASM_QUAD_OPEN = 1 };                               // the outline is a line through the four points, not closed
-enum { WASM_TEXT_CENTER = 1, WASM_TEXT_RIGHT = 2, WASM_TEXT_MIDDLE = 4 /* y is its middle */, WASM_TEXT_STYLES = 8 };
+enum { WASM_TEXT_CENTER = 1, WASM_TEXT_RIGHT = 2, WASM_TEXT_MIDDLE = 4 /* y is its middle */,
+       WASM_TEXT_NUMERALS = 8 /* the font of the game's own numbers */, WASM_TEXT_STYLES = 16 };
 typedef struct WasmShape {
     uint32_t what, style;   // the panel's, or a quad's or a text's flags
     uint32_t color, line;   // 0xRRGGBBAA: the fill, a quad's outline
@@ -32,9 +33,10 @@ typedef struct WasmShape {
     char text[WASM_MOD_TEXT];
 } WasmShape;
 
-// What a draw may read by name (mod_draw.c): copies the game made, good until the next feed.
+// What a draw may read (mod_draw.c), values and settings by name: copies the game made, good until the next feed.
 typedef struct WasmModFeed {
     uint32_t nvalues, nsettings;
+    uint32_t target;   // the family of the enemy the player has targeted, 0 none
     const char (*value_names)[48];
     const uint32_t *values;
     const char (*setting_names)[65];

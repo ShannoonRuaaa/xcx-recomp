@@ -1,0 +1,50 @@
+{
+  "id": "same-kind",
+  "name": "Same Kind",
+  "version": "1.0.0",
+  "card": {
+    "author": "TechnoOerba"
+  },
+  "scope": "save",
+  "coop": "local",
+  "requires": [
+    "mod-rules",
+    "wasm-draw"
+  ],
+  "draw": "main.wasm",
+  "logic": {
+    "values": {
+      "family": {},
+      "row": {}
+    },
+    "texts": {
+      "label": {
+        "en": "In a row",
+        "fr": "D'affilée"
+      }
+    },
+    "rules": [
+      {
+        "on": "enemy.defeated",
+        "if": [
+          "row > 0",
+          "event.family != 0",
+          "event.family == family"
+        ],
+        "do": [
+          "add row 1"
+        ],
+        "else": [
+          "set family event.family",
+          "set row 1"
+        ]
+      },
+      {
+        "on": "party.wiped",
+        "do": [
+          "set row 0"
+        ]
+      }
+    ]
+  }
+}

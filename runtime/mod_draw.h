@@ -1,5 +1,5 @@
 // Mods that draw (runtime/mod_draw.c). A mod whose mod.json has "draw": "main.wasm" (and "requires": ["wasm-draw"]) has a
-// box on the field: every frame it is up, the game copies the mod's rules values and settings, calls the module's draw(ms)
+// box on the field: every frame it is up, the game copies the mod's rules values, its settings and the player's target, calls the module's draw(ms)
 // and draws the shapes it gave (wasm_draw.h checks them, ui/mod_box.cpp draws them). The rules count, the module only looks.
 //
 // All of it is for the overlay's thread alone, but for mod_draw_boxes.

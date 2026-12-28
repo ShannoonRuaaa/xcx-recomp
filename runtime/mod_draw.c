@@ -3,6 +3,7 @@
 // The values. The rules run on the game's threads and this on the overlay's. Read one by one, two values could be from both sides
 // of a defeat, so a draw sees a copy of all of them made in one go (mod_rules_values).
 #include "mod_draw.h"
+#include "battle_actors.h"
 #include "host.h"
 #include "mod_data_pages.h"
 #include "mod_events.h"
@@ -215,10 +216,22 @@ static void miss(DrawMod *m, const char *name) {
     rt_log("mod draw: %s: it asks for \"%s\", which its mod.json does not have: 0", m->id, name);
 }
 
+// The family of the enemy the player has targeted. A few reads of the game's memory, so not every frame, and only while a box is asked for.
+static uint32_t target_family(uint64_t now_ms) {
+    enum { LOOK_MS = 100 };
+    static uint64_t looked;
+    static uint32_t family;
+    if (looked && now_ms - looked < LOOK_MS) return family;
+    looked = now_ms;
+    uint64_t foe = 0;
+    if (!battle_actor_target(battle_actor_leader(), &foe) || !battle_actor_family(foe, &family)) family = 0;
+    return family;
+}
+
 int mod_draw_frame(int i, uint64_t now_ms, const WasmBox **box, const WasmShape **shapes, int *n) {
     DrawMod *m = &mods[i];
     if (!due(m)) return 0;
-    const WasmModFeed feed = {.nvalues = m->nvals > 0 ? (uint32_t)m->nvals : 0, .nsettings = (uint32_t)m->nsets, .values = m->vals.v, .settings = m->set,
+    const WasmModFeed feed = {.nvalues = m->nvals > 0 ? (uint32_t)m->nvals : 0, .nsettings = (uint32_t)m->nsets, .values = m->vals.v, .settings = m->set, .target = target_family(now_ms),
                               .value_names = (const char (*)[48])m->vals.name, .setting_names = (const char (*)[65])m->set_name};
     int stay = 0;
     const int code = m->api->draw((uint32_t)now_ms, &feed, m->shown, m->nshown, STEPS, &stay);

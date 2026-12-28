@@ -24,6 +24,8 @@ int battle_actor_aim(uint64_t act, uint32_t *out);   // the part of its target i
 int battle_actor_dist(uint64_t a, uint64_t b, float *out);   // between their feet, heights left out, m
 int battle_actor_yaw(uint64_t a, uint64_t b, float *out);    // the way from a to b, degrees: 0 is +z, 90 is +x
 int battle_actor_row(uint64_t act, uint32_t *out);   // an enemy's CHR_EnList row (a party member's DEF_PcList row)
+// The family the game counts an enemy's defeat under, as enemy.defeated names it (mod_events.h): 0 none, or no enemy.
+int battle_actor_family(uint64_t act, uint32_t *out);
 // How far an art of the character's palette is charged: 0 recharging, 1 ready, 2 and 3 its further cooldowns. 0 and out
 // untouched also when the art is not on the palette.
 int battle_actor_art(uint64_t act, uint32_t art, uint32_t *out);

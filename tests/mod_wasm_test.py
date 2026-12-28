@@ -85,6 +85,7 @@ class ModWasm(unittest.TestCase):
                     'show': pool.submit(built, 'show', (), HERE / 'show.c'),
                     'show-stops': pool.submit(built, 'show-stops', ('-DSTOPS',), HERE / 'show.c'),
                     'counter': pool.submit(built, 'counter', (), ROOT / 'examples' / 'mods' / 'draw-counter' / 'main.c'),
+                    'same-kind': pool.submit(built, 'same-kind', (), ROOT / 'examples' / 'mods' / 'same-kind' / 'main.c'),
                     'tally': pool.submit(built, 'tally', (), ROOT / 'examples' / 'mods' / 'tally-c' / 'main.c')}
             made |= {f'bad{k}': pool.submit(built, f'bad{k}', (f'-DBAD={k}',)) for k in range(7)}
             host.result()
@@ -177,17 +178,28 @@ class ModWasm(unittest.TestCase):
         return lib.wasm_mod_api().contents
 
     @staticmethod
-    def draw(api, state=b'', name=b'defeated', value=0):
-        feed = L.Feed(1, 0, name.ljust(48, b'\0'), (L.U * 1)(value), None, None)
+    def draw(api, state=b'', target=0, **values):
+        names, n = b''.join(k.encode().ljust(48, b'\0') for k in values), len(values)
+        feed = L.Feed(n, 0, target, names, (L.U * max(n, 1))(*values.values()), None, None)
         stay, box, shapes = ctypes.c_int(), ctypes.POINTER(L.Box)(), ctypes.POINTER(L.Shape)()
         code = api.draw(1, feed, state, len(state), 10000, stay)
         return code, stay.value, [shapes[i] for i in range(api.shapes(box, shapes))]
 
     def test_the_example_that_draws(self):
         api = self.library('counter')
-        self.assertEqual((api.start_side(L.DRAWS, 1000000), self.draw(api)), (0, (0, 0, [])))
-        code, stay, shapes = self.draw(api, value=12345)
+        self.assertEqual((api.start_side(L.DRAWS, 1000000), self.draw(api, defeated=0)), (0, (0, 0, [])))
+        code, stay, shapes = self.draw(api, defeated=12345)
         self.assertEqual((code, stay, [bytes(s.text[:s.len]) for s in shapes]), (0, 1, [b'', b'{label}', b'12345']))
+        self.assertLess(api.steps_of(L.DRAWS), 1000)
+
+    def test_the_example_with_a_target(self):
+        api = self.library('same-kind')
+        self.assertEqual((api.start_side(L.DRAWS, 1000000), self.draw(api, row=1, family=600)), (0, (0, 0, [])))
+        PANEL, QUAD, TEXT = range(3)
+        for target, family, lit in ((0, 600, False), (601, 600, False), (600, 600, True), (0, 0, False)):
+            code, stay, shapes = self.draw(api, target=target, row=37, family=family)
+            self.assertEqual((code, stay, [s.what for s in shapes]), (0, 1, [PANEL] + [QUAD] * lit + [TEXT, TEXT]))
+            self.assertEqual((bytes(shapes[-1].text[:2]), shapes[-1].style), (b'37', 2 | 4 | 8))
         self.assertLess(api.steps_of(L.DRAWS), 1000)
 
     def test_the_list_of_calls(self):
