@@ -731,5 +731,5 @@ static const char *const text_nl[UI_TEXT_COUNT] = {
     [UI_CREATOR_TILT] = "Kanteling",
     [UI_CREATOR_RESET] = "Herstellen",
     [UI_MENU_DISCORD_RPC] = "Discord Rich Presence",
-    [UI_MENU_DISCORD_RPC_DESC] = "Toont \"Speelt XCX Recomp\" met de speeltijd in je Discord-status terwijl het spel draait. XCX Recomp heeft geen eigen Discord-toepassing: discord_app_id en discord_image in xcx.ini benoemen de toepassing die je hebt geregistreerd.",
+    [UI_MENU_DISCORD_RPC_DESC] = "Toont \"Speelt XCX Recomp\" met de speeltijd in je Discord-status terwijl het spel draait.",
 };

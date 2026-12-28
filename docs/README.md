@@ -60,7 +60,7 @@ Each page covers one group of settings in the F1 menu: what each option does and
 | [Cheats](cheats.md) | the Cheats tab, with the built-in cheats and any your mods add |
 | [In-game updates](in-game-updates.md) | the daily check for a newer release, updating from the game and going back, and What's new after an update |
 | [Menu style](menu-style.md) | the F1 menu in the look of the game's own menus, or its earlier look |
-| [Discord Rich Presence](discord.md) | "Playing XCX Recomp" in your Discord status, with your own application id |
+| [Discord Rich Presence](discord.md) | "Playing XCX Recomp" in your Discord status, with elapsed play time |
 | [Simulated online settings](sim-online/settings.md) | every Online mode setting |
 
 ## Playing

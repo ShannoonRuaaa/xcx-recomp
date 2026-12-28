@@ -20,7 +20,7 @@
 //     --probe-mask      the bug report's masking (pii_mask.c) of the file XCX_PROBE_MASK_IN to stdout; the comma-
 //                       separated XCX_PROBE_MASK_NAMES are masked as user names too; needs no game files
 //     --probe-discord   the Discord Rich Presence exchange (discord_rpc.c) once, without the game and without the
-//                       setting being on; skips without a Discord client and an XCX_DISCORD_APP_ID
+//                       setting being on; skips without a Discord client
 //     --boot            run the game to the first NVN call
 //     --seconds S       run the game (implies --boot's start-up) until the world clock (game time since the first
 //                       present) passed S seconds, then exit 0 at that present

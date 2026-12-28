@@ -1,5 +1,5 @@
-// In-memory IPC checks of the production Discord frame reader (runtime/discord_rpc.c, up to
-// "// The first of Discord's pipes"). No Discord client is contacted. Adapted from TotK Recomp's
+// In-memory IPC checks of the production Discord reader and presence thread. No Discord client is contacted.
+// Adapted from TotK Recomp's
 // tests/discord_frames_check.c (https://github.com/valentderah/totk-pc-recomp @
 // a08476d1d70f9b88148bf60b630d14201d849fcb, MIT, Copyright (c) 2026 Valiantsin Dzerakh), for XCX's non-blocking
 // plat_ipc_read (int64_t, what is there now) and a clock that only moves when the reader sleeps. Built and run by
@@ -7,7 +7,8 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include "discord_frames.c"
+#include <setjmp.h>
+#include "discord_rpc.c"
 
 struct PlatIpc {
     uint8_t input[4096], output[4096];
@@ -17,7 +18,26 @@ struct PlatIpc {
 
 static uint64_t clock_ms;
 uint64_t plat_now_ns(void) { return clock_ms * 1000000ull; }   // platform.h: plat_now_ms is this / 1e6
-void plat_sleep_ms(uint32_t ms) { clock_ms += ms; }   // the reader's poll sleep is the only clock movement
+// Drive the production loop through off, on, off. Stop after the first poll with presence disabled again.
+static jmp_buf done;
+static int tick, running, connects;
+static PlatIpc client;
+const char rt_game_name[] = "2.0.0", rt_port_version[] = "0.3.7+test";
+uint64_t plat_process_uptime_ns(void) { return 1000000000ull; }
+uint64_t plat_unix_time_ns(void) { return 2000000000ull; }
+uint32_t plat_process_id(void) { return 7; }
+unsigned cfg_version(void) { return tick + 1; }
+int cfg_bool(const char *name) { return !strcmp(name, "XCX_DISCORD_RPC") && tick == 1; }
+PlatIpc *plat_ipc_connect(const char *name) { (void)name; connects++; return &client; }
+void plat_ipc_close(PlatIpc *p) { p->closed = 1; }
+int plat_thread_spawn(PlatThreadFn fn, void *arg, const char *name, size_t stack) {
+    (void)fn; (void)arg; (void)name; (void)stack;
+    return 0;
+}
+void plat_sleep_ms(uint32_t ms) {
+    clock_ms += ms;
+    if (running && ms == 500 && ++tick == 3) longjmp(done, 1);
+}
 
 int64_t plat_ipc_read(PlatIpc *p, void *out, size_t n) {
     p->read_calls++;
@@ -41,10 +61,16 @@ int plat_ipc_write(PlatIpc *p, const void *data, size_t n) {
 // The settings stubs: cfg_value returns the set value, or the row's default when nothing is set (the same pointer,
 // as cfg.c does); cfg_meta carries the default.
 static const char *cfg_set_value, *cfg_def_value = "";
-const char *cfg_value(const char *name) { (void)name; return cfg_set_value ? cfg_set_value : cfg_def_value; }
+const char *cfg_value(const char *name) { return cfg_set_value ? cfg_set_value : cfg_meta(name)->def; }
 const CfgMeta *cfg_meta(const char *name) {
     static CfgMeta m;
-    (void)name;
+    if (running) {
+#define CFG_ROW(key, section, fallback, values, live) if (!strcmp(name, "XCX_" key)) { m.def = fallback; return &m; }
+#define CFG_CREDIT(...)
+#include "cfg_rows/discord.inc"
+#undef CFG_CREDIT
+#undef CFG_ROW
+    }
     m.key = name;
     m.def = cfg_def_value;
     return &m;
@@ -199,7 +225,24 @@ static void check_replies(void) {
     CHECK(!read_reply(&p, "8"), "silence does not confirm the activity");
 }
 
+static void check_presence(void) {
+    cfg_set_value = NULL;
+    running = 1;
+    CHECK(!strcmp(cfg_value("XCX_DISCORD_RPC"), "0"), "presence is opt-in");
+    append_frame(&client, OP_FRAME, "{\"cmd\":\"DISPATCH\",\"evt\":\"READY\"}");
+    append_frame(&client, OP_FRAME, "{\"cmd\":\"SET_ACTIVITY\",\"nonce\":\"1\"}");
+    if (!setjmp(done)) discord_main(NULL);
+    running = 0;
+    CHECK(connects == 1 && client.read_at == client.input_n, "one handshake and one acknowledged activity");
+    const char hello[] = "{\"v\":1,\"client_id\":\"1587154868681056318\"}";
+    CHECK(!memcmp(client.output + 8, hello, strlen(hello)), "uses the project application");
+    client.output[sizeof client.output - 1] = 0;
+    CHECK(strstr((char *)client.output + 16 + strlen(hello), "\"large_image\":\"logo\""), "uses the logo");
+    CHECK(client.closed, "turning presence off closes the pipe on the next poll");
+}
+
 int main(void) {
+    check_presence();
     check_replies();
     check_fragmented_payload();
     check_fragmented_ping();

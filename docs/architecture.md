@@ -66,8 +66,8 @@ MacNativeGames cannot run on x86-64 as is: its CPU path executes ARM64 code nati
   drawn into the swapchain image (`runtime/ui/`); their text is in `ui_text.c` and `runtime/i18n/`.
 - Discord Rich Presence (`discord_rpc.c`, after TotK Recomp's; [discord.md](discord.md)). A host thread speaks the
   documented IPC protocol over `plat_ipc_*` to the first `discord-ipc-0..9` pipe that answers, sending the game and
-  port versions and the process's start, every 60 s. Off by default and inert without a player-registered
-  application id (`XCX_DISCORD_APP_ID`); the frame reader is checked by `tests/discord_frames_check.py`.
+  port versions and the process's start every 60 s. Off by default. When enabled it uses the XCX Recomp application
+  and logo unless overridden in `xcx.ini`. The IPC tests are in `tests/discord_frames_check.py`.
 - OS calls the host makes go through `runtime/platform/` (`platform.h`, `win32.c`), so a Linux or macOS host adds one file instead of touching the rest. The split is not finished: `tools/check_platform.py` lists the Win32 uses left in the other files.
 
 #### Threads and cores

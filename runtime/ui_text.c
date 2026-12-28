@@ -1058,7 +1058,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_CAT_CHECK_WASM_FILE] = "The game can't use this .wasm file: %s",
     [UI_CAT_CHECK_DOES_ALL_BUT_SCRIPT] = "The script runs all the same, but without the mod's settings page, flags and rules.",
     [UI_MENU_DISCORD_RPC] = "Discord Rich Presence",
-    [UI_MENU_DISCORD_RPC_DESC] = "Shows \"Playing XCX Recomp\" with the play time in your Discord status while the game runs. XCX Recomp has no Discord application of its own: discord_app_id and discord_image in xcx.ini name the application you registered.",
+    [UI_MENU_DISCORD_RPC_DESC] = "Shows \"Playing XCX Recomp\" with the play time in your Discord status while the game runs.",
 };
 
 static const char *const text_zh_hans[UI_TEXT_COUNT] = {
@@ -2021,7 +2021,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_CAT_CHECK_WASM_FILE] = "游戏无法使用此 .wasm 文件：%s",
     [UI_CAT_CHECK_DOES_ALL_BUT_SCRIPT] = "脚本仍会运行，但模组的设置页、标志和规则都不会生效。",
     [UI_MENU_DISCORD_RPC] = "Discord Rich Presence",
-    [UI_MENU_DISCORD_RPC_DESC] = "游戏运行时在 Discord 状态中显示\"正在玩 XCX Recomp\"及游戏时长。XCX Recomp 没有自己的 Discord 应用：xcx.ini 中的 discord_app_id 和 discord_image 指定你注册的应用。",
+    [UI_MENU_DISCORD_RPC_DESC] = "游戏运行时在 Discord 状态中显示\"正在玩 XCX Recomp\"及游戏时长。",
 };
 
 #include "i18n/de.inc"

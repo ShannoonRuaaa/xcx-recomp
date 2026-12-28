@@ -731,5 +731,5 @@ static const char *const text_de[UI_TEXT_COUNT] = {
     [UI_CREATOR_TILT] = "Neigung",
     [UI_CREATOR_RESET] = "Zurücksetzen",
     [UI_MENU_DISCORD_RPC] = "Discord Rich Presence",
-    [UI_MENU_DISCORD_RPC_DESC] = "Zeigt \"Spielt XCX Recomp\" mit der Spielzeit in deinem Discord-Status, solange das Spiel läuft. XCX Recomp hat keine eigene Discord-Anwendung: discord_app_id und discord_image in xcx.ini benennen die Anwendung, die du registriert hast.",
+    [UI_MENU_DISCORD_RPC_DESC] = "Zeigt \"Spielt XCX Recomp\" mit der Spielzeit in deinem Discord-Status, solange das Spiel läuft.",
 };

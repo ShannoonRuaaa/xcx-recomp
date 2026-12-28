@@ -1,9 +1,7 @@
 // Discord Rich Presence: "Playing XCX Recomp" with the elapsed play time in the player's Discord status, through
 // the local IPC of a running Discord client (platform.h's plat_ipc_*). Nothing leaves the machine but the activity
 // itself, and nothing is sent while XCX_DISCORD_RPC is off (the default: the status is information about the
-// player's session). XCX_DISCORD_APP_ID names the application whose name and artwork Discord shows: XCX Recomp has
-// no application of its own, so a player who wants the status registers one at discord.com/developers and puts its
-// id in xcx.ini; XCX_DISCORD_IMAGE is the key of its uploaded art asset. Without an app id nothing connects.
+// player's session). XCX_DISCORD_APP_ID and XCX_DISCORD_IMAGE override the XCX Recomp application and logo.
 //
 // Ported from TotK Recomp's runtime/discord_rpc.c (https://github.com/valentderah/totk-pc-recomp @
 // a08476d1d70f9b88148bf60b630d14201d849fcb, MIT, Copyright (c) 2026 Valiantsin Dzerakh), with XCX's non-blocking
@@ -59,9 +57,7 @@ static int valid_image_key(const char *s) {
 }
 
 // The setting's value, or its default when the value does not fit the protocol (logged: the player sees why their
-// own app does not show). 1 when out holds a usable value; 0 when nothing is set or usable (the rows' defaults are
-// empty: the player supplies their own application). Called on the presence thread and by the probe, after
-// cfg_version changed or once.
+// own app does not show). Returns 1 when out holds a usable value, 0 when even the default is invalid.
 static int read_setting(const char *name, char *out, size_t cap, int (*valid)(const char *)) {
     const char *v = cfg_value(name);
     if (valid(v)) {

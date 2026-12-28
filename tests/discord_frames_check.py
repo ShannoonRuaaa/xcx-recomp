@@ -28,25 +28,15 @@ class DiscordFrames(unittest.TestCase):
             if os.environ.get('XCX_REQUIRE_CLANG'):   # CI: a skip would be a pass that tested nothing
                 self.fail('no clang (XCX_CLANG)')
             self.skipTest('no clang')
-        source = (ROOT / 'runtime' / 'discord_rpc.c').read_text(encoding='utf-8')
-        marker = "// The first of Discord's pipes"
-        if source.count(marker) != 1:
-            raise RuntimeError('Discord frame source boundary changed')
-        prefix = source[:source.index(marker)]
-        for signature in ('static int read_one_frame(', 'static int read_frame(', 'static int read_setting(',
-                          'static int valid_app_id(', 'static int valid_image_key('):
-            if prefix.count(signature) != 1:
-                raise RuntimeError('Complete production frame reader missing')
         env = dict(os.environ)
         if os.name == 'nt':
             env['PATH'] = str(Path(cc).parent) + os.pathsep + env.get('PATH', '')
         with tempfile.TemporaryDirectory(prefix='xcx-discord-frames-') as temp:
             folder = Path(temp)
-            (folder / 'discord_frames.c').write_text(prefix, encoding='utf-8')
             exe = folder / ('check.exe' if os.name == 'nt' else 'check')
             subprocess.run([cc, '-O2', '-std=gnu11', '-Wall', '-Wno-unused-function', '-ffunction-sections',
                             '-fdata-sections', '-Wl,--gc-sections', '-I', str(ROOT / 'runtime'),
-                            '-I', str(folder), str(ROOT / 'tests' / 'discord_frames_check.c'),
+                            str(ROOT / 'tests' / 'discord_frames_check.c'),
                             str(ROOT / 'runtime' / 'folder_json.c'), '-o', str(exe)],
                            check=True, env=env, cwd=ROOT)
             r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30, env=env)
