@@ -256,6 +256,8 @@
 # every sample. The measured values are written here by calibration, not by hand; gyro_bias_pad names the
 # controller they belong to.
 # gyro_calibration = 1
+# Learn the drift left after calibration while the controller lies still, and subtract it (0 = off).
+# gyro_auto_bias = 0
 # gyro_bias_x =
 # gyro_bias_y =
 # gyro_bias_z =

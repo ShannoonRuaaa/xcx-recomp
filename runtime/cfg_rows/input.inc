@@ -4,6 +4,8 @@ CFG_ROW("MOTION", "input", "1", "0|1", LIVE)
 CFG_CREDIT("MOTION", NULL, "jmars125", "TotK Recomp")
 CFG_ROW("GYRO_CALIBRATION", "input", "1", "0|1", LIVE)
 CFG_CREDIT("GYRO_CALIBRATION", NULL, "ShannoonRuaaa", "TotK Recomp")
+CFG_ROW("GYRO_AUTO_BIAS", "input", "0", "0|1", LIVE)
+CFG_CREDIT("GYRO_AUTO_BIAS", NULL, "ShannoonRuaaa", "TotK Recomp")
 // Written by the Calibrate gyro row (motion_fusion.c save_bias), not by hand; read by input.c sensors_ready when a
 // controller connects. Rows: runtime/cfg_rows/README.md.
 CFG_ROW("GYRO_BIAS_X", "input", "", NULL, RESTART)
