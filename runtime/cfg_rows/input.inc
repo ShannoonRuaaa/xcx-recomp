@@ -2,6 +2,18 @@
 // Rows: runtime/cfg_rows/README.md.
 CFG_ROW("MOTION", "input", "1", "0|1", LIVE)
 CFG_CREDIT("MOTION", NULL, "jmars125", "TotK Recomp")
+CFG_ROW("GYRO_CALIBRATION", "input", "1", "0|1", LIVE)
+CFG_CREDIT("GYRO_CALIBRATION", NULL, "ShannoonRuaaa", "TotK Recomp")
+// Written by the Calibrate gyro row (motion_fusion.c save_bias), not by hand; read by input.c sensors_ready when a
+// controller connects. Rows: runtime/cfg_rows/README.md.
+CFG_ROW("GYRO_BIAS_X", "input", "", NULL, RESTART)
+CFG_CREDIT("GYRO_BIAS_X", NULL, "ShannoonRuaaa", "TotK Recomp")
+CFG_ROW("GYRO_BIAS_Y", "input", "", NULL, RESTART)
+CFG_CREDIT("GYRO_BIAS_Y", NULL, "ShannoonRuaaa", "TotK Recomp")
+CFG_ROW("GYRO_BIAS_Z", "input", "", NULL, RESTART)
+CFG_CREDIT("GYRO_BIAS_Z", NULL, "ShannoonRuaaa", "TotK Recomp")
+CFG_ROW("GYRO_BIAS_PAD", "input", "", NULL, RESTART)
+CFG_CREDIT("GYRO_BIAS_PAD", NULL, "ShannoonRuaaa", "TotK Recomp")
 CFG_ROW("RUMBLE_STRENGTH", "input", "130", "0..300", LIVE)
 CFG_CREDIT("RUMBLE_STRENGTH", NULL, "jmars125", "TotK Recomp")
 CFG_ROW("RUMBLE_CURVE", "input", "0.6", "0.2..1.5", LIVE)

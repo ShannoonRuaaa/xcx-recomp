@@ -121,3 +121,15 @@ MotionFusion *motion_global(void);   // the gamepad's, fed by input_win.c
 void motion_feed(MotionFusion *m, const double acc_g[3], const double gyro_rad_s[3], uint64_t now_ns);
 int motion_read(MotionFusion *m, MotionState *out, int max, uint64_t now_ns);   // newest first; 0 = none in 200 ms
 void motion_restart(MotionFusion *m);   // angle and direction start over at the next sample
+enum { MOTION_CALIB_NONE, MOTION_CALIB_COLLECTING, MOTION_CALIB_DONE, MOTION_CALIB_FAILED, MOTION_CALIB_MOVED };
+int motion_calibration_enabled(void);   // XCX_GYRO_CALIBRATION (live, default 1)
+void motion_calibrate_start(MotionFusion *m, const char *pad, uint64_t now_ns);
+int motion_calib_poll(MotionFusion *m, uint64_t now_ns);   // MOTION_CALIB_*; ends an attempt whose samples stopped
+void motion_bias_load(MotionFusion *m);    // take the bias from xcx.ini (XCX_GYRO_BIAS_*)
+void motion_bias_reset(MotionFusion *m);   // no bias and no attempt (another controller)
+// The Controls tab's Calibrate gyro row: start a bias measurement on the open gamepad (starts the sensor thread when
+// needed). 1 when an attempt started.
+int input_motion_calibrate(void);
+// What the Calibrate gyro row shows (MOTION_CALIB_*), and the name of the controller it measured; any thread.
+int input_motion_calib_state(char *pad, size_t cap);
+int input_gyro_calibration_enabled(void);   // motion_calibration_enabled()

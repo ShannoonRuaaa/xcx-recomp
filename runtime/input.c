@@ -1109,6 +1109,15 @@ static int sensors_ready(void) {
     SDL_JoystickID id = SDL_GetGamepadID(pad);
     if (id == sensor_pad) return sensor_ok;
     sensor_pad = id;
+    // A new controller: the previous one's bias and any attempt still collecting from it are dropped, then the bias
+    // saved in xcx.ini is taken when it names this controller. It is taken with the switch off too: the switch only
+    // decides whether motion_feed subtracts it, so turning it on mid-run applies the saved bias.
+    motion_bias_reset(motion_global());
+    const char *saved = cfg_get("XCX_GYRO_BIAS_PAD");
+    if (saved && !strcmp(saved, SDL_GetGamepadName(pad))) {
+        motion_bias_load(motion_global());
+        rt_log("input: gyro bias loaded from xcx.ini for %s", SDL_GetGamepadName(pad));
+    }
     // Nothing drains the SDL event queue: no event per sample (the data still updates, SDL_SendJoystickSensor)
     SDL_SetEventEnabled(SDL_EVENT_GAMEPAD_SENSOR_UPDATE, false);
     sensor_ok =SDL_GamepadHasSensor(pad, SDL_SENSOR_GYRO) && SDL_GamepadHasSensor(pad, SDL_SENSOR_ACCEL) &&
@@ -1168,4 +1177,42 @@ void input_motion_start(void) {
         }
     }
     plat_mutex_unlock(&lock);
+}
+
+int input_gyro_calibration_enabled(void) { return motion_calibration_enabled(); }
+
+static char calib_pad_name[128];   // the controller the last attempt measured (under lock)
+
+int input_motion_calibrate(void) {
+    plat_mutex_lock(&lock);
+    // The menu can run before the game starts the six-axis sensor (the title screen): the thread starts here then.
+    if (!state) start();
+    if (!motion_thread && state == 1 && input_motion_enabled()) {
+        if (!plat_thread_spawn(motion_main, NULL, "motion", 0)) rt_fatal("input: cannot start the motion thread");
+        motion_thread = 1;
+    }
+    const char *why = NULL;
+    if (!input_gyro_calibration_enabled()) why = "gyro_calibration is off";
+    else if (!input_motion_enabled()) why = "motion is off (XCX_MOTION=0)";
+    else if (motion_thread != 1) why = "no SDL gamepad support";
+    else if (!pad || !SDL_GamepadConnected(pad)) why = "no gamepad";
+    else if (!sensors_ready()) why = "the gamepad has no gyro and accelerometer";
+    if (why) {
+        rt_log("input: calibrate gyro ignored: %s", why);
+        plat_mutex_unlock(&lock);
+        return 0;
+    }
+    snprintf(calib_pad_name, sizeof calib_pad_name, "%s", SDL_GetGamepadName(pad));
+    motion_calibrate_start(motion_global(), calib_pad_name, kern_now_ns());
+    rt_log("input: gyro calibration started on %s", calib_pad_name);
+    plat_mutex_unlock(&lock);
+    return 1;
+}
+
+int input_motion_calib_state(char *pad, size_t cap) {
+    plat_mutex_lock(&lock);
+    int st = motion_thread == 1 ? motion_calib_poll(motion_global(), kern_now_ns()) : MOTION_CALIB_NONE;
+    if (pad && cap) snprintf(pad, cap, "%s", calib_pad_name);
+    plat_mutex_unlock(&lock);
+    return st;
 }
