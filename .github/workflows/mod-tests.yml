@@ -71,7 +71,7 @@ jobs:
           # The clang tests skip themselves without clang; here that would be a pass that tested nothing, so any skip
           # fails the job.
           "$XCX_CLANG" --version
-          for t in tests/mods_archive_test.py tests/mods_library_test.py tests/mods_manager_test.py \
+          for t in tests/mods_archive_test.py tests/mods_manager_test.py \
                    tests/mod_library_keep_test.py \
                    tests/mod_state_test.py tests/hook_sites_test.py tests/cheats_state_test.py \
                    tests/region_layout_test.py tests/region_sets_test.py tests/region_order_test.py \
@@ -81,7 +81,7 @@ jobs:
             test "${PIPESTATUS[0]}" -eq 0
             if grep -E "\.\.\. skipped|skipped=" test.log; then echo "::error::$t skipped tests"; exit 1; fi
           done
-      # runtime/mod_status.c: the status lines under the mods' rows (their drawing is in mods_library_test.py above).
+      # runtime/mod_status.c: the mods' status lines (their drawing on a mod's page is in mod_catalog_page_test.py).
       # A skip fails, as above.
       - name: Mod status lines
         shell: bash
@@ -136,3 +136,21 @@ jobs:
       - name: WABT pins
         if: runner.os == 'Linux'
         run: python tools/check_wabt_pins.py
+      # tools/data/builtin-mods/*/main.wasm: compiled again from the main.c beside it by the one compiler that makes them, and
+      # compared byte for byte. The version is make_ours.py's VERSION; the hash is the one in ziglang.org's index.json, checked on
+      # every run. The cache keeps the archive (57 MB), so a run asks ziglang.org only when neither its branch nor master has it.
+      - name: Zig for our script mods
+        if: runner.os == 'Linux'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/zig.tar.xz
+          key: zig-3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+      - name: Our script mods are made of their source
+        if: runner.os == 'Linux'
+        run: |
+          [ -f "$RUNNER_TEMP/zig.tar.xz" ] || curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --max-time 180 \
+            -o "$RUNNER_TEMP/zig.tar.xz" https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
+          echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c
+          mkdir "$RUNNER_TEMP/zig"
+          tar xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP/zig" --strip-components=1
+          python tools/wasm_mod/make_ours.py --zig "$RUNNER_TEMP/zig/zig" --check

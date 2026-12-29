@@ -874,12 +874,21 @@ CHEAT_PLACES = ('cheats', 'atmosphere/contents/0100453019AA8000/cheats', 'conten
                 '0100453019AA8000/cheats')
 
 
-def cheat_files(ctx):
+def cheat_folder(ctx):
+    # A missing drive must not pick up code cheats from the folder beside the executable.
+    from .mods import ModError, mods_dir
+    try:
+        return mods_dir(ctx.dest)
+    except ModError as e:
+        ctx.reporter.log(str(e.params['detail']))
+        return None
+
+
+def cheat_files_in(mods):
     """The Atmosphere cheat files of the mods folder (<dest>/mods/<mod>/cheats/*.txt and the Atmosphere places, as
     tools/cheats.py finds them), for the lift key. All of them: the build reads the ones named after the installed
     main's build id, and the keys are computed before Extract runs, when a fresh install has no main yet."""
-    mods = ctx.dest / 'mods'
-    if not mods.is_dir():
+    if mods is None or not mods.is_dir():
         return []
     return sorted(f for mod in mods.iterdir() if mod.is_dir() for where in CHEAT_PLACES
                   for f in ((mod / where).glob('*.txt') if (mod / where).is_dir() else ()))
@@ -904,9 +913,10 @@ class Lift(Step):
     def key(self, ctx):
         # fingerprint takes a file's name and content only; the paths under mods/ go in too, because tools/cheats.py
         # names each patch set after its mod folder, so a renamed folder needs a lift
-        files = cheat_files(ctx)
+        folder = cheat_folder(ctx)
+        files = cheat_files_in(folder)
         return fingerprint('lift-5', ctx.keys['extract'], ctx.layout.recomp, ctx.layout.tools / 'cheats.py', *files,
-                           *builtin_cheats(ctx), *(f.relative_to(ctx.dest / 'mods').as_posix() for f in files))
+                           *builtin_cheats(ctx), *(f.relative_to(folder).as_posix() for f in files))
 
     def current(self, ctx, record):
         gen = ctx.temp / 'gen'
@@ -933,9 +943,10 @@ class Lift(Step):
         status = cheats_status(ctx)
         status.unlink(missing_ok=True)   # no status: runtime/cheats.c treats every code cheat as not built
         patches, skipped = plain, None
-        if plain.is_file() and (builtin_cheats(ctx) or cheat_files(ctx)):
+        folder = cheat_folder(ctx)
+        if plain.is_file() and (builtin_cheats(ctx) or cheat_files_in(folder)):
             code, log = run_tool(ctx, 'lift', layout.tools / 'cheats.py',
-                                 ['--exefs', ctx.dest / 'exefs', '--mods', ctx.dest / 'mods',
+                                 ['--exefs', ctx.dest / 'exefs', *(['--mods', folder] if folder else []),
                                   '--builtin', layout.tools / 'data' / 'cheats', '--patches', plain,
                                   '--out', ctx.temp / 'patches-cheats.txt', '--status', status])
             if code:

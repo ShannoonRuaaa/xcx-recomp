@@ -22,3 +22,6 @@ int mod_state_variant_dir(const char *dir, const char *folder, const char *romfs
 // The "@setting:" values of the mod's next-start fields for its data tables' number cells (BdatSetting, for
 // runtime/bdat_merge_serve.c): a malloc'd block (free it whole), NULL with *n 0 when it has none.
 BdatSetting *mod_state_setting_values(const char *folder, int *n);
+// on 1: this thread's calls of the two above answer with the values the settings have now, which the next start will
+// take, instead of those this run started with (a merge made ahead: runtime/romfs_mods.c); 0: as before.
+void mod_state_ask_next(int on);

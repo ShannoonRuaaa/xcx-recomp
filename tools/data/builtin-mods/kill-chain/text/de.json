@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "texts": {
+    "tutorial.1": "Besiege nacheinander Gegner derselben Familie, um eine Kette aufzubauen.\nAb fünf in Folge steht ihre Länge unter der Minikarte.",
+    "tutorial.2": "Je länger die Kette, desto eher hinterlässt ein Gegner eine bessere Truhe.\nDie Chance steigt bei 5, 10, 20 und 35 in Folge.",
+    "tutorial.3": "Der Zähler leuchtet, wenn dein Ziel die Kette verlängern würde.\nEin besiegter Gegner einer anderen Familie beginnt eine neue Kette.",
+    "tutorial.4": "Das beendet die Kette: {TRAVEL}, die Ankunft in {NLA}, eine Tür\nin ein anderes Gebiet oder wenn das ganze Team fällt.\nWer selbst in eine andere Region zieht, behält sie.",
+    "tutorial.title": "Kill Chain"
+  }
+}

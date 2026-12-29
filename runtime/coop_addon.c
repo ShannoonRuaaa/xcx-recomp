@@ -252,6 +252,10 @@ static void again_step(void) {
         again_fail(g.restart.mine ? "nobody joined in time" : "it could not be joined in time");
         return;
     }
+    if (online_kept_out(ONLINE_COOP)) {
+        again_fail("a mod that is on is not for co-op");
+        return;
+    }
     if (coop_session_state(g.session) != COOP_SESSION_IDLE || now < g.restart.retry) return;
     g.restart.retry = now + RETRY_MS;
     Room room;
@@ -449,8 +453,14 @@ static void add_addresses(CoopInvite *invite, unsigned port) {
 }
 
 // Starts a session: creates a room (port 0: one the OS picks) or joins it. `wait` is the card's wait the outcome
-// answers, 0 for a room the settings asked for. The lock is held.
+// answers, 0 for a room the settings asked for. The lock is held. Every room of this add-on begins here, so this is where a mod that
+// is not for co-op stops it, whoever asked: the wait gets the reason.
 static int begin(int create, const Room *room, unsigned wait) {
+    if (online_kept_out(ONLINE_COOP)) {
+        rt_log("coop: no room: a mod that is on is not for co-op (its page in the mod catalog says so)");
+        if (wait) online_addon_report(wait, ONLINE_ADDON_FAILED, ui_text(UI_COOP_KEPT_OUT));
+        return 0;
+    }
     CoopTpConfig config = addon_times;
     const CoopInvite *invite = &room->invite;
     config.backend = COOP_TP_LOOPBACK;
@@ -534,7 +544,7 @@ static int addon_create(char *passcode, int passcode_cap) {
         rt_log("coop: create refused: this game is already in the room on port %u",
                g.restart.on ? g.restart.room.port : g.port);
     } else if (!begin(1, &room, online_addon_wait())) {
-        rt_log("coop: create failed: port %u (0: any free one) could not be opened (is it in use?)", room.port);
+        if (!online_kept_out(ONLINE_COOP)) rt_log("coop: create failed: port %u (0: any free one) could not be opened (is it in use?)", room.port);
     } else {
         // the same passcode the answer carries, for a caller that reads the buffer
         if (passcode && passcode_cap > 0) passcode_of(&g.room, passcode, (size_t)passcode_cap);
@@ -561,7 +571,7 @@ static int addon_join(const char *passcode) {
     } else if (!room_of(passcode, &room)) {
         rt_log("coop: join refused: the passcode is no invite and not a room's port (1 to 65535)");
     } else if (!begin(0, &room, online_addon_wait())) {
-        rt_log("coop: join failed: no socket could be opened");
+        if (!online_kept_out(ONLINE_COOP)) rt_log("coop: join failed: no socket could be opened");
     } else {
         g.from_settings = 0;
         rt_log("coop: joining the room on port %u%s", g.port, kind_words());
@@ -637,13 +647,13 @@ static void start_from_settings(void) {
     if (!strcmp(set, "create")) {
         room_new(&room);
         if (begin(1, &room, 0)) rt_log("coop: coop_start: creating a room on port %u%s", g.port, kind_words());
-        else {
+        else if (!online_kept_out(ONLINE_COOP)) {   // no later try helps with such a mod: it runs until the game ends
             rt_log("coop: coop_start: create failed: the room's port %u could not be opened (is it in use?)", room.port);
             couch_again();
         }
     } else if (room_of(set, &room)) {
         if (begin(0, &room, 0)) rt_log("coop: coop_start: joining the room on port %u%s", g.port, kind_words());
-        else rt_log("coop: coop_start: join failed: no socket could be opened"), couch_again();
+        else if (!online_kept_out(ONLINE_COOP)) rt_log("coop: coop_start: join failed: no socket could be opened"), couch_again();
     } else {
         rt_log("coop: coop_start is not create, an invite or a room's port (1 to 65535): ignored");
     }

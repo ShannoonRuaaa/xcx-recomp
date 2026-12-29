@@ -1,15 +1,17 @@
-# Tutorials of the recomp's features
+# Tutorials of the recomp's features and of mods
 
 A feature the recomp adds to the game can explain itself the way the game explains its own systems: in the game's tip
 window, with pictures and pages, the first time the player meets it. Afterwards it is listed in System > Gameplay Tips
 with the game's own tips and can be read again there. `runtime/tutorials.c` does this; the game side (four hooks on
 the shown and read marks, one where Gameplay Tips is opened) is `recomp/tutorials.py`, on the 2.0.0 build only.
 
+A mod of your own needs no code of the recomp's for this: see [From any mod](#from-any-mod).
+
 ## For a feature
 
 Register the tutorial at boot, or later on the game thread when the feature is turned on, and open it from one of the
 feature's hooks on the game thread. Its pictures are registered at boot, before `tutorials_init` runs
-(`runtime/boot.c`), which writes them:
+(`runtime/boot.c`), which writes them; one registered later is written at once, while the game thread waits:
 
 ```c
 #include "tutorials.h"
@@ -50,7 +52,7 @@ if (tutorial_first(c, "my_feature_intro")) return 1;   // the window is up; wait
 - **Read again**: `tutorial_list_open(c, id)` opens Gameplay Tips on the tutorial's tab with the cursor on it, for a
   "tips" button of the feature's own. It never uses the game's Related Tips tab: the game counts that tab's uses in an
   array by screen number without a bound, so a number of ours would be counted outside it.
-- **Limits**: 16 tutorials in all. `tutorials_add` leaves out, with a line in the log, a tutorial whose id is empty,
+- **Limits**: 64 tutorials in all, the mods' included. `tutorials_add` leaves out, with a line in the log, a tutorial whose id is empty,
   taken or longer than 86 bytes, that names another tab than the four, or that lacks a title or a page's text.
 
 ## From a mod's folder
@@ -63,10 +65,56 @@ void my_feature_init(void) { tutorials_from_mod("my-feature", my_feature_on()); 
 // on the game thread, when the feature comes on later: tutorials_from_mod("my-feature", 1);
 ```
 
-The first call registers the pictures, which can't come later. The mod's id is the owner of the marks. A page without a
+The first call registers the pictures. The mod's id is the owner of the marks. A page without a
 usable picture (a baseline JPEG of 704 x 400, 1 MB at most) shows the "no image" frame, a page without a text is left
 out, and each is a line in the log. In the texts a `%` is an ordinary character and the buttons become the game's own
 tags (`runtime/tutorials_mod.c`).
+
+## From any mod
+
+Any mod can have a tutorial, with no code of the recomp's. The folder holds the same as above ([mod-folders.md](mod-folders.md#tutorial)):
+`"tutorial"` in `mod.json`, baseline JPEGs of 704 x 400 in `tutorial/`, the words in `text/en.json` (and other languages).
+[examples/mods/own-tutorial](../examples/mods/own-tutorial) is a whole one, opened by a rule at the first defeat.
+
+```json
+{
+  "id": "chain-of-kills",
+  "requires": ["mod-rules", "mod-tutorials"],
+  "tutorial": {
+    "tab": "combat",
+    "title": "title",
+    "pages": [{"picture": "tutorial/1.jpg", "text": "page.1"}]
+  },
+  "logic": {
+    "values": {"chain": {}},
+    "rules": [{"on": "enemy.defeated", "do": ["add chain 1"]},
+              {"on": "enemy.defeated", "if": ["chain >= 5"], "do": ["tutorial"]}]
+  }
+}
+```
+
+What opens it is one of these:
+
+| From | How |
+|---|---|
+| rules | the action `tutorial` ([mod-logic.md](mod-logic.md#rules)) |
+| Lua | `host.action.tutorial()` ([lua-mods.md](lua-mods.md)) |
+| WebAssembly | `action_tutorial()` ([wasm-mods.md](wasm-mods.md)) |
+| nothing else | `"opens": "start"` in `"tutorial"`: the first time the mod is on in a save |
+
+- Ask whenever the moment is right, also in a fight, and as often as you like: the window opens once in a save, after the field has been
+  the player's for a second and a half (no fight, menu, cutscene or notice). The field stands still while it is up (in co-op only the reader). Two mods that
+  ask have their windows one after the other.
+- It is in System > Gameplay Tips while the mod is on. With the mod off it neither opens nor is listed; what the player has seen is kept.
+- Turning the mod on in play is enough, pictures included. A tutorial that changed under a mod already used in this run shows its new
+  pages from the next start, and a save that has seen the old ones doesn't open them by itself; one that couldn't be used is read again when its `mod.json` changes. The same goes for a second folder of the same mod: in one run the first one's
+  tutorial counts.
+- In the online mod library, put such a mod up as a zip: one listed file by file can't bring `text/` and `tutorial/`.
+- `"id"` isn't used here: the mod's own id is what a save keeps, so never change that.
+- In co-op each player sees their own, as with a toast. The enemies move on, for everyone, and a
+  fight that takes in the reader lets them go, with the window still up. An enemy's attack counts even if the reader has not drawn a weapon.
+- `mod-tutorials` in `"requires"` leaves the mod out on a build without this, with the reason. A mod for which the tutorial is only
+  an extra can leave it away if nothing asks for it but a script that checks `host.has('host.action.tutorial')`.
 
 ## What the player sees and what is kept
 
@@ -77,7 +125,8 @@ tags (`runtime/tutorials_mod.c`).
 - The shown and read marks (bit 0 shown, bit 1 read, which clears the red dot in Gameplay Tips) are kept in the
   [mod state](mod-state.md) under the feature's owner, as `tutorial/<id>`, never in the game's save. A save keeps
   loading the same without the recomp's features. While a save is loading nothing opens, because its marks aren't in
-  yet. With `XCX_MOD_STATE=0` the marks last until the game is closed.
+  yet. With `XCX_MOD_STATE=0` the marks last until the game is closed, and a mod's own tutorial
+  ([above](#from-any-mod)) neither opens nor is listed.
 - On a build other than 2.0.0 nothing opens and nothing is listed.
 
 ## How it works

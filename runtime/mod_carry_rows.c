@@ -4,6 +4,7 @@
 
 const ModCarry mod_carry_rows[] = {
     {"target-lines", "XCX_TARGET_LINES", "on_you|enemies|all", "arcs"},
+    {"battle-spoils", "XCX_BATTLE_SPOILS", "streamlined", NULL},
     {NULL, NULL, NULL, NULL},
 };
 

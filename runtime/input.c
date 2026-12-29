@@ -34,7 +34,7 @@ static int state;                    // 0 not started, 1 running, -1 disabled or
 static GlyphIntent glyph_intent;
 static int glyph_family;
 static GlyphIntentSample glyph_sample;
-static volatile int32_t g_block, g_menu;
+static volatile int32_t g_block, g_menu, g_screen;   // g_screen: input_screen, the same states as g_menu
 static SDL_Gamepad *pad;
 static uint64_t next_scan;
 static int pad_rumble;               // the open gamepad has rumble motors
@@ -518,7 +518,7 @@ static void tune_refresh(void) {
     static const char *const center_key[2] = {"XCX_STICK_CENTER_L", "XCX_STICK_CENTER_R"};
     for (int s = 0; s < 2; s++) {
         double d = cfg_double(dead_key[s]);
-        tune[s].dead = (float)(d < 0 ? 0 : d > 40 ? 0.4 : d / 100);   // the setting's range, 0..40 (cfg.c)
+        tune[s].dead = (float)(d < 0 ? 0 : d > 50 ? 0.5 : d / 100);   // the setting's range, 0..50 (cfg.c)
         input_stick_center_parse(cfg_get(center_key[s]), &tune[s].cx, &tune[s].cy);
     }
 }
@@ -810,7 +810,9 @@ void input_menu(int open) {
     ikb_cursor_update();
 }
 
-// 1 while flag (g_block, g_menu) blocks the game's input; state 2 ends at the first poll with nothing held.
+void input_screen(int open) { plat_xchg32(&g_screen, open ? 1 : 2); }
+
+// 1 while flag (g_block, g_menu, g_screen) blocks the game's input; state 2 ends at the first poll with nothing held.
 static int blocked(volatile int32_t *flag, uint64_t buttons) {
     int32_t k = *flag;
     return k && !(k == 2 && !buttons && plat_cas32(flag, 0, 2) == 2);
@@ -818,8 +820,8 @@ static int blocked(volatile int32_t *flag, uint64_t buttons) {
 
 void input_poll(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx, int32_t *ry) {
     poll_merged(buttons, lx, ly, rx, ry);
-    int text = blocked(&g_block, *buttons), menu = blocked(&g_menu, *buttons);
-    if (!text && !menu) return;
+    int text = blocked(&g_block, *buttons), menu = blocked(&g_menu, *buttons), screen = blocked(&g_screen, *buttons);
+    if (!text && !menu && !screen) return;
     *buttons = 0; *lx = *ly = *rx = *ry = 0;
 }
 
@@ -911,7 +913,7 @@ int input_pad_sticks(int16_t raw[4], int32_t shaped[4]) {
     return ok;
 }
 
-int input_pad_read(uint64_t *buttons, int32_t *lx, int32_t *ly) {
+int input_pad_read(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *ry) {
     uint64_t b = 0;
     int32_t sl[2] = {0, 0}, sr[2] = {0, 0};
     plat_mutex_lock(&lock);
@@ -922,6 +924,7 @@ int input_pad_read(uint64_t *buttons, int32_t *lx, int32_t *ly) {
     *buttons = b;
     *lx = sl[0];
     *ly = sl[1];
+    if (ry) *ry = sr[1];
     return ok;
 }
 

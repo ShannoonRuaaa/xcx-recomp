@@ -801,6 +801,25 @@ class LayoutTest(unittest.TestCase):
 class IniTest(unittest.TestCase):
     EXAMPLE = '[display]\n# vk_present = mailbox\n\n[language]\n# locale = en-US\n# lang = en-US\n# x = 1\n'
 
+    def test_code_cheats_follow_the_mods_folder(self):
+        from installer import steps
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, clear=False):
+            os.environ.pop('XCX_MOD_DIR', None)
+            dest = Path(tmp)
+            log = []
+            ctx = SimpleNamespace(dest=dest, reporter=SimpleNamespace(log=log.append))
+            for name in ('shared', 'mods'):
+                path = dest / name / 'example' / 'cheats' / 'game.txt'
+                path.parent.mkdir(parents=True)
+                path.write_text('test')
+            shared = dest / 'shared'
+            (dest / 'xcx.ini').write_text(f'[files]\nmod_dir = {shared}\n', encoding='utf-8')
+            self.assertEqual(steps.cheat_files_in(steps.cheat_folder(ctx)), [shared / 'example/cheats/game.txt'])
+            os.environ['XCX_MOD_DIR'] = str(dest / 'missing')
+            self.assertEqual(steps.cheat_files_in(steps.cheat_folder(ctx)), [])
+            self.assertIn('missing', log[-1])
+
     def test_example_line_is_activated(self):
         out = ini.set_language(self.EXAMPLE, 'ru')
         self.assertIn('\nlang = ru\n', out)

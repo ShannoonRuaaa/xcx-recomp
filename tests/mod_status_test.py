@@ -2,8 +2,8 @@
 
     python tests/mod_status_test.py -v      (needs clang: MSYS2 UCRT64, or XCX_CLANG=<path to clang>)
 
-Builds tests/mod_status_check.c (which includes runtime/mod_status.c) with runtime/ui_text.c and runs it. How the
-Mods tab draws the lines is checked by tests/mods_library_test.py.
+Builds tests/mod_status_check.c (which includes runtime/mod_status.c) with runtime/ui_text.c and runs it. The
+line on a mod's page is checked by tests/mod_catalog_page_test.py.
 """
 import os
 import shutil

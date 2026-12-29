@@ -2,6 +2,7 @@
 
     {"format": 1, "release": "...", "complete": "<release>", "lang": "en-US",
      "inputs": {"extracted": "<the game folder or .nup the extraction read>"},
+     "setup": "<absolute path>",
      "paths": {"base": "<the same, as an absolute path>"},
      "steps": {"<step>": {"key": "<input fingerprint>", "release": "...", "finished": "<UTC time>", "seconds": 12.3,
                           ...the step's own fields}}}
@@ -13,6 +14,8 @@ Beside it, xcx-install.done is there only while the folder holds a finished buil
 file alone (recomplauncher.json, prepare.done).
 Records of earlier releases name other inputs ("base", "update", "dlc", "keys"); nothing reads those, and the finished
 steps of such a folder stay current.
+"setup" is the Setup that last built or started the game: its folder, or the .AppImage file. The game takes Clang and
+wasm2c from it to make a mod's .wasm ready (runtime/wasm_setup.c, docs/wasm-mods.md).
 "paths" is the player's game as the last run named it (installer/recent.py, merge_paths), so the next setup
 window fills it in.
 """
@@ -60,6 +63,21 @@ def save(dest, data):
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, path)
+
+
+def note_setup(dest, setup):
+    """Records the Setup that starts the game in dest, when it is another than the last one. Never raises: the game starts without it.
+    No lock: another Setup changing the same record in these milliseconds is as unlikely as with the build's own saves.
+    Not while a swap cut short waits to be undone (update/swap.json, installer/update.py recover): it knows its install by this record."""
+    if os.path.lexists(Path(dest) / 'update' / 'swap.json'):
+        return
+    try:
+        data = load(dest)
+        if setup and data and data.get('setup') != str(setup):
+            data['setup'] = str(setup)
+            save(dest, data)
+    except (StateError, OSError, ValueError):
+        pass
 
 
 def mark_done(dest, release):

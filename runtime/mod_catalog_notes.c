@@ -4,6 +4,7 @@
 #include "mod_json.h"
 #include "mod_page.h"
 #include "mod_rules.h"
+#include "mod_screen_row.h"
 #include "mod_state.h"
 #include "mod_was.h"
 #include "platform/platform.h"
@@ -140,8 +141,8 @@ static void requires_too(const char *id, const char *json, size_t n, ModNotes *o
     if (unmet == 1) refused(json, n, out, MOD_NOTE_REQUIRES, MOD_EFFECT_MOD, "requires", why);
 }
 
-// What is wrong with a .wasm script: 0, or the note's code with, for MOD_NOTE_WASM_FILE, the reason in why.
-static int wasm_wrong(const char *path, char *why, size_t cap) {
+// What is wrong with a .wasm file: 0, or the note's code with, for MOD_NOTE_WASM_FILE, the reason in why. page (or NULL): whether a good one has a page.
+static int wasm_wrong(const char *path, char *why, size_t cap, int *page) {
     const int64_t size = plat_file_size(path);
     if (size < 0) return MOD_NOTE_SCRIPT_MISSING;
     if (size > 1 << 20) return MOD_NOTE_SCRIPT_BIG;   // wasm_check.c's
@@ -149,7 +150,11 @@ static int wasm_wrong(const char *path, char *why, size_t cap) {
     uint8_t *data = size ? plat_file_read(path, &n) : NULL;
     WasmChecked m;
     const int ok = data && wasm_check(data, (size_t)n, &m, why, cap);
-    if (ok) free(m.bytes);
+    if (ok) {
+        for (int i = 0; page && wasm_export_names[i]; i++)
+            if (!strcmp(wasm_export_names[i], "screen_open")) *page = (int)(m.exports >> i & 1);   // with it come the other two (wasm_check.c)
+        free(m.bytes);
+    }
     else if (!data) snprintf(why, cap, "it is empty or can't be read");
     free(data);
     return ok ? 0 : MOD_NOTE_WASM_FILE;
@@ -159,7 +164,7 @@ static int wasm_wrong(const char *path, char *why, size_t cap) {
 static int script_file(const char *dir, const char *name) {
     char path[4400], why[200];
     if (snprintf(path, sizeof path, "%s/%s", dir, name) >= (int)sizeof path) return MOD_SCRIPT_UNKNOWN;
-    if (strstr(name, ".wasm")) return wasm_wrong(path, why, sizeof why) ? MOD_SCRIPT_UNKNOWN : MOD_SCRIPT_OK;   // mod_notes.c, script_ok: only at the end
+    if (strstr(name, ".wasm")) return wasm_wrong(path, why, sizeof why, NULL) ? MOD_SCRIPT_UNKNOWN : MOD_SCRIPT_OK;   // mod_notes.c, script_ok: only at the end
     const int64_t size = plat_file_size(path);
     if (size < 0) return MOD_SCRIPT_MISSING;
     if (size > 65536) return MOD_SCRIPT_BIG;   // mod_package.c: mod_internal.h's MOD_SOURCE_LIMIT
@@ -176,16 +181,45 @@ static int script_state(const char *dir, const ModNotesFiles *f) {
 }
 
 // A mod whose mod.json names a .wasm the game can't use is left out whole, also with a mod.ini beside it or a mistake in mod.json:
-// the name is looked for as wasm_make.c file_of does.
-static void wasm_too(const char *dir, const char *json, size_t n, ModNotes *out) {
+// the name is looked for as wasm_make.c files_of does. at: "script", "draw" or "menu.screen".
+static void wasm_too(const char *dir, const char *json, size_t n, const char *at, ModNotes *out) {
     char name[64], path[4400], why[200];
-    const size_t len = json_copy(json, n, "script", name, sizeof name) ? strlen(name) : 0;
+    size_t in = n;
+    const char *from = strcmp(at, "menu.screen") ? json : json_object(json, n, "menu", &in);
+    const size_t len = from && json_copy(from, in, from == json ? at : "screen", name, sizeof name) ? strlen(name) : 0;
     if (len <= 5 || strcmp(name + len - 5, ".wasm") || strspn(name, "abcdefghijklmnopqrstuvwxyz0123456789_-") != len - 5 ||
         snprintf(path, sizeof path, "%s/%s", dir, name) >= (int)sizeof path) return;
-    const int code = wasm_wrong(path, why, sizeof why);
+    const int code = wasm_wrong(path, why, sizeof why, NULL);
     if (!code) return;
-    ModNote *x = refused(json, n, out, code, MOD_EFFECT_MOD, "script", code == MOD_NOTE_WASM_FILE ? why : name);
+    ModNote *x = refused(json, n, out, code, MOD_EFFECT_MOD, at, code == MOD_NOTE_WASM_FILE ? why : name);
     if (code == MOD_NOTE_SCRIPT_BIG) reason(x->b, sizeof x->b, "1 MB");
+}
+
+// "draw", as mod_draw.c module_of reads it: with another name, or without "wasm-draw", nothing is drawn and the rest of the mod loads.
+static void draw_too(const char *dir, const char *json, size_t n, ModNotes *out) {
+    char name[64] = "", script[64] = "";
+    if (!json_has(json, n, "draw")) return;
+    const size_t len = json_copy(json, n, "draw", name, sizeof name) ? strlen(name) : 0;
+    if (len <= 5 || strcmp(name + len - 5, ".wasm") || strspn(name, "abcdefghijklmnopqrstuvwxyz0123456789_-") != len - 5) {
+        refused(json, n, out, MOD_NOTE_DRAW_NAME, MOD_EFFECT_VALUE, "draw", name);
+        return;
+    }
+    if (!json_lists(json, json + n, "requires", "wasm-draw")) refused(json, n, out, MOD_NOTE_DRAW_REQUIRES, MOD_EFFECT_VALUE, "draw", "");
+    if (!json_copy(json, n, "script", script, sizeof script) || strcmp(script, name)) wasm_too(dir, json, n, "draw", out);   // one file for both: said once
+}
+
+// "menu": without a row (mod_screen.c read_row) the rest of the mod loads, but its file is asked for all the same (wasm_make.c files_of).
+static void menu_too(const char *dir, const char *json, size_t n, ModNotes *out) {
+    ModScreenRow r;
+    char script[64] = "", draw[64] = "", path[4400], bad[200];
+    const char *why;
+    int page = 0;
+    if (!mod_screen_row_read(json, n, &r, &why)) {
+        if (why) refused(json, n, out, MOD_NOTE_MENU, MOD_EFFECT_VALUE, "menu", why);
+    } else if (snprintf(path, sizeof path, "%s/%s", dir, r.file) < (int)sizeof path && !wasm_wrong(path, bad, sizeof bad, &page) && !page)
+        refused(json, n, out, MOD_NOTE_MENU, MOD_EFFECT_VALUE, "menu.screen", "its module has no page (screen_open, screen_input and screen_draw)");   // mod_screen.c load
+    json_copy(json, n, "script", script, sizeof script), json_copy(json, n, "draw", draw, sizeof draw);
+    if (strcmp(r.file, script) && strcmp(r.file, draw)) wasm_too(dir, json, n, "menu.screen", out);   // one file for more than one: said once
 }
 
 // The Lua host opens nothing through a link (mod_package.c snapshot), though the game's other readers do. A mod of one script is
@@ -221,7 +255,7 @@ static int script_runs(const char *dir, const ModNotesFiles *f) {
     if ((v = json_value(s, end, "id", &str, &n)) && (!str || n != strlen(f->folder) || memcmp(v, f->folder, n))) return 0;
     if ((v = json_value(s, end, "api", &str, &n)) && (str || n != 1 || (*v != '1' && *v != '2'))) return 0;
     if ((v = json_value(s, end, "coop", &str, &n)) &&
-        !(str && ((n == 6 && !memcmp(v, "shared", 6)) || (n == 5 && !memcmp(v, "local", 5))))) return 0;
+        !(str && ((n == 6 && !memcmp(v, "shared", 6)) || (n == 5 && (!memcmp(v, "local", 5) || !memcmp(v, "never", 5)))))) return 0;
     if (!(v = json_value(s, end, "script", &str, &n)) || !str || n >= sizeof name) return 0;
     const size_t stem = json_script_stem(v, n);
     if (!stem) return 0;
@@ -248,7 +282,9 @@ int cat_notes_read_disk(const char *id, ModNotes *out) {
         settings_too(json, f.json_n, out);
         rules_too(id, json, f.json_n, out);
         requires_too(id, json, f.json_n, out);
-        wasm_too(dir, json, f.json_n, out);
+        wasm_too(dir, json, f.json_n, "script", out);
+        draw_too(dir, json, f.json_n, out);
+        menu_too(dir, json, f.json_n, out);
     }
     const int linked = links_too(dir, &f, out);
     for (int i = 0; i < out->count && !linked; i++)
@@ -280,7 +316,7 @@ void cat_note_text(const ModNote *n, char *out, size_t cap) {
         T(FORM), T(NUMBERED), T(SETTINGS), [MOD_NOTE_WAS] = UI_CAT_CHECK_WAS,
         [MOD_NOTE_RULES] = UI_CAT_CHECK_RULES, [MOD_NOTE_REQUIRES] = UI_CAT_CHECK_REQUIRES, T(FOLDER_ID), T(SCRIPT_NAME), T(SCRIPT_MISSING), T(SCRIPT_BIG), T(SCRIPT_COMPILED), [MOD_NOTE_SCRIPT_LINK] = UI_CAT_CHECK_SCRIPT_LINK,
         [MOD_NOTE_WASM_REQUIRES] = UI_CAT_CHECK_WASM_REQUIRES, [MOD_NOTE_WASM_API] = UI_CAT_CHECK_WASM_API,
-        [MOD_NOTE_WASM_FILE] = UI_CAT_CHECK_WASM_FILE, T(INI_LINE)};
+        [MOD_NOTE_WASM_FILE] = UI_CAT_CHECK_WASM_FILE, [MOD_NOTE_DRAW_NAME] = UI_CAT_CHECK_DRAW_NAME, [MOD_NOTE_DRAW_REQUIRES] = UI_CAT_CHECK_DRAW_REQUIRES, [MOD_NOTE_MENU] = UI_CAT_CHECK_MENU, T(INI_LINE)};
 #undef T
     static const UiTextId does[MOD_EFFECTS] = {
         UI_CAT_NOTE_DOES_NONE, UI_CAT_NOTE_DOES_CUT, UI_CAT_NOTE_DOES_DEFAULT, UI_CAT_NOTE_DOES_VALUE, UI_CAT_NOTE_DOES_ENTRY,
@@ -300,5 +336,16 @@ void cat_note_text(const ModNote *n, char *out, size_t cap) {
     const int skipped = n->code >= MOD_NOTE_UNKNOWN && n->code <= MOD_NOTE_NOT_IN_CARD;
     if (w > 0 && (size_t)w < cap && (n->effect != MOD_EFFECT_NONE || skipped))
         // a reader's own words end without a period (all of them English); the other sentences bring theirs
-        snprintf(out + w, cap - (size_t)w, "%s %s", (n->code == MOD_NOTE_SETTINGS || n->code == MOD_NOTE_RULES || n->code == MOD_NOTE_WASM_FILE) && out[w - 1] != '.' ? "." : "", menu_text(does[n->effect]));
+        snprintf(out + w, cap - (size_t)w, "%s %s", (n->code == MOD_NOTE_SETTINGS || n->code == MOD_NOTE_RULES || n->code == MOD_NOTE_WASM_FILE || n->code == MOD_NOTE_MENU) && out[w - 1] != '.' ? "." : "", menu_text(does[n->effect]));
+}
+
+void cat_note_place(const ModNote *n, char *out, size_t cap) {
+    const char *file = n->file == MOD_FILE_INI ? "mod.ini" : "mod.json";
+    char line[80];
+    if (n->line) snprintf(line, sizeof line, menu_text(UI_CAT_NOTE_AT_LINE), file, n->line);
+    else snprintf(line, sizeof line, "%s", file);
+    char at[80 + MOD_NOTE_KEY + 4];
+    snprintf(at, sizeof at, "%s%s%s", line, n->key[0] ? ": " : "", n->key);
+    if (n->times > 1) snprintf(out, cap, menu_text(UI_CAT_NOTE_TIMES), at, n->times);
+    else snprintf(out, cap, "%s", at);
 }

@@ -860,7 +860,7 @@ static void ini_value(W *w, const char *key, const char *v, size_t n) {
         if (!n) note(w, v, MOD_NOTE_EMPTY_TEXT, effect, NULL, NULL);
         else if (n > 96) note(w, v, MOD_NOTE_LONG, effect, "96", NULL);
     } else if (!strcmp(key, "coop")) {
-        if (!list_has("|shared|local|", v, n)) note(w, v, MOD_NOTE_WORD, effect, a, "shared, local");
+        if (!list_has("|shared|local|never|", v, n)) note(w, v, MOD_NOTE_WORD, effect, a, "shared, local, never");
     } else {
         int count = 0;
         for (size_t i = 0; n && i <= n;) {   // a,b,c
@@ -1090,7 +1090,7 @@ const char *mod_note_code_name(int code) {
         "unknown-key", "misspelled-key", "key-belongs-in-card", "key-not-in-card", "key-twice", "key-missing", "wrong-type", "too-long", "empty-text",
         "too-many", "too-few", "out-of-range", "unknown-word", "bad-id", "bad-name", "bad-tag", "bad-link", "bad-picture", "webp-picture",
         "bad-version", "bad-form", "own-number", "settings-refused", "old-name-skipped", "rules-refused", "requires-unmet", "id-not-folder", "bad-script-name", "script-missing", "script-big",
-        "script-compiled", "script-link", "wasm-requires", "wasm-api", "wasm-file", "ini-line"};
+        "script-compiled", "script-link", "wasm-requires", "wasm-api", "wasm-file", "bad-draw-name", "draw-requires", "menu-refused", "ini-line"};
     _Static_assert(sizeof names / sizeof *names == MOD_NOTE_CODES, "a name for each ModNoteCode");
     return code >= 0 && code < MOD_NOTE_CODES ? names[code] : names[0];
 }

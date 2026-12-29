@@ -34,6 +34,7 @@ typedef struct {
     int note_kind,note_count;   // what save_note says: MOD_NOTE_*, and how many values a MOD_NOTE_UNFIT is about
     int status,field_count,persistence_dirty;
     int stored_unread;   // the stored settings could not be read at the start (mod_settings_load): a save keeps a copy of them
+    int at_start;   // turning it on or off waits for the next start (mod_runtime.c, mod_runtime_switch)
     int page_version,section_count;   // 1 or 2 (0: no page); sections of a version 2 page
     char section_id[MOD_SECTION_MAX][65],section_title[MOD_SECTION_MAX][97];
     ModButton buttons[MOD_BUTTON_MAX];int button_count,provider_available,provider_pending;
@@ -50,6 +51,8 @@ typedef struct {
 typedef struct ModAction { uint64_t generation,session; char mod[65],field[65]; int type,value; } ModAction;
 void mod_ui_reset(const char *settings_root);
 void mod_ui_publish(const ModView *view);
+// The rows of mods that known says no to are off: one that waited, or could not run, and is on no more.
+void mod_ui_only(int (*known)(void *of,const char *id),void *of);
 void mod_ui_snapshot(ModSnapshot *out);
 // The same for a caller that takes one every frame into a snapshot of its own (static, zeroed at first, only read):
 // the views are copied again only when one was published since its last call (changes).
@@ -57,6 +60,9 @@ void mod_ui_snapshot_since(ModSnapshot *out);
 // One view's state without a snapshot (one is too big for a stack): 1 when mod id is loaded and, page given, its page
 // is that one.
 int mod_ui_loaded(const char *id,const char *page);
+// The ids of the Lua mods whose script this start runs (loaded, starting or stopped by a fault), up to cap: how many.
+int mod_ui_running(char (*ids)[65],int cap);
+uint64_t mod_ui_changes(void);   // another number whenever a view may have changed: a script started, stopped or gave another page
 void mod_ui_interaction(int active);
 int mod_ui_submit(const ModAction *action);
 int mod_ui_action_current(const ModAction *action);

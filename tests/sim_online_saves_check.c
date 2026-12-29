@@ -21,6 +21,8 @@ int sim_online_available(void) { return available; }
 int sim_online_prompt_on(void) { return prompt_on; }
 static int coop;
 int online_coop_available(void) { return coop; }
+static int kept_out;   // a mod that is not for co-op runs
+int online_kept_out(int mode) { return kept_out && mode == ONLINE_COOP; }
 int plat_mem_readable(uint64_t addr, size_t n) { return addr && n; }
 int online_owner(int opt) { return opt >= 0 && opt < OPT_COUNT ? owners[opt] : OWN_GAME; }
 int sim_owns(int opt) { return online_owner(opt) == OWN_SIM; }
@@ -235,26 +237,28 @@ static void check_prompt_rows(int lang) {   // in every language of the game
     int done;
     active = 0, prompt_on = 1;
     n = file(f, one_of(s, ls), &ls, 1);
-    // Without a co-op add-on the message says why Co-op is grayed; with one, that it plays with friends.
-    for (coop = 1; coop >= 0; coop--) {
+    // The message says why Co-op is grayed, without a co-op add-on and while a mod that is not for co-op runs; else that it plays with friends.
+    static const int says[2][2] = {{PROMPT_NO_COOP, PROMPT_NO_COOP}, {PROMPT_COOP, PROMPT_KEPT_OUT}};   // by coop, kept_out
+    for (int way = 3; way >= 0; way--) {
+        coop = way >> 1, kept_out = way & 1;
         uint8_t *m = apply(f, n, texts_in(lang), &outn, &done);
         CHECK(m && done == 4);
         if (!m) continue;
         const uint8_t *t = m + at(m + 16);
         int seen = 0;
         for (int k = 0; k < NLINES; k++) {
-            if (lines[k].kind != PROMPT_COOP && lines[k].kind != PROMPT_NO_COOP) continue;
+            if (lines[k].kind != PROMPT_COOP && lines[k].kind != PROMPT_NO_COOP && lines[k].kind != PROMPT_KEPT_OUT) continue;
             for (uint32_t r = 0; r < 5; r++) {
                 if (ids[r] != lines[k].row) continue;
                 const char *got = (const char *)t + at(t + 40) + at(t + at(t + 32) + 8 * r + 4);
-                CHECK(!strcmp(got, lines[k].text[lang]) == (lines[k].kind == (coop ? PROMPT_COOP : PROMPT_NO_COOP)));
+                CHECK(!strcmp(got, lines[k].text[lang]) == (lines[k].kind == says[coop][kept_out]));
                 seen++;
             }
         }
-        CHECK(seen == 2);
+        CHECK(seen == 3);
         free(m);
     }
-    coop = 0;
+    coop = kept_out = 0;
     uint8_t *o = apply(f, n, texts_in(lang), &outn, &done);
     CHECK(o && done == 4);
     int msg = -1;
@@ -262,7 +266,7 @@ static void check_prompt_rows(int lang) {   // in every language of the game
         if (lines[k].kind == ALL) continue;
         CHECK(line_row[k] != 0);
         if (lines[k].row == 1549847829u && msg < 0) msg = line_row[k];
-        else if (lines[k].row == 1549847829u) CHECK(line_row[k] == msg);   // both variants on the one row
+        else if (lines[k].row == 1549847829u) CHECK(line_row[k] == msg);   // every variant on the one row
     }
     if (o) {
         const uint8_t *t = o + at(o + 16);
@@ -271,7 +275,7 @@ static void check_prompt_rows(int lang) {   // in every language of the game
             const char *got = at(t + ro + 8 * r + 4) ? (const char *)t + so + at(t + ro + 8 * r + 4) : NULL;
             const char *want = NULL;
             for (int k = 0; k < NLINES; k++)
-                if (lines[k].row == ids[r] && lines[k].kind != ALL && lines[k].kind != PROMPT_COOP) want = lines[k].text[lang];
+                if (lines[k].row == ids[r] && lines[k].kind != ALL && lines[k].kind != PROMPT_COOP && lines[k].kind != PROMPT_KEPT_OUT) want = lines[k].text[lang];
             CHECK(want ? got && !strcmp(got, want) : !got);
         }
         free(o);

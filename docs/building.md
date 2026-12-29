@@ -334,7 +334,8 @@ tag pushed to a fork, or a run started by hand, runs it without a pull request:
 - `tools/ci_tests.py`: the tests in `tests/` that need no game files, on both systems. A skip it doesn't expect
   fails the run. `python tools/ci_tests.py --list` shows what runs on this system and what is left out, and why. The
   long tests in its `TOGETHER` run up to four at once (`--jobs`), then every other test runs alone. The two parts
-  are two jobs on each system (`--part`);
+  are jobs of their own (`--part`), and the tests that run alone are shared out over three Windows and two Linux
+  runners (`--shard`), balanced by the times in `SECONDS`: a new test that takes 5 seconds or more gets a line there;
 - `tools/pr_checks.py --base origin/master`: what the change adds, against its base. A patch site one set
   patches twice, two lines of one site that expect different original words (both stop the generator, which only runs
   with the game's modules), or a committed conflict marker fails it. It warns about a site or patch-page slot another set already uses, a new setting row

@@ -40,8 +40,8 @@ class HeldTest(unittest.TestCase):
 
     def test_the_lists(self):
         every = [(c, k) for c in CHAPTERS for k in held.after(c)]
-        self.assertEqual(len(every), 58)
-        self.assertEqual(len({k for _, k in every}), 58)        # none twice
+        self.assertEqual(len(every), 43)
+        self.assertEqual(len({k for _, k in every}), 43)        # none twice
         for listed in LISTS:
             self.assertLessEqual({*listed}, {*CHAPTERS})
         for c in CHAPTERS:
@@ -61,7 +61,7 @@ class HeldTest(unittest.TestCase):
     def test_no_entry_changed_by_mistake(self):
         """The sum of all entries: a mistyped digit or an entry moved to another chapter shows here."""
         text = repr([(c, sorted(held.after(c).items())) for c in CHAPTERS])
-        self.assertEqual(zlib.crc32(text.encode()), 826111898,
+        self.assertEqual(zlib.crc32(text.encode()), 2317289009,
                          'a list changed: check it against the saves, then update this')
 
     def test_a_state_has_the_lists_of_its_finished_chapters(self):
@@ -71,8 +71,8 @@ class HeldTest(unittest.TestCase):
         self.assertEqual(self.state(story=1001).flags, held.after(0))
 
     def test_what_the_state_says_stays(self):
-        flags = self.state([4], flags={(1, 6527): 0}).flags
-        self.assertEqual((flags[1, 6527], flags[1, 6528]), (0, 1))
+        flags = self.state([5], flags={(1, 6595): 0}).flags
+        self.assertEqual((flags[1, 6595], flags[1, 6596]), (0, 1))
 
     def test_the_boxes_are_reported(self):
         """Only those the list opens: one the state speaks of already is not its doing."""

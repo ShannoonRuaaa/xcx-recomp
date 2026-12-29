@@ -13,17 +13,17 @@ PROLOGUE = {
     0: [39450, 39451, 39452, 39453, 39454, 39455, 39456,    # the seen marks of its scenes (before SCENE_SEEN)
         35346],                                             # its script sets this one
 }
-PLACES = {      # found on the way: column flg of the place table. No FrontierNav sites: one is found with its probe
-    4: [6527, 6528],
-    5: [6595, 6596, 6628],
-    6: [6550, 6551],
+# Found on the way: column flg of the place table. visited.py finds those the missions lead to, and a FrontierNav site
+# is found with its probe.
+PLACES = {
+    4: [6527],
+    5: [6595, 6596],
+    6: [6551],
     8: [6841],
-    9: [6666, 6675],
-    10: [6668, 6670, 6846],
-    11: [6740, 6749, 6750, 6851],
-    12: [6850, 6917],
-    13.1: [6604, 6608],
-    13.2: [6470, 6516, 6618, 6688, 6748],
+    10: [6670, 6846],
+    11: [6740, 6749],
+    12: [6850],
+    13.1: [6608],
 }
 REGIONS = {     # discovered regions (REGION_FLAG + zone) without a place that places.mark_regions could go by
     7: [6167],

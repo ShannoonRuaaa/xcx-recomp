@@ -20,6 +20,8 @@ CFG_ROW("BRIGHTNESS", "display", "100", "40..120", LIVE)
 CFG_CREDIT("BRIGHTNESS", NULL, "jmars125", NULL)
 CFG_ROW("PICTURE_FIT", "display", "keep", "keep|stretch", LIVE)
 CFG_CREDIT("PICTURE_FIT", NULL, "wdiasjunior", NULL)
+CFG_ROW("MOVIE_ASPECT", "display", "keep", "keep|stretch", LIVE)   // cutscene movies: black bars or stretched; from the next movie
+CFG_CREDIT("MOVIE_ASPECT", NULL, "ShannoonRuaaa", "TotK Recomp")
 CFG_ROW("DEVICE_PROFILE", "display", "auto", "auto|desktop|deck", RESTART)
 CFG_CREDIT("DEVICE_PROFILE", NULL, "wdiasjunior", NULL)
 CFG_ROW("FPS_LIMIT", "display", "60", "30|40|45|60|72|80|90|120|144|display", LIVE)

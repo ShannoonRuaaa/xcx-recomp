@@ -1,18 +1,45 @@
-// runtime/battle_spoils.c on its own, for tests/battle_spoils_test.py: the setting and the window's hooks, and the
+// runtime/battle_spoils.c with mod_switch.c, for tests/battle_spoils_test.py: the mod's switch and the window's hooks, and the
 // panel's list: what goes first, what shares a line, what a full list gives up, a second fight's loot. No game files.
 #include <stdio.h>
 #include <stdlib.h>
+#include "../runtime/mod_switch.c"
+#include "../runtime/mod_carry_rows.c"
 #include "../runtime/battle_spoils.c"
+#include "../runtime/stack_size.c"
+static int seen_up;   // the window told as up (game_field.c)
+void field_spoils_seen(void) { seen_up++; }
 
 const char rt_game_name[] = GAME;
 static int fails;
-static const char *setting = "original";
+static const char *setting = "original", *env_word;   // the mod: on for "streamlined"; the environment's word, NULL for none
 static unsigned version;
 static int there = 1;
 static RtLoaded module;
 
-const char *cfg_value(const char *name) { return strcmp(name, "XCX_BATTLE_SPOILS") ? "" : setting; }
-unsigned cfg_version(void) { return version; }
+int cfg_from_env(const char *name) { return !strcmp(name, "XCX_BATTLE_SPOILS") && env_word; }
+const char *cfg_get(const char *name) { return cfg_from_env(name) ? env_word : NULL; }
+static int bigger;   // Bigger Item Stacks is on
+int mod_state_feature(const char *feature, char *owner, size_t cap) {
+    (void)owner, (void)cap;
+    if (!strcmp(feature, "stack-size")) return bigger;
+    return !strcmp(feature, "battle-spoils") && !strcmp(setting, "streamlined");
+}
+uint32_t mod_state_features_version(void) { return version; }
+static uint32_t pages;   // the mod's settings page: its version and its three choices, NULL for a page not read
+static const char *chosen[3];
+uint32_t mod_data_pages_version(void) { return pages; }
+const char *romfs_mods_dir(void) { return "mods"; }
+int plat_fs_kind(const char *path) { return (void)path, PLAT_FS_MISSING; }
+int mod_data_page_value(const char *folder, const char *field, int *type, int *value, char *option, size_t cap) {
+    static const char *const fields[3] = {"time", "items", "cards"};
+    for (int i = 0; i < 3; i++)
+        if (!strcmp(folder, "battle-spoils") && !strcmp(field, fields[i]) && chosen[i])
+            return *type = MOD_ENUM, *value = 0, snprintf(option, cap, "%s", chosen[i]), 1;
+    return 0;
+}
+static int loads, on_at_load;   // the folder's texts: read once, before the feature is on for the overlay
+int folder_texts_load(FolderTexts *t) { return (void)t, loads++, on_at_load |= rt_battle_spoils_on(), 0; }
+const char *folder_text(const FolderTexts *t, int i) { return t->use[i].name; }
 const RtLoaded *ldr_module(int i) { return i == 0 && there ? &module : NULL; }
 static uint64_t now_ms = 1000;
 uint64_t plat_now_ns(void) { return now_ms * 1000000u; }
@@ -20,8 +47,6 @@ const char *ov_language(void) { return "en-US"; }
 uint32_t mod_state_loads(void) { return 0; }
 int movie_playing(void) { return 0; }
 int rt_world_loaded(void) { return 0; }
-static uint32_t most = STACK_SIZE_GAME;   // what the bag takes of one item now
-uint32_t stack_size_of(uint32_t type) { return (void)type, most; }
 void rt_log(const char *fmt, ...) { (void)fmt; }
 static uint64_t calls[32];   // the game's functions called, main+offset
 static int n_calls;
@@ -78,7 +103,7 @@ static void chained(void) {
         for (int j = 0; j < 3; j++) snprintf(b[j], 16, "x%d.%d", i, j);
         fight(3, n), now_ms += 500;
     }
-    if (!rt_spoils_list_view(&V, L, SHOWN) || V.items != 129 || V.lines > SHOWN - 10 || V.len_ms - V.t_ms > MAX_RUN_MS + 3000 ||
+    if (!rt_spoils_list_view(&V, L, SHOWN) || V.items != 129 || V.lines > SHOWN - 10 || V.len_ms - V.t_ms > paces[1].most_ms + 3000 ||
         strcmp(L[V.lines - 1].name, "x39.2"))
         fails++, printf("FAIL many: %u items, %d lines, %u ms to go\n", V.items, V.lines, V.len_ms - V.t_ms);
     now_ms += 60000;
@@ -141,8 +166,11 @@ static void hand_over(void) {
     c->x[0] = (uint64_t)(uintptr_t)win;
     window_starts(), on = 1, memcpy(win + STEP, &two, 4);   // switched on while the game's window is up: it stays
     if (rt_battle_spoils_step(c) || n_calls) fails++, puts("FAIL hand-over: a window begun at Original taken");
+    if (!seen_up) fails++, puts("FAIL a window the player sees, not told as up");
+    seen_up = 0;
     window_starts(), on = 0;   // switched off after step 1: this window is still ours
     if (rt_battle_spoils_step(c) != 1) fails++, puts("FAIL hand-over: step 2 ran");
+    if (seen_up) fails++, puts("FAIL a window nobody sees told as up");
     memcpy(&step, win + STEP, 4);
     int gave = 0;
     for (int i = 0; i < n_calls; i++) gave += calls[i] == GIVE, fails += calls[i] == AFTER || calls[i] == DONE;
@@ -184,18 +212,19 @@ static void box(void) {
     n_list = 0, free(gd);
 }
 
-// Copies sold: only those past a full stack, at the game's 99 and at Bigger Item Stacks' 255.
+// Copies sold: only those past a full stack, at the game's 99 and at Bigger Item Stacks' 255 (2.0.0 only).
 static void sold(void) {
-    static const struct { uint32_t most, ty, had, n, sold; } t[] = {
-        {99, 26, 98, 5, 4}, {99, 26, 99, 5, 5}, {99, 26, 94, 5, 0}, {99, 26, 200, 5, 5},   // 200: held since the mod was on
-        {255, 26, 98, 5, 0}, {255, 26, 253, 5, 3}, {255, 26, 250, 5, 0}, {255, 26, 255, 5, 5},
-        {255, 29, 255, 5, 0}, {99, 1, 99, 5, 0}};   // precious items and gear are never sold
+    static const struct { int bigger; uint32_t ty, had, n, sold; } t[] = {
+        {0, 26, 98, 5, 4}, {0, 26, 99, 5, 5}, {0, 26, 94, 5, 0}, {0, 26, 200, 5, 5},   // 200: held since the mod was on
+        {1, 26, 98, 5, 0}, {1, 26, 253, 5, 3}, {1, 26, 250, 5, 0}, {1, 26, 255, 5, 5},
+        {1, 29, 255, 5, 0}, {0, 1, 99, 5, 0}};   // precious items and gear are never sold
     for (unsigned i = 0; i < sizeof t / sizeof *t; i++) {
-        most = t[i].most;
+        if (t[i].bigger && !rt_stack_size_available()) continue;
+        bigger = t[i].bigger, version++;
         const uint32_t got = copies_sold(t[i].ty, t[i].had, t[i].n);
-        if (got != t[i].sold) fails++, printf("FAIL sold: %u + %u of type %u at %u: %u, wanted %u\n", t[i].had, t[i].n, t[i].ty, most, got, t[i].sold);
+        if (got != t[i].sold) fails++, printf("FAIL sold: %u + %u of type %u, mod %d: %u, wanted %u\n", t[i].had, t[i].n, t[i].ty, bigger, got, t[i].sold);
     }
-    most = STACK_SIZE_GAME;
+    bigger = 0, version++;
 }
 
 // Which characters the overlay's font needs from a system font.
@@ -236,23 +265,126 @@ static void hooks(const char *what, int live) {
         }
 }
 static void set(const char *v) { setting = v, version++, rt_battle_spoils_update(); }
+
+// The mod's own settings, through its page: what each choice does to a fight's lines, their times and cards.
+static void choose(const char *time, const char *items, const char *gear) {
+    chosen[0] = time, chosen[1] = items, chosen[2] = gear, pages++, rt_battle_spoils_update();
+    now_ms += 600000;   // whatever was up is over
+}
+static void loot(const char *name, int rarity, uint32_t type, int key, int traits, uint32_t sold) {
+    RtSpoilsGear g = {.known = traits >= 0, .level = 10, .traits = traits < 0 ? 0 : traits};
+    for (int i = 0; i < g.traits; i++) snprintf(g.trait[i], sizeof g.trait[i], "trait %d", i);
+    list_add(name, rarity, type << 13 | 1, 10, key, 0, traits >= 0 ? &g : NULL);
+    for (int i = 0; i < n_list; i++)
+        if (sold && !strcmp(list[i].name, name)) list[i].sold = sold, list[i].credits = 10 * sold;
+}
+static void haul(void) {   // 7 items: a key item, an Intergalactic and a Rare gun, the Rare one again with other traits, two materials
+    n_list = n_more = 0;
+    loot("fur", 1, MATERIAL, 0, -1, 0), loot("gun", 2, 6, 0, 1, 0), loot("gun", 2, 6, 0, 2, 0), loot("blade", LEGENDARY, 15, 0, 3, 0);
+    loot("prime", PRIME, 6, 0, 3, 0), loot("letter", 1, PRECIOUS, 1, -1, 0), loot("ore", 1, MATERIAL, 0, -1, 1);
+    list_show(7), now_ms += DELAY_MS;
+}
+static void times(const char *what, int n, const uint32_t *ms) {
+    for (int i = 0; i < n; i++)
+        if (L[i].ms + 1 < ms[i] || L[i].ms > ms[i] + 1) fails++, printf("FAIL %s: row %d (%s) %u ms, wanted %u\n", what, i, L[i].name, L[i].ms, ms[i]);
+}
+static int card_count(void) {
+    int n = 0;
+    for (int i = 0; i < V.lines; i++) n += L[i].gear.known;
+    return n;
+}
+static void choices(void) {
+    if (!rt_battle_spoils_available()) return;   // never on: never read
+    set("streamlined");
+    // the page not read, unknown choices and the defaults: all as before there were settings
+    static const char *const same[3][3] = {{NULL, NULL, NULL}, {"quick", "", "x"}, {"normal", "all", "all"}};
+    for (int i = 0; i < 3; i++) {
+        choose(same[i][0], same[i][1], same[i][2]), haul(), panel("defaults", 7, 7, 1);
+        times("defaults", 7, (const uint32_t[]){1600, 2400, 800, 1600, 2000, 2400, 800});
+        if (card_count() != 4 || V.sold != 1 || V.sold_credits != 10) fails++, printf("FAIL defaults: %d cards, %u sold\n", card_count(), V.sold);
+    }
+    choose("brief", "all", "all"), haul(), panel("brief", 7, 7, 1);   // the line with a sold copy keeps its 0.8 s
+    times("brief", 7, (const uint32_t[]){960, 1440, 480, 960, 1200, 1440, 800});
+    choose("long", "all", "all"), haul(), panel("long", 7, 7, 1);
+    times("long", 7, (const uint32_t[]){2800, 4200, 1400, 2800, 3500, 4200, 1400});
+    // the shortest and the longest list at each
+    static const struct { const char *time; uint32_t least, most; } ends[] = {{"brief", 1440, 12000}, {"normal", 2400, 20000}, {"long", 4200, 35000}};
+    for (int i = 0; i < 3; i++) {
+        choose(ends[i].time, "all", "all"), fight(1, (const char *const[]){"a"}), now_ms += DELAY_MS;
+        panel("short", 1, 1, 0), times("short", 1, &ends[i].least);
+        now_ms += 600000, n_list = n_more = 0;
+        char b[16];
+        for (int j = 0; j < LINES; j++) snprintf(b, sizeof b, "item %d", j), add(b, 1, 0);
+        list_show(LINES), now_ms += DELAY_MS, panel("long list", LINES, LINES, 0);
+        uint32_t run = V.len_ms - IN_MS - HOLD_MS - OUT_MS;
+        if (run > ends[i].most || run + LINES < ends[i].most) fails++, printf("FAIL long list: %s, %u ms\n", ends[i].time, run);
+    }
+
+    choose("normal", "all", "prime"), haul(), panel("prime", 6, 7, 1), row("prime", 3, "gun", 2);   // the two Rare guns look the same now
+    times("prime", 6, (const uint32_t[]){1600, 2400, 800, 800, 2400, 800});
+    if (card_count() != 2 || !L[1].gear.known || L[3].gear.known) fails++, printf("FAIL prime: %d cards\n", card_count());
+    choose("normal", "all", "off"), haul(), panel("no cards", 6, 7, 1);
+    times("no cards", 6, (const uint32_t[]){1600, 1600, 800, 800, 800, 800});
+    if (card_count()) fails++, printf("FAIL no cards: %d\n", card_count());
+
+    choose("normal", "no_materials", "all"), haul(), panel("no materials", 5, 7, 1);
+    row("no materials", 0, "letter", 1), row("no materials", 1, "blade", 1);
+    for (int i = 0; i < V.lines; i++)
+        if (!strcmp(L[i].name, "fur") || !strcmp(L[i].name, "ore")) fails++, puts("FAIL no materials: one is listed");
+    if (V.sold != 1 || V.sold_credits != 10) fails++, puts("FAIL no materials: the sold copy isn't counted");
+    // more materials while it is up, also as it fades: the counts go up, nothing else moves
+    for (int i = 0; i < 2; i++) {
+        uint32_t len = V.len_ms, items = V.items, sold = V.sold;
+        int batch = V.batch;
+        if (i) now_ms = shown_at + V.len_ms - 100;
+        n_list = n_more = 0, loot("fur", 1, MATERIAL, 0, -1, 2), list_show(3);
+        panel("materials join", 5, items + 3, 1);
+        if (V.len_ms != len || V.sold != sold + 2 || V.batch == batch) fails++, printf("FAIL materials join: %u ms, %u sold\n", V.len_ms, V.sold);
+    }
+    now_ms += 600000, n_list = n_more = 0, loot("fur", 1, MATERIAL, 0, -1, 0), list_show(1);   // nothing else: no panel at all
+    if (rt_spoils_list_live()) fails++, puts("FAIL no materials: a panel for a fight that gave only those");
+    now_ms += DELAY_MS;
+    if (rt_spoils_list_view(&V, L, SHOWN)) fails++, puts("FAIL no materials: an empty panel");
+    haul(), panel("after it", 5, 7, 1);   // and its count isn't carried over
+    n_list = n_more = 0;   // a full list: materials that aren't shown give up their lines first
+    char b[16];
+    for (int i = 0; i < LINES; i++) snprintf(b, sizeof b, "mat %d", i), loot(b, i ? 1 : LEGENDARY, MATERIAL, 0, -1, 0);
+    loot("gun", 1, 6, 0, 0, 0), count("full of materials", LINES, 1), want("full of materials", 0, "gun", 1);
+
+    choose("normal", "none", "all"), haul();
+    if (rt_spoils_list_live() || rt_spoils_list_view(&V, L, SHOWN)) fails++, puts("FAIL none: a panel");
+    choose("normal", "all", "all"), haul();   // a change while a list is up: its lines keep their times and cards
+    chosen[0] = "long", chosen[2] = "off", pages++, rt_battle_spoils_update();
+    panel("changed while up", 7, 7, 1), times("changed while up", 7, (const uint32_t[]){1600, 2400, 800, 1600, 2000, 2400, 800});
+    if (card_count() != 4) fails++, puts("FAIL changed while up: a card went");
+    chosen[0] = "brief", rt_battle_spoils_update();   // no new version: not read
+    if (pace != 2) fails++, puts("FAIL read without a change");
+    choose(NULL, NULL, NULL), set("original"), n_list = n_more = 0;
+}
+
 static void settings(void) {
     const int has = rt_battle_spoils_available();
     module.base = (uint64_t)(uintptr_t)calloc(1, 0x2800000);
     if (!module.base) { fails++, puts("FAIL: no memory"); return; }
     hooks("before the first present", 0);
-    setting = "streamlined", there = 0;   // a value from the ini, the module not loaded yet
+    setting = "streamlined", there = 0;   // the mod is on, the module not loaded yet
     rt_battle_spoils_update(), hooks("no module yet", 0);
-    there = 1, rt_battle_spoils_update(), hooks("from the ini", has);
-    set("take_all"), hooks("an old word", 0);
+    there = 1, rt_battle_spoils_update(), hooks("on from the start", has);
+    if (loads != has || on_at_load) fails++, printf("FAIL texts: read %d times, on %d\n", loads, on_at_load);
+    env_word = "original", set("streamlined"), hooks("the environment turns it off", 0);
+    env_word = "take_all", set("streamlined"), hooks("an old word", 0);
+    env_word = "streamlined", set("original"), hooks("the environment turns it on", has);
+    env_word = NULL;
     set("original"), hooks("original", 0);
     set("streamlined"), hooks("streamlined", has);
     setting = "original", rt_battle_spoils_update(), hooks("no new version", has);   // not a change: not read
     set("original");
+    if (loads != has) fails++, printf("FAIL texts: read %d times\n", loads);
 }
 
 int main(void) {
     settings();
+    choices();
     hand_over();
     box();
     sold();
@@ -301,11 +433,6 @@ int main(void) {
         trait_amount(gives[i].kind, gives[i].chance, gives[i].p1, gives[i].p2, got, sizeof got);
         if (strcmp(got, gives[i].want)) fails++, printf("FAIL amount %u: %s, wanted %s\n", i, got, gives[i].want);
     }
-
-    static const char *const said[][2] = {{"en-US", "Sold"}, {"de", "Verkauft"}, {"fr-CA", "Vendu"}, {"es-419", "Vendido"},
-                                          {"pt", "Vendido"}, {"ru", "Sold"}, {NULL, "Sold"}};
-    for (unsigned i = 0; i < sizeof said / sizeof *said; i++)
-        if (strcmp(word_sold(said[i][0]), said[i][1])) fails++, printf("FAIL sold %u: %s\n", i, word_sold(said[i][0]));
     printf("battle spoils %s: %d failing\n", GAME, fails);
     return fails != 0;
 }

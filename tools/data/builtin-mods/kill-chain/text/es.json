@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "texts": {
+    "tutorial.1": "Derrota seguidos a enemigos de la misma familia para formar una cadena.\nA partir de cinco, su longitud aparece bajo el minimapa.",
+    "tutorial.2": "Cuanto más larga es la cadena, más fácil es que un enemigo deje un cofre\nmejor. La probabilidad sube a los 5, 10, 20 y 35 seguidos.",
+    "tutorial.3": "El contador se ilumina cuando tu objetivo alargaría la cadena.\nDerrotar a un enemigo de otra familia empieza una nueva.",
+    "tutorial.4": "Esto termina la cadena: {TRAVEL}, llegar a {NLA}, una puerta\na otra zona o que caiga todo el equipo.\nPasar a otra región por tu cuenta no la corta.",
+    "tutorial.title": "Kill Chain"
+  }
+}

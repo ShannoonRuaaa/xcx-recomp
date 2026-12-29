@@ -30,9 +30,17 @@ extern "C" {
 }
 #include "ui/menu_look.h"
 #include "ui/option_rows.h"
+#include "ui/catalog_queue.h"
+#include "ui/catalog_replace.h"
 #include "ui/mods_page.h"
+#include "ui/catalog_covers.h"
+#include "ui/catalog_window.h"
 #include "ui/spoils_panel.h"
+#include "ui/game_font.h"
+#include "ui/ui_pieces.h"
 #include "ui/update_ui.h"
+#include "ui/mod_box.h"
+#include "ui/screen_page.h"
 
 extern "C" {
 #include "builtin_mods.h"
@@ -44,6 +52,7 @@ extern "C" {
 #include "plan_log.h"    // ... and the log: condition
 #include "cheats.h"
 #include "credits.h"
+#include "mod_catalog_queue.h"
 #include "mod_library.h"
 #include "ov.h"
 #include "mods.h"
@@ -63,6 +72,7 @@ extern "C" {
 #include "swkbd.h"
 #include "sysinfo.h"
 #include "target_lines.h"
+#include "feats.h"
 #include "test_hooks.h"
 #include "bug_report.h"
 #include "screenshot.h"
@@ -70,6 +80,10 @@ extern "C" {
 #include "ui_text.h"
 #include "shader_prepare.h"
 #include "mod_events.h"
+#include "game_field.h"
+#include "mod_draw.h"
+#include "mod_screen.h"
+#include "mod_texts.h"
 // host.h and vk.h pull in cpu.h, which is C only: the functions the menu needs from them, as declared there.
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void vk_queue_lock(void);
@@ -77,13 +91,13 @@ void vk_queue_unlock(void);
 void res_sizes(unsigned out[2], unsigned scene[2]);
 int res_output_fits(unsigned w, unsigned h);
 double frame_step_limit_hz(void);
+float res_ui_fit(void);
 void gfx_fit_rect(int cw, int ch, int dw, int dh, int out[4]);
 const char *vk_upscale_mode(void);   // vk_upscale.c: the mode the upscaler last ran in ("DLAA", "Native AA", "Quality", ...); NULL while off
 const char *vk_upscale_started(void);   // vk_upscale.c: the temporal upscaler chosen at start ("dlss", "fsr4", "fsr3"), NULL none
 UiTextId vk_upscale_why(const char *chosen);   // vk_upscale.c: why chosen is not running, UI_TEXT_COUNT when nothing to say
 int rt_day_length_state(void);
 int rt_battle_results_available(void);
-int rt_battle_spoils_available(void);
 int rt_battle_music_available(void);
 extern int vk_mirror_on;   // vk_memory.c: pools used as buffers get a device-local mirror (discrete GPU, or XCX_MEMORY=mirror|verify)
 extern const char rt_game_name[];   // the game version shown, "2.0.0" (tools/build_game.py)
@@ -95,6 +109,7 @@ int rt_crowd_available(void);
 int rt_effects_available(void);   // vk_exec_draw.c: the Effects rows apply on this build
 int sim_online_available(void);   // sim_online.c
 int online_coop_available(void);  // online_route.c: a co-op add-on registered (Co-op and Hybrid)
+int online_kept_out(int mode);    // online_route.c: a mod that runs is not for that Online mode
 int sim_online_pending(void);     // sim_online.c: a change of the Online mode row waits: 1 for the title, 2 the next start
 int online_addon_serves_squad(void);  // online_route.c: the add-on serves Quick Assignment and squad tasks
 int online_mode_setting(void);  // online_route.c: the Online mode as set (ONLINE_* = the row's order)
@@ -115,6 +130,9 @@ static std::atomic<int> g_reset;    // opened or closed since the last laid-out 
 // The Quit Game prompt (menu_quit_prompt) is up in place of the menu: 1 it opened the menu state and closes it with No,
 // 2 it came up over the open menu and No returns there. Closing the menu ends it.
 static std::atomic<int> g_quit;
+// The menu closed (any thread): the mod catalog's window (ui/catalog_window.h), which lives on the menu's thread, goes
+// too at the next frame, so F1 opens on the F1 menu again.
+static std::atomic<int> g_catalog_close;
 // The prompt that asks for the two controllers (menu_pads_prompt), as g_quit: 1 it opened the menu state, 2 it came up
 // over the open menu.
 static std::atomic<int> g_pads;
@@ -133,7 +151,7 @@ static int change_open(int want) {
     if (g_open.load() != open) {
         g_open.store(open);
         if(!open)mod_ui_interaction(0);
-        if (!open) g_quit.store(0);
+        if (!open) g_quit.store(0), g_catalog_close.store(1);
         if (!open && g_pads.exchange(0)) input_pads_done();   // closed over its prompt (F1)
         g_reset.store(1);
         input_menu(open);
@@ -148,6 +166,13 @@ static void set_open(int open) { change_open(open); }
 static int g_failed_flag();
 static std::atomic<int> g_text;   // a text entry is up (menu_text_begin): it takes the input and the overlay
 extern "C" int menu_is_open(void) { return g_open.load(std::memory_order_relaxed); }
+#ifndef _WIN32
+extern "C" void gfx_window_sdl_text_input(int on);   // gfx_window_sdl.c: SDL text input on or off
+static void sdl_typing(int want) {   // on or off as the menu needs it; the present path only
+    static int typing;
+    if (want != typing) gfx_window_sdl_text_input(want), typing = want;
+}
+#endif
 extern "C" int menu_text_active(void) { return g_text.load(std::memory_order_relaxed); }
 // XCX_FAKE_PAD: a test run takes no keyboard (the window layers leave the menu's keys alone, the events are dropped)
 extern "C" int menu_keys_off(void) { return TEST_HOOKS_ON() && input_fake_pad_on(); }
@@ -199,6 +224,7 @@ extern "C" void menu_event_mouse_pos(float x, float y) { push({EV_POS, 0, 0, x, 
 extern "C" void menu_event_mouse_button(int button, int down) { push({EV_BUTTON, button, down, 0, 0}); }
 extern "C" void menu_event_wheel(float dx, float dy) { push({EV_WHEEL, 0, 0, dx, dy}); }
 extern "C" void menu_event_focus(int focused) { push({EV_FOCUS, focused, 0, 0, 0}); }
+extern "C" void menu_event_char16(unsigned c) { push({EV_CHAR, (int)c, 0, 0, 0}); }   // Windows WM_CHAR
 extern "C" void menu_event_text(const char *utf8) {
     uint16_t u[64];
     size_t n = swkbd_utf8_to_utf16(utf8, u, sizeof u / sizeof *u);
@@ -208,6 +234,7 @@ extern "C" void menu_event_text(const char *utf8) {
 // The device the player last pressed something on: the button caps of the tab band and the footer show its buttons (a
 // pad's) or keys. ImGui's own NavInputSource changes only on cursor moves, not on L / R.
 static bool g_pad_last;
+extern "C" int menu_pad_last(void) { return g_pad_last; }
 
 static void drain_events(ImGuiIO &io) {
     Ev q[EV_MAX];
@@ -236,9 +263,13 @@ static const struct { int bit; ImGuiKey key; } pad_keys[] = {
     {B_Y, ImGuiKey_GamepadFaceLeft}, {B_L, ImGuiKey_GamepadL1}, {B_R, ImGuiKey_GamepadR1},
     {B_ZL, ImGuiKey_GamepadL2}, {B_ZR, ImGuiKey_GamepadR2}, {B_LEFT, ImGuiKey_GamepadDpadLeft},
     {B_UP, ImGuiKey_GamepadDpadUp}, {B_RIGHT, ImGuiKey_GamepadDpadRight}, {B_DOWN, ImGuiKey_GamepadDpadDown},
+    {B_MINUS, ImGuiKey_GamepadBack},   // View / -: the mod page's More by (ImGui's own navigation leaves it alone)
+    {B_STICK_L, ImGuiKey_GamepadL3}, {B_STICK_R, ImGuiKey_GamepadR3},   // the mod page's large picture; ImGui leaves both alone
 };
 static uint64_t pad_prev;   // buttons at the last frame; a button held when the menu opened counts once released
 static int stick_dir = -1;  // the D-pad button the left stick holds, -1 none
+static float stick_x, stick_y;   // the left stick after its dead zone, y up (menu_left_stick)
+extern "C" int menu_left_stick(float *x, float *y) { return *x = stick_x, *y = stick_y, stick_dir >= 0; }
 
 // The left stick moves the cursor as the D-pad does (ImGui's own stick handling only scrolls the page): past half way
 // it holds the D-pad direction of its larger axis, kept until that axis falls under 0.35; ImGui repeats a held one.
@@ -252,13 +283,33 @@ static int stick_to_dpad(int32_t lx, int32_t ly) {
 
 static void pad_events(ImGuiIO &io, int reset) {
     uint64_t b;
-    int32_t lx, ly;
-    int have = input_pad_read(&b, &lx, &ly);
+    int32_t lx, ly, ry;
+    int have = input_pad_read(&b, &lx, &ly, &ry);
     if (have) io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
     else io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
     stick_dir = stick_to_dpad(lx, ly);
     if (stick_dir >= 0) b |= 1ull << stick_dir;
+    // The right stick, as ImGui's analog keys: ImGui does nothing with them itself, the windows with notes scroll by them
+    // (update_ui.cpp notes_scroll) and the mod page steps by them. Past a dead zone of our own, since the player's setting
+    // may be 0. Each key is sent once a frame: ImGui takes one change of a key a frame and keeps the others for later ones.
+    int16_t raw[4];
+    int32_t sh[4];
+    const int sticks = input_pad_sticks(raw, sh);
+    const auto axis = [&io](float v, ImGuiKey minus, ImGuiKey plus) {
+        const float push = fmaxf(fminf(fabsf(v), 1.0f) - 0.2f, 0.0f) / 0.8f, m = v < 0 ? push : 0, p = v > 0 ? push : 0;
+        io.AddKeyAnalogEvent(minus, m > 0, m);
+        io.AddKeyAnalogEvent(plus, p > 0, p);
+    };
+    const float side = sticks ? sh[2] / 32767.0f : 0, tilt = ry / 32767.0f;   // right +, up +
+    axis(tilt, ImGuiKey_GamepadRStickDown, ImGuiKey_GamepadRStickUp);
+    axis(side, ImGuiKey_GamepadRStickLeft, ImGuiKey_GamepadRStickRight);
+    // the hints go to the controller as the stick is pushed, like a button's press: one held or drifting doesn't keep them
+    static bool pushed;
+    const bool was = pushed;
+    pushed = fmaxf(fabsf(tilt), fabsf(side)) > (was ? 0.4f : 0.5f);
+    if (pushed && !was && !reset) g_pad_last = true;
     if (reset) {
+        stick_x = stick_y = 0;
         pad_prev = b;
         int source, family, layout;   // the hints start with the device the player last used (Minus + Plus opens it)
         static InputMap map;
@@ -272,6 +323,7 @@ static void pad_events(ImGuiIO &io, int reset) {
         if (b & ~pad_prev & m) g_pad_last = true;
     }
     pad_prev = b;
+    stick_x = sticks ? sh[0] / 32767.0f : 0, stick_y = sticks ? sh[1] / 32767.0f : 0;
 }
 
 // ---- ImGui and its Vulkan back end (present path)
@@ -283,6 +335,7 @@ static VkFormat g_vk_fmt;
 static float g_font_scale;        // the scale of the uploaded font atlas; 0 when none is uploaded
 static const char *g_font_lang;   // the menu language the font atlas was built for
 static const char *g_font_game_lang;   // keyboard labels follow game text independently
+static uint32_t g_font_mod_texts;       // and the pages of mods: which state of their texts it has
 static float g_style_scale;       // the scale the two styles below were last sized for
 static ImGuiStyle g_base_style;   // the menu's style at 1080 lines: Menu style Classic, and every other window
 static ImGuiStyle g_game_style;   // the same for Menu style Game: the menu and its quit prompt only
@@ -382,6 +435,7 @@ static VkDevice g_vk_dev;
 static void vk_down(void) {
     if (!g_vk_ok) return;
     spoils_panel_down(g_vk_dev);
+    catalog_covers_down(g_vk_dev);
     ImGui_ImplVulkan_Shutdown();
     g_vk_ok = 0;
     g_font_scale = 0;
@@ -402,7 +456,9 @@ static int vk_up(const MenuTarget *t) {
     ii.Device = t->device;
     ii.QueueFamily = t->queue_family;
     ii.Queue = t->queue;
-    ii.DescriptorPoolSize = 16 + spoils_panel_pool_need();   // the panel's frame pieces take a set each
+    // the panel's frame pieces take a set each, and so does a cover of the mod catalog when its card first shows; 32: the font,
+    // the icon sheets and game_font.cpp's 16 button tiles, with room
+    ii.DescriptorPoolSize = 32 + spoils_panel_pool_need() + catalog_covers_pool_need();
     ii.MinImageCount = 2;
     ii.ImageCount = 4;   // vertex buffers rotate per recorded frame: more than gfx_present.c's 2 frames in flight
     ii.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
@@ -415,6 +471,7 @@ static int vk_up(const MenuTarget *t) {
     g_vk_ok = 1;
     g_vk_dev = t->device;
     spoils_panel_up(t->phys, t->device, t->queue, t->queue_family, g_vk_fmt);   // the Battle spoils panel's icons, frame
+    catalog_covers_up(t->phys, t->device, t->queue, t->queue_family);
     return 1;
 }
 
@@ -426,10 +483,19 @@ static const struct { const char *lang; UiTextId name; } kCjk[] = {
     {"zh-Hant", UI_MENU_LANGNAME_ZH_HANT},
 };
 
+// A page is up and its folder's texts were read after the font was made: only the languages whose characters are picked need them.
+static bool mod_screen_font_old(const char *game_lang) {
+    if (!mod_screen_live() || g_font_mod_texts == mod_texts_version()) return false;
+    for (const auto &c : kCjk)
+        if (!strcmp(c.lang, game_lang)) return true;
+    return false;
+}
+
 static int fonts_up(float scale) {
     enum { N = sizeof kCjk / sizeof *kCjk };
     const char *lang = menu_lang();
     const char *game_lang = ui_text_lang(ov_language());
+    const uint32_t mod_texts = mod_texts_version();
     ImFontAtlas *fa = ImGui::GetIO().Fonts;
     fa->Clear();
     ImFontConfig fc;
@@ -455,10 +521,12 @@ static int fonts_up(float scale) {
         b.AddText(ui_text_in("en", kCjk[i].name));
         if (!strcmp(code, lang)) {
             for (int id = 0; id < UI_TEXT_COUNT; id++) b.AddText(ui_text_in(code, (UiTextId)id));
-            // our mods whose words are in their folder: the description, the settings page and what they show in the game
+            // our mods whose words are in their folder: the description, the settings page, what they show in the game, their page
             const char *mods = romfs_mods_dir();
-            char files[3][32] = {"library.ini", "mod.json"};
+            char files[5][48] = {"library.ini", "mod.json"};
             snprintf(files[2], sizeof files[2], "text/%s.json", code);
+            snprintf(files[3], sizeof files[3], "README.%s.md", code);
+            snprintf(files[4], sizeof files[4], "CHANGELOG.%s.md", code);
             const char *mod;
             for (int k = 0; mods && (mod = builtin_mods_moved_at(k)); k++)
                 for (const char *file : files) {
@@ -478,6 +546,8 @@ static int fonts_up(float scale) {
                                              UI_UPD_CARD_READY_LINE, UI_UPD_CARD_READY_PRESS,     // the update cards
                                              UI_COOP_ENDED, UI_COOP_RESTARTING, UI_COOP_YOURS};   // the co-op toasts
             for (UiTextId id : entry) b.AddText(ui_text_in(code, id));
+            const char *of_mod;   // the texts of the mods with a page
+            for (int k = 0; (of_mod = mod_texts_each(k)); k++) b.AddText(of_mod);
         }
         if (!strcmp(code, "zh-Hans"))
             for (int j = 0, n = cheats_count(); j < n; j++) b.AddText(cheats_row(j).name);
@@ -491,7 +561,7 @@ static int fonts_up(float scale) {
         mc.FontDataOwnedByAtlas = false;
         fa->AddFontFromMemoryTTF(data[i], (int)size, 26.0f * scale, &mc, ranges[i].Data);
     }
-    spoils_panel_font(fa, 26.0f * scale, roboto_ttf, (int)sizeof roboto_ttf, kRanges);
+    spoils_panel_font(fa, 26.0f * scale, roboto_ttf, (int)sizeof roboto_ttf, kRanges);   // the item names' and the game's numerals
     vk_queue_lock();   // the upload submits on the queue and waits for it
     int ok = ImGui_ImplVulkan_CreateFontsTexture();
     vk_queue_unlock();
@@ -501,6 +571,7 @@ static int fonts_up(float scale) {
     rt_log("menu: font atlas at %.1f px, language names from %d of %d system fonts", 26.0f * scale, merged, (int)N);
     g_font_lang = lang;
     g_font_game_lang = game_lang;
+    g_font_mod_texts = mod_texts;
     g_font_scale = ok ? scale : 0;
     return ok;
 }
@@ -1093,8 +1164,9 @@ static void tab_graphics(float scale) {
 }
 
 // Game: Menu style (this menu's look), Cheats, the text languages (the game's and this menu's; the voices are on the
-// Sound tab), the in-game clock's Day and night rows, Battle (Battle results, Battle spoils), and the Online group
-// (simulated online).
+// Sound tab), the in-game clock's Day and night rows, Battle (Battle results), and the Online group
+// (simulated online). Our mods have no settings here: each has its page in the mod catalog, and one whose row was in a
+// release has a notice in that place, which opens the page (catalog_moved_rows).
 static void tab_game(float scale) {
     opt_begin("##game", scale);
     static const char *const style_values[] = {"game", "classic"};   // this menu's look (ui/menu_look.h)
@@ -1116,12 +1188,8 @@ static void tab_game(float scale) {
     static const char *const br_values[] = {"original", "streamlined"};
     const char *br_names[] = {menu_text(UI_MENU_DAY_ORIGINAL), menu_text(UI_MENU_BATTLE_RESULTS_STREAMLINED)};
     opt_choice_list("XCX_BATTLE_RESULTS", UI_MENU_BATTLE_RESULTS, br_values, br_names, 2, UI_MENU_BATTLE_RESULTS_DESC);
-    if (!rt_battle_spoils_available()) opt_disable_next(UI_MENU_NEEDS_GAME_200);
-    const char *bs_names[] = {menu_text(UI_MENU_DAY_ORIGINAL), menu_text(UI_MENU_BATTLE_SPOILS_STREAMLINED)};
-    opt_choice_list("XCX_BATTLE_SPOILS", UI_MENU_BATTLE_SPOILS, br_values, bs_names, 2, UI_MENU_BATTLE_SPOILS_DESC);
-    // Target Lines had its row here and is a mod now (docs/target-lines.md): a notice in that place, which opens the Mods tab
-    if (!rt_target_lines_available()) opt_disable_next(UI_MENU_NEEDS_GAME_200);
-    if (opt_button("##moved_target_lines", UI_MENU_TARGET_LINES, UI_MENU_MOVED_DESC, menu_text(UI_MENU_MOVED))) g_tab_request = TAB_MODS;
+    static const char *const moved[] = {"target-lines"};   // released with a row here (0.2.0); a mod whose row never was has no notice
+    catalog_moved_rows(moved, sizeof moved / sizeof *moved);
     {   // sim_online.c: the 2.0.0 update's online play with no server; greyed with its note on other game builds
         opt_group(UI_MENU_SIM_ONLINE_GROUP);
         // Online mode: Off / Simulated / Co-op / Hybrid, all four always listed. Without a
@@ -1132,10 +1200,14 @@ static void tab_game(float scale) {
                                     menu_text(UI_MENU_ONLINE_COOP), menu_text(UI_MENU_ONLINE_HYBRID)};
         int mode_cur = online_mode_setting();   // as the row says (sim_online_apply takes it in the run)
         const char *soon = mode_cur >= 2 && !online_coop_available() ? menu_text(UI_MENU_ONLINE_SOON) : nullptr;
+        unsigned kept_out = 0;   // the modes a mod that runs is not for, while there is an add-on to run them
+        for (int m = ONLINE_OFF; online_coop_available() && m <= ONLINE_HYBRID; m++) kept_out |= (unsigned)online_kept_out(m) << m;
+        if (kept_out >> mode_cur & 1) soon = menu_text(UI_CAT_KEPT_OUT);
         // A change that waits (in the world in any mode but Off: the title; a stand-in session handed out: the next start;
         // sim_online.c apply_blocked): say so under the row
         if (int p = sim_online_pending()) soon = menu_text(p == 2 ? UI_MENU_ONLINE_RESTART : UI_MENU_ONLINE_PENDING);
         if (!sim_online_available()) opt_disable_next(UI_MENU_NEEDS_GAME_200);
+        else if (kept_out) opt_choice_disabled_next(kept_out, menu_text(UI_CAT_KEPT_OUT));
         opt_choice_list("XCX_ONLINE_MODE", UI_MENU_SIM_ONLINE, mode_values, mode_names, 4, UI_MENU_SIM_ONLINE_DESC,
                         mode_cur, soon);
         // The simulated online rows below follow the mode chosen in the row above (grayed, not hidden): Off has no
@@ -1164,7 +1236,7 @@ static void tab_game(float scale) {
     {   // a second player on this computer (coop_couch.h), whatever the Online mode above says
         opt_group(UI_COUCH_GROUP);
         static const UiTextId couch_why[] = {UI_COUCH_ADD, UI_COUCH_NO_SPLIT, UI_MENU_NEEDS_GAME_200, UI_COUCH_IN_ROOM,
-                                             UI_COUCH_THERE};   // by COUCH_
+                                             UI_COUCH_THERE, UI_CAT_KEPT_OUT};   // by COUCH_
         static const UiTextId couch_wrong[] = {UI_COUCH_ADD, UI_COUCH_FAILED, UI_COUCH_NO_START, UI_COUCH_OWN};   // likewise
         if (g_pads_row.load() && !--g_pads_row) opt_focus_key(coop_couch_split() ? "##couch_pads" : "##couch_add");
         const int couch_no = coop_couch_blocked(), couch_bad = coop_couch_failed();
@@ -1344,8 +1416,8 @@ static void stick_view(float scale) {
     opt_text(UI_MENU_STICK_LEGEND);
 }
 
-// The deadzone steps: whole percents 0..40 and 7.63, the default (2500 of 32767, the runtime's original deadzone).
-enum { DEAD_STEPS = 42 };
+// The deadzone steps: whole percents 0..50 and 7.63, the default (2500 of 32767, the runtime's original deadzone).
+enum { DEAD_STEPS = 52 };
 static const char *const *dead_list(bool names) {
     static char text[2][DEAD_STEPS][12];
     static const char *ptr[2][DEAD_STEPS];
@@ -2405,7 +2477,7 @@ static int focus_row_step(const char *key, int *tries, int *start) {
     int tabs = tab_order(order);
     if (!*tries) {
         *tries = 1;
-        *start = g_tab;
+        *start = g_tab_request >= 0 ? g_tab_request : g_tab;   // a tab asked for but not drawn yet counts as the open one
     } else if (!opt_focus_pending()) {
         *tries = 0;
         return 1;
@@ -2590,7 +2662,7 @@ static int text_activate(int key) {
 static int text_pad(int reset) {
     uint64_t b;
     int32_t lx, ly;
-    int have = input_pad_read(&b, &lx, &ly);
+    int have = input_pad_read(&b, &lx, &ly, nullptr);
     if (reset || !have || !ikb_foreground()) {
         g_text_pad_ready = g_text_shift = 0;
         g_text_repeat_dir = stick_dir = -1;
@@ -2779,13 +2851,14 @@ static void menu_version(char *out, size_t n) {
 }
 
 // The tabs shown, in tab_order's order (Credits last, after the Cheats tab while cheats are on), and L / R (Q / E on
-// the keyboard) stepping through them; cheats turned off on their own tab go back to the switch. Nothing steps while a
+// the keyboard, not while a text field has it) stepping through them; cheats turned off on their own tab go back to the switch. Nothing steps while a
 // prompt or popup has the input. Fills order, sets g_tab_request and the page that takes the cursor; returns how many
 // tabs show.
 static int menu_tabs(bool popup_was_open, int order[TAB_COUNT]) {
+    const bool typing = ImGui::GetIO().WantTextInput;   // Q and E are letters then
     int step = g_modal || binds_modal() || popup_was_open || upd_ui_window_up()                              ? 0
-             : ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_E, false) ? 1
-             : ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false) ? -1
+             : ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || (!typing && ImGui::IsKeyPressed(ImGuiKey_E, false)) ? 1
+             : ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || (!typing && ImGui::IsKeyPressed(ImGuiKey_Q, false)) ? -1
                                                                                                          : 0;
     int tabs = tab_order(order);
     int pos = tab_position(order, tabs, g_tab);
@@ -2810,9 +2883,10 @@ static bool menu_save_failed(float y) {
     return true;
 }
 
-// Esc or B closes the menu (a device's page of the Controls tab goes back to the panes first), unless a prompt or popup
-// had the input when the frame began.
+// Esc or B closes the menu (after What's new's Try it or Credits it goes back there first, and a device's page of the
+// Controls tab to the panes), unless a prompt or popup had the input when the frame began.
 static bool popup_open_last;
+static void try_setting_stop(void);
 static void menu_close_keys(bool popup_was_open) {
     // A list that B shuts (a settings page's choice, ui/mods_page.cpp) is closed by ImGui's NewFrame before the menu
     // looks, so a popup open at the end of the last frame counts too: the press shuts the list and leaves the menu open.
@@ -2820,8 +2894,10 @@ static void menu_close_keys(bool popup_was_open) {
     popup_open_last = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
     if (g_tab != TAB_ADVANCED) g_modal = false;
     if (!was_modal) upd_ui_keys(ImGui::GetIO().WantTextInput);   // Y or U: the update window, the status, or What's new
-    if (!was_modal && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)))
-        if (g_tab != TAB_CONTROLS || !ctl_back()) set_open(0);
+    if (!was_modal && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))) {
+        if (upd_ui_back()) try_setting_stop();   // What's new again, once after its Try it or Credits
+        else if (g_tab != TAB_CONTROLS || !ctl_back()) set_open(0);
+    }
 }
 
 // Menu style Classic: the menu's earlier window, ImGui's tab bar and buttons.
@@ -2829,6 +2905,7 @@ static void layout_menu_classic(uint32_t w, uint32_t h, float scale) {
     menu_window_place(w, h, scale);
     ImGui::Begin("##menu", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                                         ImGuiWindowFlags_NoSavedSettings);
+    opt_keep_cursor();
     ImGui::TextColored(ImVec4(0.35f, 0.86f, 0.96f, 1), "%s", menu_text(UI_MENU_TITLE));
     char version[96];   // right-aligned on the title line
     menu_version(version, sizeof version);
@@ -2868,7 +2945,10 @@ static void layout_menu_classic(uint32_t w, uint32_t h, float scale) {
     // bottom row: the save status on the left, the two buttons on the right
     ImGui::Spacing();
     float y = ImGui::GetCursorPosY();
-    menu_save_failed(y);
+    if (!menu_save_failed(y) && upd_ui_back_set()) {   // where B goes, while it isn't out of the menu
+        ImGui::SetCursorPosY(y + st.FramePadding.y);
+        ImGui::TextDisabled("%s  (%s)", menu_text(UI_WN_NAME), g_pad_last ? "B" : "Esc");
+    }
     float bw = menu_button_width();
     ImGui::SetCursorPos(ImVec2(ImGui::GetWindowWidth() - st.WindowPadding.x - bw * 2 - st.ItemSpacing.x, y));
     if (ImGui::Button(menu_text(UI_MENU_CONTINUE), ImVec2(bw, 0))) set_open(0);
@@ -2956,13 +3036,13 @@ static void tab_band(const int *order, int tabs, float scale) {
     ImGui::Dummy(ImVec2(bw, 0));
 }
 
-// The footer's button hints, after the game's: a cap and a word for each, A Change, B Back, L / R Switch tabs (the
-// keys on a keyboard: Enter, Esc, Q / E). Drawn at x, centred on cy.
+// The footer's button hints, after the game's: a cap and a word for each, A Change, B Back (B What's new while B returns
+// there), L / R Switch tabs (the keys on a keyboard: Enter, Esc, Q / E). Drawn at x, centered on cy.
 static void hint_line(float x, float cy, float scale) {
     ImDrawList *dl = ImGui::GetWindowDrawList();
     bool pad = g_pad_last;
     const struct { const char *pad1, *pad2, *key1, *key2; bool face; UiTextId word; } hints[] = {
-        {"A", NULL, "Enter", NULL, true, UI_MENU_HINT_CHANGE},
+        {"A", NULL, "Enter", NULL, true, opt_on_moved() ? UI_CAT_HINT_OPEN : UI_MENU_HINT_CHANGE},
         {"B", NULL, "Esc", NULL, true, UI_MENU_HINT_BACK},
         {"L", "R", "Q", "E", false, UI_MENU_HINT_TABS},
     };
@@ -2970,7 +3050,7 @@ static void hint_line(float x, float cy, float scale) {
     for (const auto &h : hints) {
         x += look::cap(dl, x, cy, pad ? h.pad1 : h.key1, scale, pad && h.face) + gap;
         if (h.pad2) x += look::cap(dl, x, cy, pad ? h.pad2 : h.key2, scale, false) + gap;
-        const char *t = menu_text(h.word);
+        const char *t = menu_text(h.word == UI_MENU_HINT_BACK && upd_ui_back_set() ? UI_WN_NAME : h.word);
         dl->AddText(ImVec2(x, roundf(cy - ImGui::GetFontSize() * 0.5f)), look::kText, t);
         x += ImGui::CalcTextSize(t).x + roundf(22 * scale);
     }
@@ -2991,6 +3071,7 @@ static void layout_menu(uint32_t w, uint32_t h, float scale) {
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));   // menu_frame draws the body with its cut corners
     ImGui::Begin("##menu", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                                         ImGuiWindowFlags_NoSavedSettings);
+    opt_keep_cursor();
     ImGui::PopStyleColor();
     float title_h = menu_frame(scale);
     const ImGuiStyle &st = ImGui::GetStyle();
@@ -4017,7 +4098,7 @@ static void plan_frame(uint64_t frame) {
         if (logged < 12) {   // the first few: what the game read while it was held (the whole path, for a broken one)
             uint64_t b = 0;
             int32_t lx, ly;
-            int have = input_pad_read(&b, &lx, &ly);
+            int have = input_pad_read(&b, &lx, &ly, nullptr);
             ImGuiContext *ctx = ImGui::GetCurrentContext();
             rt_log("menu: test hook: fake pad button %d held: pad %d reads buttons 0x%llx; cursor 0x%08x%s", g_plan.btn_bit,
                    have, (unsigned long long)b, ctx ? ctx->NavId : 0, ctx && ctx->NavCursorVisible ? " (shown)" : "");
@@ -4072,7 +4153,7 @@ static void plan_frame(uint64_t frame) {
                 if (!g_plan.wait_ns) g_plan.wait_ns = now, input_fake_pad_plug(1);
                 uint64_t b = 0;
                 int32_t lx, ly;
-                if (!input_pad_read(&b, &lx, &ly) && now - g_plan.wait_ns < PLAN_WAIT_NS) { g_plan.pc--; return; }
+                if (!input_pad_read(&b, &lx, &ly, nullptr) && now - g_plan.wait_ns < PLAN_WAIT_NS) { g_plan.pc--; return; }
                 if (now - g_plan.wait_ns >= PLAN_WAIT_NS) rt_log("menu: test hook: plug: no pad read in %d s; going on",
                                                                  (int)(PLAN_WAIT_NS / 1000000000ull));
                 g_plan.wait_ns = 0;
@@ -4415,10 +4496,181 @@ static void plan_after_frame(bool open, const char **shot) {
     }
 }
 
+// ---- The Feats screen (feats.c feats_screen_up): opened from the game menu's Intel > Feats row, full screen over the
+// game in the look of the game's own menu pages:
+// a navy backdrop with faint rings, the breadcrumb "Intel / Feats" over a rule that kinks up at its right end, a wall of
+// records, three to a row, with the game's cursor as a ring around one, the detail window of the card under the cursor on
+// the right with the total of tiers earned under it, the foot rule and the Back hint. It is a record book: the number is the largest thing on a
+// card and in the window, the tiers are small beside it. Each feature's feats are a section of the wall under its heading
+// (none over a lone one), and a section of many like feats has cards of one line (feats_compact); a wall longer than the screen scrolls with the cursor, a thin bar at its right. Sizes are pixels of a 1280 x 720
+// picture (1080p x 2/3). The game's input is blocked meanwhile (input_screen); the screen reads the pad and the keyboard
+// itself: the D-pad, the left stick and the arrow keys move the cursor, B (and Esc, ui/menu_win.cpp) fades it out and closes it.
+static const int kFeatTierCol[5][3] = {{42, 48, 60}, {70, 168, 233}, {172, 151, 42}, {218, 92, 227}, {225, 120, 72}};
+static struct {
+    int up, sel = -1;
+    uint64_t prev, opened_ns, held_ns;   // buttons of the last frame; when it opened; when the held direction began
+    uint64_t closing_ns;                 // when Back or Esc began the fade out, 0 while open (the input waits for its end)
+    int held_dir;                        // the direction held (B_LEFT..B_DOWN bit), -1 none
+    int repeats;
+    int keep_new = -1;                   // the card just seen: it keeps its NEW mark until the cursor leaves it
+    float scroll;                        // how far the wall is scrolled, and the last frame that moved it
+    uint64_t scroll_ns;
+} g_fs;
+
+// The wall as it is laid out now: y from its top, in pixels of the 720-line picture. Rows of at most three, a section's
+// heading over its first.
+static struct {
+    int n, rows, heads;
+    struct { int feat, row, col; float y; } c[FEATS_MAX];
+    struct { int first, n; float top, y, h; } row[FEATS_MAX];   // top: what scrolls into view with it (the heading too)
+    struct { const FeatGroup *group; float y; int n, done; bool compact; } head[FEAT_GROUPS_MAX];   // done: with a record
+    float h;
+} g_wall;
+static const float kWallTop = 42, kWallH = 632, kCardW = 270, kCardH = 190, kCardGap = 12, kHeadH = 28;
+static const float kSlimH = 44, kSlimGap = 8;   // a compact section's cards
+
+static void feats_wall_layout(void) {
+    int ids[FEATS_MAX];
+    const int n = feats_wall(ids, FEATS_MAX);
+    const FeatGroup *g = NULL;
+    float y = 0, h = kCardH, gap = kCardGap;
+    g_wall.n = n, g_wall.rows = g_wall.heads = 0;
+    for (int i = 0; i < n; i++) {
+        const Feat *fe = feats_get(ids[i]);
+        const bool section = fe->group != g;
+        if (section || g_wall.row[g_wall.rows - 1].n == 3) {
+            if (i) y += h + (section ? kCardGap + 2 : gap);
+            const float top = y;
+            if (section) {
+                int all = 0, done = 0;
+                for (int k = i; k < n && feats_get(ids[k])->group == fe->group; k++) all++, done += feats_get(ids[k])->value != 0;
+                const bool slim = feats_compact(fe->group, all);
+                h = slim ? kSlimH : kCardH, gap = slim ? kSlimGap : kCardGap;
+                if (g_wall.heads < FEAT_GROUPS_MAX) {
+                    auto &hd = g_wall.head[g_wall.heads++];
+                    hd.group = fe->group, hd.y = y, hd.n = all, hd.done = done, hd.compact = slim;
+                    y += kHeadH;
+                }
+            }
+            g = fe->group;
+            g_wall.row[g_wall.rows].first = i, g_wall.row[g_wall.rows].n = 0;
+            g_wall.row[g_wall.rows].top = section ? top : y - 8, g_wall.row[g_wall.rows].h = h, g_wall.row[g_wall.rows++].y = y;
+        }
+        g_wall.c[i].feat = ids[i], g_wall.c[i].row = g_wall.rows - 1, g_wall.c[i].col = g_wall.row[g_wall.rows - 1].n++;
+        g_wall.c[i].y = y;
+    }
+    g_wall.h = n ? y + h : 0;
+}
+// Where feat i is on the wall; -1 when it isn't (its feature is off).
+static int feats_wall_at(int i) {
+    for (int k = 0; k < g_wall.n; k++)
+        if (g_wall.c[k].feat == i) return k;
+    return -1;
+}
+
+// The screen's texts in the language it draws in: the menu's (menu_lang, as the feat notice).
+static const char *g_fs_lang = "en";
+static const char *ftext(int id) { return feats_text_in(&feats_texts, id, g_fs_lang); }
+
+// A whole number with a comma between thousands: "1,000".
+static void feats_group(uint32_t v, char *out, size_t n) {
+    char d[16];
+    snprintf(d, sizeof d, "%u", v);
+    size_t len = strlen(d), o = 0;
+    for (size_t i = 0; i < len && o + 2 < n; i++) {
+        if (i && (len - i) % 3 == 0) out[o++] = ',';
+        out[o++] = d[i];
+    }
+    out[o] = 0;
+}
+
+// A feat's amount on the screen and its notice: the number, and its unit apart (a distance in km: one decimal
+// under 100, left out when it is 0, so a tier earned at 50,003 m reads 50 km as its goal does; the rest have none).
+static void feats_amount(const FeatDef *def, uint32_t v, char *num, size_t n, const char **unit, const char *lang) {
+    *unit = NULL;
+    if (!def->distance) return feats_group(v, num, n);
+    *unit = feats_text_in(&feats_texts, FEATS_T_KM, lang);
+    const uint32_t tenths = v / 100;   // tenths of a km
+    if (tenths < 1000 && tenths % 10) snprintf(num, n, "%u.%u", tenths / 10, tenths % 10);
+    else feats_group(tenths / 10, num, n);
+}
+
+// A date as the language writes it: 12/09/2026, 2026/12/09.
+static void feats_date(uint32_t at, char *out, size_t n, const char *lang) {
+    time_t tt = (time_t)at;
+    const struct tm *tp = localtime(&tt);   // the present thread alone asks
+    if (!tp) return (void)snprintf(out, n, "-");
+    const struct tm tmv = *tp;
+    if (!strcmp(lang, "zh-Hans")) snprintf(out, n, "%04d/%02d/%02d", tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday);
+    else snprintf(out, n, "%02d/%02d/%04d", tmv.tm_mon + 1, tmv.tm_mday, tmv.tm_year + 1900);
+}
+
+// A convex shape filled as a fan of triangles with a color per vertex (col(p) at the center c and along the edges):
+// the starfield's glow inside a hexagon, with no clip rectangle to leak past the cut corners.
+template <class F> static void feats_fan(ImDrawList *dl, const ImVec2 *poly, int n, ImVec2 c, F col) {
+    const int sub = 6, rim = n * sub;
+    dl->PrimReserve(rim * 3, rim + 1);
+    const ImVec2 uv = dl->_Data->TexUvWhitePixel;
+    const unsigned base = dl->_VtxCurrentIdx;
+    dl->PrimWriteVtx(c, uv, col(c));
+    for (int i = 0; i < n; i++) {
+        const ImVec2 a = poly[i], b = poly[(i + 1) % n];
+        for (int s = 0; s < sub; s++) {
+            const float t = s / (float)sub;
+            const ImVec2 p(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+            dl->PrimWriteVtx(p, uv, col(p));
+        }
+    }
+    for (int i = 0; i < rim; i++) {
+        dl->PrimWriteIdx((ImDrawIdx)base);
+        dl->PrimWriteIdx((ImDrawIdx)(base + 1 + i));
+        dl->PrimWriteIdx((ImDrawIdx)(base + 1 + (i + 1) % rim));
+    }
+}
+
+// A feat's notice (feats.c), 5 s after a tier is earned: a card at the left in our notice look
+// (flush left, slanted right end, the kind label at the top right in its color), sliding in. The
+// record comes first, in the game's numerals; the feat's name and the tier stand beside it.
+static void feats_notice_draw(const MenuTarget *t) {
+    uint64_t at;
+    uint32_t earned = 0, value = 0;
+    int i = feats_notice(&at, &earned, &value);
+    if (i < 0) return;
+    const float s = (float)(plat_now_ns() / 1000000 - at) / 1000.0f;
+    if (s < 0 || s > 5.0f) return;
+    int r[4];
+    gfx_fit_rect(16, 9, (int)t->width, (int)t->height, r);
+    const float X = (float)r[0], Y = (float)r[1], H = (float)r[3], u = H / 720.0f;
+    ImDrawList *dl = g_open.load(std::memory_order_relaxed) ? ImGui::GetBackgroundDrawList() : ImGui::GetForegroundDrawList();
+    ImFont *f = ImGui::GetFont(), *nf = spoils_panel_numerals() ? spoils_panel_numerals() : f;
+    auto width = [&](ImFont *ff, float sz, const char *str) { return ff->CalcTextSizeA(sz * u, FLT_MAX, 0, str).x; };
+    char num[24], tier[32];
+    const char *unit, *kind = folder_text(&feats_texts, FEATS_T_KIND), *name = feats_name_in(feats_get(i)->def, menu_lang());
+    feats_amount(feats_get(i)->def, value, num, sizeof num, &unit, menu_lang());
+    char big[80];
+    game_font_large(nf, num, big, sizeof big);
+    snprintf(tier, sizeof tier, folder_text(&feats_texts, FEATS_T_TIER), earned);   // the tier this card is for (cards queue)
+    const float lead = game_font_lead(nf, num) * 30 * u, nw = width(nf, 30, num) - lead, uw = unit ? 5 * u + width(f, 14, unit) : 0, kw = width(f, 12, kind);
+    const float tx = 18 * u + nw + uw + 16 * u;   // where the words begin
+    const float w = fmaxf(300 * u, tx + fmaxf(width(f, 16, name), width(f, 14, tier) + 16 * u + kw) + 12 * u);
+    const float slide = s < 0.25f ? 1 - s / 0.25f : 0, al = s > 4.5f ? (5.0f - s) / 0.5f : 1.0f;
+    const float h = 52 * u, sl = 20 * u, x0 = X - slide * (w + sl), y0 = Y + 52 * u;   // above the party cards, where the game shows its field notices
+    const ImVec2 q[4] = {{x0, y0}, {x0 + w + sl, y0}, {x0 + w, y0 + h}, {x0, y0 + h}};
+    dl->AddConvexPolyFilled(q, 4, IM_COL32(32, 39, 47, (int)(225 * al)));
+    dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + 6 * u, y0 + h), IM_COL32(172, 151, 42, (int)(255 * al)));   // gold strip
+    const ImU32 white = IM_COL32(232, 246, 255, (int)(255 * al));
+    const ImVec2 ns = nf->CalcTextSizeA(30 * u, FLT_MAX, 0, num);
+    dl->AddText(nf, 30 * u, ImVec2(x0 + 18 * u - lead, y0 + (h - ns.y) * 0.5f), white, big);
+    if (unit) dl->AddText(f, 14 * u, ImVec2(x0 + 18 * u + nw + 5 * u, y0 + 27 * u), IM_COL32(170, 182, 200, (int)(255 * al)), unit);
+    dl->AddText(f, 16 * u, ImVec2(x0 + tx, y0 + 7 * u), white, name);
+    dl->AddText(f, 14 * u, ImVec2(x0 + tx, y0 + 29 * u), IM_COL32(126, 219, 229, (int)(255 * al)), tier);
+    dl->AddText(f, 12 * u, ImVec2(x0 + w - 8 * u - kw, y0 + 31 * u), IM_COL32(224, 200, 90, (int)(255 * al)), kind);
+}
+
 // A mod's toast (mod_events.c, a mod's toast action): one line of the mod's own text on a notice card at the top left,
 // flush with the 16:9 picture's left edge, slanted right end, a teal strip, sliding in and fading out over MOD_TOAST_MS.
 // The panel and its place are the reference notice look (panel (6, 12, 26) at 232, top 33 px per 720 lines). A toast
-// waits while the game's own notice is up, so cards never meet.
+// waits while a feat's card or the game's own notice is up, and a feat's card while a toast is, so cards never meet.
 static void toast_card(const MenuTarget *t, const char *text, float s, float total, int row) {   // s: seconds it is up
     if (s < 0 || s > total) return;
     int r[4];
@@ -4441,10 +4693,595 @@ static void mod_toast_draw(const MenuTarget *t) {
     if (!mod_toast_now(text, sizeof text, &at)) return;
     toast_card(t, text, (float)(plat_now_ns() / 1000000 - at) / 1000.0f, MOD_TOAST_MS / 1000.0f, 0);
 }
+// The boxes of the mods that draw (runtime/mod_draw.c), one under the other below the mini-map and the button prompt under it, right aligned
+// and below a Skell's fuel gauge. Not on the title screen, while a save loads, in the game's own menus, shops, scenes and talks or behind its Battle Spoils window: a mod's box belongs to the field's HUD and goes where that goes.
+static bool mod_boxes_live(void) { return mod_draw_wants() && rt_world_loaded() && !field_hud_away() && !field_busy() && !field_spoils_up(); }
+static void mod_boxes_draw(const MenuTarget *t) {
+    if (!mod_boxes_live()) return;
+    const uint64_t now_ms = plat_now_ns() / 1000000;
+    // the picture in the window, which may have black bars, and the 16:9 part of it the game's HUD is made for
+    int pic[4], r[4];
+    gfx_fit_rect(t->image_w, t->image_h, (int)t->width, (int)t->height, pic);
+    gfx_fit_rect(16, 9, pic[2], pic[3], r);
+    // "Fit interface to widescreen" moves the mini-map to the edge of a wide picture (nvn_api_cmd.c, ui_fit): the boxes go with it
+    const float u = (float)r[3] / 720.0f, half = fminf((float)r[2] / res_ui_fit(), (float)pic[2]) * 0.5f;
+    const float right = (float)(pic[0] + r[0]) + (float)r[2] * 0.5f + half - 40 * u, y0 = (float)(pic[1] + r[1]);
+    ImDrawList *dl = g_open.load(std::memory_order_relaxed) ? ImGui::GetBackgroundDrawList() : ImGui::GetForegroundDrawList();
+    float top = MOD_DRAW_TOP;
+    for (int i = 0; i < mod_draw_count(); i++) {
+        const WasmBox *b;
+        const WasmShape *s;
+        int n;
+        if (!mod_draw_frame(i, now_ms, &b, &s, &n)) continue;
+        const float at = top;
+        if (wasm_draw_box(b) || mod_draw_place(&top, b->h))   // a box the game doesn't allow takes no room: mod_box_draw says why
+            mod_box_draw(dl, b, s, n, right, y0 + at * u, u, ImGui::GetFont(), spoils_panel_numerals(), now_ms, mod_draw_text, mod_draw_left_out, i);
+        else
+            mod_draw_left_out(i, "all of it: no room left under the mini-map and the other boxes");
+    }
+}
+// The page a mod opened from the game's menu (runtime/mod_screen.c): over everything of the game, under F1.
+static void mod_screen_draw(const MenuTarget *t) {
+    if (!mod_screen_live()) return;
+    ModScreenFrame f;
+    const float W = (float)t->width, H = (float)t->height;
+    screen_page_begin(ImGui::GetFont(), W, H, mod_screen_text);
+    if (mod_screen_frame(screen_page_measure, &f)) {
+        const uint64_t began = plat_now_ns();
+        screen_page_draw(g_open.load(std::memory_order_relaxed) ? ImGui::GetBackgroundDrawList() : ImGui::GetForegroundDrawList(), ImGui::GetFont(), f.page, W, H,
+                         f.alpha, began / 1000000, mod_screen_text, mod_screen_left_out);
+        mod_screen_painted(plat_now_ns() - began);
+    }
+}
+static bool feats_notice_live(void) {
+    uint64_t at;
+    return feats_notice(&at, NULL, NULL) >= 0;
+}
 static bool mod_toast_live(void) {
     uint64_t at;
     const uint64_t now_ms = plat_now_ns() / 1000000;
     return mod_toast_now(NULL, 0, &at) && now_ms >= at && now_ms - at <= MOD_TOAST_MS;
+}
+
+// Lines of a text wrapped to width (at word ends; a run with no space, as Chinese has, is cut between characters).
+static int feats_wrap(ImFont *f, float size, const char *s, float width, const char *starts[], const char *ends[], int max) {
+    int n = 0;
+    const char *end = s + strlen(s);
+    while (s < end && n < max) {
+        const char *e = f->CalcWordWrapPositionA(size / f->FontSize, s, end, width);
+        if (e <= s) e = s + 1;
+        while (e > s + 1 && f->CalcTextSizeA(size, FLT_MAX, 0, s, e).x > width * 1.01f) {
+            do e--; while (e > s + 1 && (*e & 0xC0) == 0x80);   // back one UTF-8 character
+        }
+        const char *le = e;
+        while (le > s && le[-1] == ' ') le--;
+        starts[n] = s, ends[n++] = le;
+        s = e;
+        while (s < end && (*s == ' ' || *s == '\n')) s++;
+    }
+    return n;
+}
+
+// The fade of the screen: a linear alpha ramp in 5 steps of 16 ms, 80 ms in either way.
+static float feats_ramp_in(uint64_t ns) {
+    const int k = (int)(ns / 16000000ull) + 1;
+    return k >= 5 ? 1.0f : k / 5.0f;
+}
+static float feats_ramp_out(uint64_t ns) {
+    const int k = (int)(ns / 16000000ull);
+    return k >= 5 ? 0.0f : 1.0f - k / 5.0f;
+}
+// Back or Esc: the screen fades out, takes no input, and closes (feats_screen_close) when the fade has ended.
+static void feats_screen_begin_close(const char *why) {
+    if (g_fs.closing_ns) return;
+    g_fs.closing_ns = plat_now_ns();
+    rt_log("feats: screen: %s", why);
+}
+
+// The buttons the keyboard holds for the Feats screen.
+static uint64_t feats_keys() {
+    uint64_t b = 0;
+    if (!menu_keys_off() && ikb_foreground()) {   // the keyboard: its binds for B and the D-pad, the arrows, WASD's stick
+        uint8_t down[KEY_COUNT] = {0};
+        for (int k = 1; k < KEY_COUNT; k++) down[k] = (uint8_t)ikb_down(k);
+        b |= input_map_buttons(down) & (1ull << B_B | 1ull << B_MINUS | 1ull << B_LEFT | 1ull << B_UP | 1ull << B_RIGHT | 1ull << B_DOWN);
+        int32_t ks[2];
+        input_map_stick(down, 0, ks);
+        if (ks[0] || ks[1]) b |= 1ull << (abs(ks[0]) > abs(ks[1]) ? (ks[0] < 0 ? B_LEFT : B_RIGHT) : (ks[1] > 0 ? B_UP : B_DOWN));
+        if (down[KEY_LEFT]) b |= 1ull << B_LEFT;
+        if (down[KEY_RIGHT]) b |= 1ull << B_RIGHT;
+        if (down[KEY_UP]) b |= 1ull << B_UP;
+        if (down[KEY_DOWN]) b |= 1ull << B_DOWN;
+    }
+    return b;
+}
+
+static void feats_screen_input(void) {
+    uint64_t b = 0;
+    int32_t lx = 0, ly = 0;
+    input_pad_read(&b, &lx, &ly, nullptr);
+    stick_dir = stick_to_dpad(lx, ly);
+    if (stick_dir >= 0) b |= 1ull << stick_dir;
+    b |= feats_keys();
+    const uint64_t press = b & ~g_fs.prev;
+    g_fs.prev = b;
+    if (press & 1ull << B_B) {
+        feats_screen_begin_close("Back");
+        return;
+    }
+    if (press & 1ull << B_MINUS) {
+        feats_tips_request();
+        feats_screen_begin_close("Related Tips");
+        return;
+    }
+    // a direction: one step when pressed, then repeats after 0.35 s every 0.12 s while held
+    static const int dirs[4] = {B_LEFT, B_RIGHT, B_UP, B_DOWN};
+    int dir = -1;
+    for (int d : dirs)
+        if (press & 1ull << d) dir = d;
+    const uint64_t now = plat_now_ns();
+    if (dir >= 0) {
+        g_fs.held_dir = dir, g_fs.held_ns = now, g_fs.repeats = 0;
+    } else if (g_fs.held_dir >= 0 && (b & 1ull << g_fs.held_dir)) {
+        if (now - g_fs.held_ns > 350000000ull + 120000000ull * (uint64_t)g_fs.repeats) dir = g_fs.held_dir, g_fs.repeats++;
+    } else {
+        g_fs.held_dir = -1;
+    }
+    if (dir < 0) return;
+    const int at = feats_wall_at(g_fs.sel);
+    if (at < 0) return;
+    int col = g_wall.c[at].col, row = g_wall.c[at].row;
+    if (dir == B_LEFT && col > 0) col--;
+    else if (dir == B_RIGHT && col + 1 < g_wall.row[row].n) col++;
+    else if (dir == B_UP && row > 0) row--;
+    else if (dir == B_DOWN && row + 1 < g_wall.rows) row++;
+    if (col >= g_wall.row[row].n) col = g_wall.row[row].n - 1;   // a shorter row: its last
+    const int sel = g_wall.c[g_wall.row[row].first + col].feat;
+    if (sel != g_fs.sel) {
+        g_fs.sel = sel;   // its NEW mark goes after the frame that shows it (feats_screen_draw)
+        rt_log("feats: screen: cursor on %d", sel);
+    }
+}
+
+static bool feats_screen_live() { return feats_screen_up(); }
+
+static void feats_screen_draw(const MenuTarget *t) {
+    const bool up = feats_screen_up();
+    if (!up) {
+        g_fs.up = 0, g_fs.closing_ns = 0;
+        return;
+    }
+    const uint64_t now = plat_now_ns();
+    const bool opening = !g_fs.up;
+    feats_wall_layout();
+    if (!g_wall.n) return feats_screen_close();
+    if (opening) {   // opening: the cursor on the first NEW card (else where it was), held buttons count once released
+        g_fs.up = 1, g_fs.opened_ns = now, g_fs.closing_ns = 0, g_fs.held_dir = -1, g_fs.keep_new = -1;
+        int first_new = -1;
+        for (int k = g_wall.n - 1; k >= 0; k--)
+            if (feats_get(g_wall.c[k].feat)->tier > feats_get(g_wall.c[k].feat)->seen) first_new = g_wall.c[k].feat;
+        if (first_new >= 0) g_fs.sel = first_new;
+        uint64_t b;
+        int32_t lx, ly;
+        input_pad_read(&b, &lx, &ly, nullptr);
+        g_fs.prev = b | feats_keys();
+    }
+    if (feats_wall_at(g_fs.sel) < 0) g_fs.sel = g_wall.c[0].feat;   // the first time, or its feature was turned off
+    if (g_fs.closing_ns && now - g_fs.closing_ns >= 80000000ull) {   // faded out: now the game's input waits for the release
+        rt_log("feats: screen: faded out after %llu ms", (unsigned long long)((now - g_fs.closing_ns) / 1000000));
+        feats_screen_close();
+        return;
+    }
+    if (g_fs.closing_ns) {
+        // fading out: no input
+    } else if (g_open.load(std::memory_order_relaxed)) {   // the F1 menu over the screen takes the input
+        uint64_t b;
+        int32_t lx, ly;
+        input_pad_read(&b, &lx, &ly, nullptr);
+        g_fs.prev = b | feats_keys();   // the B that closes the F1 menu does not close the screen too
+    } else {
+        feats_screen_input();
+        if (!feats_screen_up()) return;
+    }
+    const char *lang = g_fs_lang = menu_lang();   // as the rest of our UI
+    const float W_ = (float)t->width, H_ = (float)t->height;
+    int r[4];
+    gfx_fit_rect(16, 9, (int)t->width, (int)t->height, r);
+    const float X = (float)r[0], Y = (float)r[1], H = (float)r[3], u = H / 720.0f, px1 = u < 1 ? 1 : u;
+    const float fade = g_fs.closing_ns ? feats_ramp_out(now - g_fs.closing_ns) : feats_ramp_in(now - g_fs.opened_ns);
+    if (fade <= 0) {
+        rt_log("feats: screen: faded out");
+        feats_screen_close();
+        return;
+    }
+    const float tsec = (float)(now / 1000000 % 600000) / 1000.0f;
+    ImDrawList *dl = g_open.load(std::memory_order_relaxed) ? ImGui::GetBackgroundDrawList() : ImGui::GetForegroundDrawList();
+    ImFont *f = ImGui::GetFont(), *nf = spoils_panel_numerals() ? spoils_panel_numerals() : f;
+    auto C = [&](int r_, int g_, int b_, float a_ = 1.0f) { return IM_COL32(r_, g_, b_, (int)(255 * a_ * fade)); };
+    auto Ct = [&](const int *c, float a_ = 1.0f) { return C(c[0], c[1], c[2], a_); };
+    auto S = [&](float x, float y) { return ImVec2(X + x * u, Y + y * u); };
+    // text with the game's soft drop shadow
+    auto text = [&](ImFont *ff, float sz, ImVec2 p, ImU32 c, const char *s, const char *e = NULL) {
+        dl->AddText(ff, sz * u, ImVec2(p.x, p.y + px1), IM_COL32(0, 0, 0, (int)(170 * fade)), s, e);
+        dl->AddText(ff, sz * u, p, c, s, e);
+    };
+    auto width = [&](ImFont *ff, float sz, const char *s) { return ff->CalcTextSizeA(sz * u, FLT_MAX, 0, s).x; };
+    const ImU32 white = C(232, 246, 255), label = C(126, 219, 229), gray = C(138, 150, 170), dim = C(96, 103, 122);
+
+    // the backdrop: opaque, the game's menu hidden under it; a radial navy glow (one mesh, a color per ring) and faint
+    // rings, as the game's full menu pages
+    dl->AddRectFilled(ImVec2(0, 0), ImVec2(W_, H_), C(13, 16, 25));
+    {
+        const ImVec2 c = S(0.62f * 1280, 0.46f * 720);
+        const float rx = 0.62f * 1280 * 1.4142f * u, ry = 0.54f * 720 * 1.4142f * u;
+        const int rings = 16, segs = 72;
+        auto stop = [&](float k) {
+            static const float at[3] = {0, 0.45f, 1};
+            static const int cs[3][3] = {{27, 36, 68}, {20, 26, 48}, {13, 16, 25}};
+            const int j = k < at[1] ? 0 : 1;
+            const float q = (k - at[j]) / (at[j + 1] - at[j]);
+            return C((int)(cs[j][0] + (cs[j + 1][0] - cs[j][0]) * q), (int)(cs[j][1] + (cs[j + 1][1] - cs[j][1]) * q),
+                     (int)(cs[j][2] + (cs[j + 1][2] - cs[j][2]) * q));
+        };
+        dl->PrimReserve(rings * segs * 6, (rings + 1) * segs);
+        const ImVec2 uv = dl->_Data->TexUvWhitePixel;
+        const unsigned base = dl->_VtxCurrentIdx;
+        for (int k = 0; k <= rings; k++) {
+            const float kk = k / (float)rings;
+            const ImU32 cc = stop(kk);
+            for (int s = 0; s < segs; s++) {
+                const float a = s * 2 * IM_PI / segs;
+                dl->PrimWriteVtx(ImVec2(c.x + cosf(a) * rx * kk, c.y + sinf(a) * ry * kk), uv, cc);
+            }
+        }
+        for (int k = 0; k < rings; k++)
+            for (int s = 0; s < segs; s++) {
+                const unsigned a0 = base + k * segs + s, a1 = base + k * segs + (s + 1) % segs;
+                const unsigned b0 = a0 + segs, b1 = a1 + segs;
+                dl->PrimWriteIdx((ImDrawIdx)a0), dl->PrimWriteIdx((ImDrawIdx)b0), dl->PrimWriteIdx((ImDrawIdx)b1);
+                dl->PrimWriteIdx((ImDrawIdx)a0), dl->PrimWriteIdx((ImDrawIdx)b1), dl->PrimWriteIdx((ImDrawIdx)a1);
+            }
+        for (int k = 0; k < 8; k++) dl->AddCircle(c, (119.5f + 180 * k) * u, C(70, 95, 150, 0.10f), 128, px1);
+    }
+    // the top rule, kinking up at its right end, and the breadcrumb on it
+    {
+        const ImVec2 q[4] = {ImVec2(0, Y + 33 * u), S(760, 33), S(790, 3), ImVec2(W_, Y + 3 * u)};
+        dl->AddPolyline(q, 4, C(92, 98, 110, 0.7f), 0, 2 * u);
+        const char *a = ftext(FEATS_T_PARENT), *b = ftext(FEATS_T_MENU);
+        ImVec2 p = S(14, 8);
+        text(f, 15, p, white, a);
+        p.x += width(f, 15, a) + 6 * u;
+        text(f, 15, p, gray, "/");
+        p.x += width(f, 15, "/") + 6 * u;
+        text(f, 15, p, white, b);
+    }
+    // the foot rule, the Back hint (a round B chip and the word, at the right) and Related Tips (Minus, at the left)
+    {
+        dl->AddRectFilled(ImVec2(0, Y + 684 * u), ImVec2(W_, Y + 686 * u), C(92, 98, 110, 0.8f));
+        const char *back = ftext(FEATS_T_BACK);
+        const float bw = width(f, 15, back), right = X + (1280 - 22) * u, cy = Y + 703.5f * u;
+        // the controller's own B: the glyph style's tile (Xbox, PlayStation, Steam or the bound key), else the game's own
+        // button picture; the red chip only when neither can be drawn
+        const float gs = 26 * u;
+        const ImVec2 cc(right - bw - 5 * u - gs * 0.5f, cy);
+        int16_t art[GLYPH_SYMBOLS];
+        glyph_current_symbol_set(art);
+        const ImU32 wh = C(255, 255, 255);
+        const ImVec2 mc(X + 22 * u + gs * 0.5f, cy), m0(mc.x - gs * 0.5f, cy - gs * 0.5f), m1(mc.x + gs * 0.5f, cy + gs * 0.5f);
+        if (!game_glyph_draw(dl, art[SYM_MNS], m0, m1, wh) && !game_icon_draw(dl, GAME_SHEET_BUTTONS, SYM_MNS, m0, m1, wh)) {
+            dl->AddCircle(mc, 10.5f * u, wh, 32, 1.6f * u);
+            dl->AddLine(ImVec2(mc.x - 5 * u, cy), ImVec2(mc.x + 5 * u, cy), wh, 2 * u);
+        }
+        text(f, 15, ImVec2(m1.x + 5 * u, cy - 9 * u), white, ftext(FEATS_T_TIPS));
+        if (!game_glyph_draw(dl, art[SYM_B], ImVec2(cc.x - gs * 0.5f, cy - gs * 0.5f), ImVec2(cc.x + gs * 0.5f, cy + gs * 0.5f), wh) &&
+            !game_icon_draw(dl, GAME_SHEET_BUTTONS, SYM_B, ImVec2(cc.x - gs * 0.5f, cy - gs * 0.5f), ImVec2(cc.x + gs * 0.5f, cy + gs * 0.5f), wh)) {
+            dl->AddCircleFilled(cc, 10.5f * u, C(212, 70, 62), 32);
+            const ImVec2 bs = f->CalcTextSizeA(13 * u, FLT_MAX, 0, "B");
+            dl->AddText(f, 13 * u, ImVec2(cc.x - bs.x * 0.5f, cy - bs.y * 0.5f), C(16, 19, 26), "B");
+        }
+        text(f, 15, ImVec2(right - bw, cy - 9 * u), white, back);
+    }
+    // tier marks: a hexagon (a card's medal and the ladder's marks), filled by tier; tier 4 is the
+    // Intergalactic starfield (dark ember, an orange glow and a rose haze, a few twinkling stars, an orange edge)
+    auto hexagon = [&](float x, float y, float w, float h, ImVec2 *q) {
+        q[0] = ImVec2(x + w * 0.5f, y), q[1] = ImVec2(x + w, y + h * 0.25f), q[2] = ImVec2(x + w, y + h * 0.75f);
+        q[3] = ImVec2(x + w * 0.5f, y + h), q[4] = ImVec2(x, y + h * 0.75f), q[5] = ImVec2(x, y + h * 0.25f);
+    };
+    auto mark = [&](const ImVec2 *q, int n, float x, float y, float w, float h, int tier, int stars) {
+        if (tier < 4) {
+            dl->AddConvexPolyFilled(q, n, Ct(kFeatTierCol[tier]));
+            return;
+        }
+        auto glow = [&](ImVec2 p) {
+            const float nx = (p.x - x) / w, ny = (p.y - y) / h;
+            const float d1 = sqrtf((nx - 0.30f) * (nx - 0.30f) + (ny - 0.45f) * (ny - 0.45f));
+            const float d2 = sqrtf((nx - 0.80f) * (nx - 0.80f) + (ny - 0.60f) * (ny - 0.60f));
+            const float a1 = fmaxf(0, 1 - d1 / 0.65f) * 0.6f, a2 = fmaxf(0, 1 - d2 / 0.55f) * 0.45f;
+            float cr = 40, cg = 18, cb = 12;
+            cr += (240 - cr) * a1, cg += (130 - cg) * a1, cb += (70 - cb) * a1;
+            cr += (210 - cr) * a2, cg += (80 - cg) * a2, cb += (130 - cb) * a2;
+            return C((int)cr, (int)cg, (int)cb);
+        };
+        feats_fan(dl, q, n, ImVec2(x + 0.30f * w, y + 0.45f * h), glow);
+        static const float sx[7] = {0.18f, 0.37f, 0.58f, 0.76f, 0.88f, 0.46f, 0.27f}, sy[7] = {0.32f, 0.72f, 0.24f, 0.64f, 0.40f, 0.48f, 0.56f};
+        for (int j = 0; j < stars && j < 7; j++) {
+            const float tw = 0.55f + 0.45f * sinf(tsec * (1.3f + 0.37f * j) + j * 1.7f);
+            const float sxp = x + sx[j] * w, syp = y + sy[j] * h, d = u * (j & 1 ? 0.6f : 0.9f);
+            dl->AddRectFilled(ImVec2(sxp - d, syp - d), ImVec2(sxp + d, syp + d), C(255, 244, 232, tw));
+        }
+        dl->AddPolyline(q, n, C(225, 120, 72), ImDrawFlags_Closed, px1);
+    };
+    auto bar = [&](float x, float y, float w, float bh, const Feat *fe) {
+        const uint32_t *goals = fe->def->goals, lo = fe->tier ? goals[fe->tier - 1] : 0, hi = fe->tier < FEAT_TIERS ? goals[fe->tier] : 0;
+        const float p = hi ? fminf(1.0f, fmaxf(0.0f, (float)(fe->value - (fe->value > lo ? lo : fe->value)) / (float)(hi - lo))) : 1.0f;
+        dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + bh * u), C(42, 48, 60));
+        const int tc = fe->tier + 1 > 4 ? 4 : fe->tier + 1;   // the tier it works toward
+        if (p > 0) dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w * p, y + bh * u), Ct(kFeatTierCol[tc]));
+    };
+    // a record in the game's numerals at most max wide with its unit, stepped down when longer
+    auto record = [&](float x, float y, float size, float max, const FeatDef *def, uint32_t v) {
+        char num[24];
+        const char *unit;
+        feats_amount(def, v, num, sizeof num, &unit, lang);
+        const float uw = unit ? 8 * u + width(f, 18, unit) : 0;
+        float sz = size;
+        while (sz > 20 && width(nf, sz, num) + uw > max * u) sz -= 1;
+        const float foot = y + size;   // every size stands on the same line
+        char big[80];
+        game_font_large(nf, num, big, sizeof big);
+        const float lead = game_font_lead(nf, num) * sz * u;   // the first digit's ink starts at x, in line with the words
+        text(nf, sz, ImVec2(X + x * u - lead, Y + (foot - sz) * u), white, big);
+        if (unit) text(f, 18, ImVec2(X + (x + 8) * u - lead + width(nf, sz, num), Y + (foot - 0.20f * sz - 14.5f) * u), gray, unit);
+    };
+    auto next_goal = [&](const Feat *fe, char *out, size_t n) {
+        if (fe->tier >= FEAT_TIERS) return (void)snprintf(out, n, "%s", ftext(FEATS_T_EVERY_TIER));
+        char num[24];
+        const char *unit;
+        feats_amount(fe->def, fe->def->goals[fe->tier], num, sizeof num, &unit, lang);
+        snprintf(out, n, "%s%s%s", num, unit ? " " : "", unit ? unit : "");
+    };
+    // the wall, scrolled so the cursor's row (with the heading over a section's first) is in view
+    const int at = feats_wall_at(g_fs.sel);
+    const float longest = fmaxf(0, g_wall.h + kCardGap - kWallH);
+    {
+        const float top = g_wall.row[g_wall.c[at].row].top, bottom = g_wall.c[at].y + g_wall.row[g_wall.c[at].row].h + kCardGap;
+        float want = g_fs.scroll < bottom - kWallH ? bottom - kWallH : g_fs.scroll;
+        if (want > top) want = top;
+        want = fminf(fmaxf(want, 0), longest);
+        const float dt = fminf((now - g_fs.scroll_ns) / 1e9f, 0.1f);
+        g_fs.scroll = opening || fabsf(want - g_fs.scroll) < 0.5f ? want : g_fs.scroll + (want - g_fs.scroll) * (1 - expf(-dt / 0.05f));
+        g_fs.scroll_ns = now;
+    }
+    const float wall_y = kWallTop - g_fs.scroll;
+    dl->PushClipRect(ImVec2(0, Y + 36 * u), S(884, 681), true);
+    for (int k = 0; k < g_wall.heads; k++)
+        if (g_wall.heads > 1 || g_wall.head[k].compact) {
+            const char *title = feats_section_in(g_wall.head[k].group, g_fs_lang);
+            const float hy = wall_y + g_wall.head[k].y;
+            text(f, 16, S(42, hy + 3), label, title);
+            float lx = X + 54 * u + width(f, 16, title);
+            if (g_wall.head[k].compact) {   // how many have a record, after the title
+                char of[96];
+                feats_total_in(g_wall.head[k].group, (unsigned)g_wall.head[k].done, (unsigned)g_wall.head[k].n, of, sizeof of, lang);
+                text(f, 14, ImVec2(lx, Y + (hy + 5) * u), gray, of);
+                lx += width(f, 14, of) + 12 * u;
+            }
+            dl->AddRectFilled(ImVec2(lx, Y + (hy + 14) * u), ImVec2(X + 874 * u, Y + (hy + 14) * u + px1), C(79, 94, 114, 0.7f));
+        }
+    for (int k = 0; k < g_wall.n; k++) {
+        const int i = g_wall.c[k].feat;
+        const Feat *fe = feats_get(i);
+        const bool isnew = fe->tier > fe->seen || (i == g_fs.keep_new && i == g_fs.sel);
+        const float cx = 40.0f + g_wall.c[k].col * (kCardW + kCardGap), cy = wall_y + g_wall.c[k].y, ch = g_wall.row[g_wall.c[k].row].h;
+        if (cy > 681 || cy + ch < 36) continue;
+        const bool slim = ch < kCardH;
+        const ImVec2 p0 = S(cx, cy), p1 = S(cx + kCardW, cy + ch);
+        const float cut = (slim ? 7 : 10) * u;
+        const ImVec2 body[6] = {ImVec2(p0.x + cut, p0.y), ImVec2(p1.x, p0.y), ImVec2(p1.x, p1.y - cut),
+                                ImVec2(p1.x - cut, p1.y), ImVec2(p0.x, p1.y), ImVec2(p0.x, p0.y + cut)};
+        if (slim) {   // one line: the name, the record, the medal; NEW over the record; without a record all of it dim
+            const bool done = fe->value != 0;
+            dl->AddConvexPolyFilled(body, 6, C(14, 15, 23, done ? 0.86f : 0.5f));
+            const float ms = 24, mx = cx + kCardW - 10 - ms, my = cy + (ch - ms) * 0.5f;
+            ImVec2 hq[6];
+            const ImVec2 m0 = S(mx, my);
+            hexagon(m0.x, m0.y, ms * u, ms * u, hq);
+            mark(hq, 6, m0.x, m0.y, ms * u, ms * u, (int)fe->tier, 4);
+            if (fe->tier) {
+                char tn[4];
+                snprintf(tn, sizeof tn, "%u", fe->tier);
+                const ImVec2 ts = nf->CalcTextSizeA(12 * u, FLT_MAX, 0, tn);
+                const ImVec2 tp(m0.x + ms * 0.5f * u - ts.x * 0.5f, m0.y + ms * 0.5f * u - ts.y * 0.5f);
+                if (fe->tier >= 4) text(nf, 12, tp, C(255, 244, 232), tn);
+                else dl->AddText(nf, 12 * u, tp, C(16, 19, 26), tn);
+            }
+            char num[24], rec[48];
+            const char *unit;
+            feats_amount(fe->def, fe->value, num, sizeof num, &unit, lang);
+            snprintf(rec, sizeof rec, "%s%s%s", num, unit ? " " : "", unit ? unit : "");
+            const float rw = width(f, 16, rec), rx = X + (mx - 9) * u - rw;
+            text(f, 16, ImVec2(rx, Y + (cy + (isnew ? 18 : 12)) * u), done ? white : dim, rec);
+            float left = rx;
+            if (isnew) {
+                const char *nw = ftext(FEATS_T_NEW);
+                const float nx = X + (mx - 9) * u - width(f, 11, nw);
+                text(f, 11, ImVec2(nx, Y + (cy + 4) * u), C(255, 208, 74), nw);
+                left = fminf(left, nx);
+            }
+            // the name on one line, a little smaller when that fits it, else on two
+            const char *name = feats_name_in(fe->def, lang), *ls[2], *le[2];
+            const float room = left - X - (cx + 12 + 8) * u;
+            float sz = 15;
+            while (sz > 13 && width(f, sz, name) > room) sz -= 0.5f;
+            int nl = 1;
+            ls[0] = name, le[0] = name + strlen(name);
+            if (width(f, sz, name) > room) nl = feats_wrap(f, sz * u, name, room, ls, le, 2);
+            char last[256];   // longer than two lines: its end is in the window's title
+            if (nl == 2 && *le[1] && strspn(le[1], " ") < strlen(le[1])) {
+                const char *s0 = ls[1], *e0;
+                feats_wrap(f, sz * u, s0, room - width(f, sz, "..."), &s0, &e0, 1);
+                snprintf(last, sizeof last, "%.*s...", (int)(e0 - s0), s0);
+                ls[1] = last, le[1] = last + strlen(last);
+            }
+            for (int l = 0; l < nl; l++)
+                text(f, sz, S(cx + 12, cy + ch * 0.5f - nl * 8.5f + l * 17.0f - (sz - 13) * 0.6f), done ? label : dim, ls[l], le[l]);
+            continue;
+        }
+        dl->AddConvexPolyFilled(body, 6, C(14, 15, 23, 0.86f));
+        // the medal, small at the top right, the tier number on it; NEW under it
+        ImVec2 hq[6];
+        const ImVec2 m0 = S(cx + 220, cy + 14);
+        hexagon(m0.x, m0.y, 34 * u, 34 * u, hq);
+        mark(hq, 6, m0.x, m0.y, 34 * u, 34 * u, (int)fe->tier, 5);
+        if (fe->tier) {
+            char tn[4];
+            snprintf(tn, sizeof tn, "%u", fe->tier);
+            const ImVec2 ts = nf->CalcTextSizeA(15 * u, FLT_MAX, 0, tn);
+            const ImVec2 tp(m0.x + 17 * u - ts.x * 0.5f, m0.y + 17 * u - ts.y * 0.5f);
+            if (fe->tier >= 4) text(nf, 15, tp, C(255, 244, 232), tn);
+            else dl->AddText(nf, 15 * u, tp, C(16, 19, 26), tn);
+        }
+        if (isnew) {
+            const char *nw = ftext(FEATS_T_NEW);
+            text(f, 13, ImVec2(X + (cx + 254) * u - width(f, 13, nw), Y + (cy + 52) * u), C(255, 208, 74), nw);
+        }
+        // the record, the card's largest thing: the game's numerals, stepped down when long, the unit beside its foot
+        record(cx + 16, cy + 14, 56, 196, fe->def, fe->value);
+        // the name
+        const char *ls[3], *le[3];
+        const int nl = feats_wrap(f, 16 * u, feats_name_in(fe->def, g_fs_lang), 238 * u, ls, le, 2);
+        for (int l = 0; l < nl; l++) text(f, 16, S(cx + 16, cy + 84 + l * 20.0f), label, ls[l], le[l]);
+        // the foot: the next tier's goal and a thin bar toward it
+        char goal[48];
+        next_goal(fe, goal, sizeof goal);
+        text(f, 13, S(cx + 16, cy + 145), gray, ftext(fe->tier < FEAT_TIERS ? FEATS_T_NEXT_TIER : FEATS_T_EVERY_TIER));
+        if (fe->tier < FEAT_TIERS) text(f, 13, ImVec2(X + (cx + 254) * u - width(f, 13, goal), Y + (cy + 145) * u), gray, goal);
+        bar(X + (cx + 16) * u, Y + (cy + 190 - 16 - 4) * u, 238 * u, 4, fe);
+    }
+    // the game's cursor: a cyan ring around the card with a soft glow, corner tabs at the top left and bottom right
+    {
+        const float sx = 40.0f + g_wall.c[at].col * (kCardW + kCardGap) - 3, sy = wall_y + g_wall.c[at].y - 3;
+        const ImVec2 a = S(sx, sy), b = S(sx + kCardW + 6, sy + g_wall.row[g_wall.c[at].row].h + 6);
+        for (int k = 3; k >= 1; k--)
+            dl->AddRect(ImVec2(a.x - k * 2 * u, a.y - k * 2 * u), ImVec2(b.x + k * 2 * u, b.y + k * 2 * u), C(44, 255, 255, 0.035f), 0, 0, 2 * u);
+        const float th = 2.5f * u;
+        dl->AddRect(ImVec2(a.x + th * 0.5f, a.y + th * 0.5f), ImVec2(b.x - th * 0.5f, b.y - th * 0.5f), C(44, 255, 255), 0, 0, th);
+        const float tab = 12 * u, tw = 3 * u, o = 6 * u;
+        dl->AddRectFilled(ImVec2(a.x - o, a.y - o), ImVec2(a.x - o + tab, a.y - o + tw), C(44, 255, 255));
+        dl->AddRectFilled(ImVec2(a.x - o, a.y - o), ImVec2(a.x - o + tw, a.y - o + tab), C(44, 255, 255));
+        dl->AddRectFilled(ImVec2(b.x + o - tab, b.y + o - tw), ImVec2(b.x + o, b.y + o), C(44, 255, 255));
+        dl->AddRectFilled(ImVec2(b.x + o - tw, b.y + o - tab), ImVec2(b.x + o, b.y + o), C(44, 255, 255));
+    }
+    dl->PopClipRect();
+    if (longest > 0) {   // the scroll bar: where the view is in the wall
+        const float h = kWallH - kHeadH, all = g_wall.h + kCardGap, y0 = 70 + h * g_fs.scroll / all;
+        dl->AddRectFilled(S(884.5f, 70), S(887, 70 + h), C(42, 48, 60));
+        dl->AddRectFilled(S(884.5f, y0), S(887, y0 + h * kWallH / all), C(126, 160, 190));
+    }
+    // under the window: the tiers earned of all on the wall
+    {
+        unsigned got = 0;
+        for (int k = 0; k < g_wall.n; k++) got += feats_get(g_wall.c[k].feat)->tier;
+        char of[24];
+        snprintf(of, sizeof of, "%u / %d", got, g_wall.n * FEAT_TIERS);
+        text(f, 14, S(896, 478), gray, ftext(FEATS_T_TOTAL));
+        text(f, 14, ImVec2(X + (896 + 10) * u + width(f, 14, ftext(FEATS_T_TOTAL)), Y + 478 * u), white, of);
+    }
+    // the detail window (its title strip: a slate tab with a slanted end, an orange rule under the strip)
+    {
+        const Feat *fe = feats_get(g_fs.sel);
+        const float wx = 892, wy = 70, ww = 348, wh = 398;
+        const ImVec2 p0 = S(wx, wy), p1 = S(wx + ww, wy + wh);
+        const float cut = 10 * u;
+        const ImVec2 body[5] = {ImVec2(p0.x + cut, p0.y), ImVec2(p1.x, p0.y), p1, ImVec2(p0.x, p1.y), ImVec2(p0.x, p0.y + cut)};
+        dl->AddConvexPolyFilled(body, 5, C(14, 15, 23, 0.86f));
+        char right[48];
+        snprintf(right, sizeof right, ftext(FEATS_T_TIER_OF), fe->tier, (unsigned)FEAT_TIERS);
+        const float rw = width(f, 14, right);
+        const char *title = feats_name_in(fe->def, g_fs_lang);
+        float tsz = 16;   // a long title steps down (widths in screen pixels, the window's in 720-line ones)
+        while (tsz > 12 && 16 + width(f, tsz, title) / u + 30 + 12 + rw / u + 8 > ww) tsz -= 0.5f;
+        const float tabw = (16 + 30) * u + width(f, tsz, title);
+        const ImVec2 tq[5] = {ImVec2(p0.x + cut, p0.y), ImVec2(p0.x + tabw, p0.y), ImVec2(p0.x + tabw - 20 * u, p0.y + 26 * u),
+                              ImVec2(p0.x, p0.y + 26 * u), ImVec2(p0.x, p0.y + cut)};
+        dl->AddConvexPolyFilled(tq, 5, C(44, 50, 62));
+        dl->AddRectFilled(ImVec2(p0.x, p0.y + 25 * u), ImVec2(p1.x, p0.y + 26 * u), C(225, 120, 72));
+        text(f, tsz, ImVec2(p0.x + 16 * u, p0.y + (13 - tsz * 0.6f) * u), white, title);
+        text(f, 14, ImVec2(p1.x - 12 * u - rw, p0.y + 5 * u), label, right);
+        dl->AddRectFilled(ImVec2(p0.x, p1.y - 5 * u), p1, C(79, 94, 114));
+        // the record, large, what it counts under it, then the next tier and the bar
+        const float x0 = wx + 16, x1 = wx + ww - 16;
+        float y = wy + 38;
+        text(f, 13, S(x0, y), label, ftext(FEATS_T_RECORD));
+        record(x0, y + 14, 44, x1 - x0, fe->def, fe->value);
+        y += 14 + 44 + 12;
+        const char *ls[6], *le[6];
+        const int nl = feats_wrap(f, 14.5f * u, feats_desc_in(fe->def, g_fs_lang), (x1 - x0) * u, ls, le, 5);
+        for (int k = 0; k < nl; k++, y += 19.5f) text(f, 14.5f, S(x0, y), C(200, 212, 224), ls[k], le[k]);
+        y += 8;
+        dl->AddRectFilled(S(x0, y), S(x1, y + 1), C(79, 94, 114, 0.55f));
+        y += 9;
+        char rec[48], num[24];
+        const char *unit;
+        if (fe->def->part[0]) {   // its parts, as the distance per travel mode
+            for (int p = 0; p < FEAT_PARTS && fe->def->part[p]; p++) {
+                feats_amount(fe->def, fe->part[p], num, sizeof num, &unit, lang);
+                snprintf(rec, sizeof rec, "%s%s%s", num, unit ? " " : "", unit ? unit : "");
+                text(f, 15, S(x0, y), C(200, 212, 224), feats_part_in(fe->def, p, lang));
+                text(f, 15, ImVec2(X + x1 * u - width(f, 15, rec), Y + y * u), white, rec);
+                y += 21;
+            }
+            y += 6;
+            dl->AddRectFilled(S(x0, y), S(x1, y + 1), C(79, 94, 114, 0.55f));
+            y += 9;
+        }
+        next_goal(fe, rec, sizeof rec);
+        text(f, 14, S(x0, y), label, ftext(FEATS_T_NEXT_TIER));
+        text(f, 14, ImVec2(X + x1 * u - width(f, 14, rec), Y + y * u), C(200, 212, 224), rec);
+        y += 24;
+        bar(X + x0 * u, Y + y * u, (x1 - x0) * u, 4, fe);
+        y += 14;
+        // the ladder: a mark, Tier k, its goal and the date it was earned
+        for (int k = 0; k < FEAT_TIERS; k++, y += 28) {
+            const bool got = (uint32_t)k < fe->tier;
+            ImVec2 hq[6];
+            const ImVec2 m0 = S(x0, y + 4);
+            hexagon(m0.x, m0.y, 20 * u, 20 * u, hq);
+            mark(hq, 6, m0.x, m0.y, 20 * u, 20 * u, got ? k + 1 : 0, 3);
+            char tl[32];
+            snprintf(tl, sizeof tl, ftext(FEATS_T_TIER), (unsigned)(k + 1));
+            text(f, 14, S(x0 + 30, y + 5), got ? C(200, 212, 224) : dim, tl);
+            feats_amount(fe->def, fe->def->goals[k], num, sizeof num, &unit, lang);
+            snprintf(rec, sizeof rec, "%s%s%s", num, unit ? " " : "", unit ? unit : "");
+            text(f, 14, ImVec2(X + (x0 + 36 + 70 + 80) * u - width(f, 14, rec), Y + (y + 5) * u), got ? C(200, 212, 224) : dim, rec);
+            if (got && fe->at[k]) {
+                char d[24];
+                feats_date(fe->at[k], d, sizeof d, lang);
+                text(nf, 12, ImVec2(X + x1 * u - width(nf, 12, d), Y + (y + 7) * u), gray, d);
+            }
+        }
+    }
+    // The card under the cursor is seen once the fade in is done: kept with the save at once (feats.c rt_feats_update),
+    // while its NEW mark stays on it until the cursor leaves the card.
+    if (g_fs.keep_new >= 0 && g_fs.keep_new != g_fs.sel) g_fs.keep_new = -1;
+    if (fade >= 1.0f && !g_fs.closing_ns && g_fs.sel >= 0) {
+        const Feat *fe = feats_get(g_fs.sel);
+        if (fe->tier > fe->seen) {
+            rt_log("feats: screen: NEW seen on %d", g_fs.sel);
+            feats_view(g_fs.sel);
+            g_fs.keep_new = g_fs.sel;
+        }
+    }
+}
+
+// Esc from the window adapters (ui/menu_win.cpp, ui/menu_sdl.cpp): closes the Feats screen when it is up and the F1
+// menu is not; otherwise it opens the menu, as before.
+extern "C" void menu_escape(void) {
+    if (!menu_is_open() && feats_screen_up()) {
+        feats_screen_begin_close("Esc");
+        return;
+    }
+    menu_toggle();
 }
 
 // ---- the menu's own keys F3, F5 and F6 and the Screenshot binding (menu_hotkey). F5 and F6 step a setting that nothing on the screen shows, so
@@ -4463,7 +5300,7 @@ static bool key_note_live(void) {
 static void key_note_draw(const MenuTarget *t, uint64_t frame) {
     if (!key_note_live() || frame == g_shot_frame) return;
     toast_card(t, g_key_note, (float)(plat_now_ns() / 1000000 - g_key_note_at) / 1000.0f, KEY_NOTE_MS / 1000.0f,
-               mod_toast_live());
+               feats_notice_live() ? 2 : mod_toast_live());   // under the card that is up; a feat's is two rows high
 }
 
 // The next value of a setting with three; the note names the one in effect. A setting the environment fixes keeps its
@@ -4674,13 +5511,15 @@ static struct {
     int start;           // the tab it started on
     uint64_t next;       // the frame that looks whether the row was drawn
 } g_try;
+static void try_setting_stop(void) {   // mid-search: F1 is back on the tab it started on when it next shows
+    if (!g_try.tries) return;
+    opt_focus_key("");
+    g_tab_request = g_try.start;
+    g_try.tries = 0;
+}
 static void try_setting_tick(uint64_t frame, bool open) {
     if (!open) {
-        if (g_try.tries) {   // F1 closed mid-search: back to the tab it started on at the next open
-            opt_focus_key("");
-            g_tab_request = g_try.start;
-        }
-        g_try.tries = 0;
+        try_setting_stop();   // F1 closed mid-search
         return;
     }
     if (const char *k = upd_ui_take_try()) {
@@ -4710,11 +5549,17 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     perf_tick(plat_now_ns(), t);
     bool open = g_open.load(std::memory_order_relaxed);
     if (TEST_HOOKS_ON()) plan_frame(frame);
+    catalog_window_text_poll();   // the catalog's search entry answered: it ends here, before the frame looks
+    cat_queue_tick(plat_now_ms());   // the catalog's installs go on while it is closed
+    if (!open) catalog_queue_menu_closed();
+    catalog_covers_frame();       // the catalog's covers: finished loads become textures, unused ones go
+    if (g_catalog_close.exchange(0)) catalog_window_hide();
     bool text = g_text.load(std::memory_order_acquire);
     int prep_pct = -1;
     if (!prep_active(&prep_pct)) prep_pct = -1;
     bool notice = notice_active(open);
     registered_route(open,text);
+    mod_screen_watch();
     upd_ui_tick(open);   // the title screen starts the day's update check; the title card's clock
     if (!open && !text && !g_failed_flag() && upd_ui_take_open()) {   // the first start on a new version: What's new
         set_open(1);                                                   // opens F1 for itself at the title screen
@@ -4724,6 +5569,9 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     hotkey_tick(frame, open, text);
 
     if(!open || text || g_failed_flag()){mod_ui_interaction(0);mod_data_pages_flush();}
+#ifndef _WIN32
+    if (!open) sdl_typing(0);   // closed from inside the search box: the frame below may end before it draws
+#endif
     if (!open && !text) {
         if (g_save_pending) g_save_pending = opt_save_tick(1);   // closed: the last change goes to xcx.ini now
         if (g_test.at && !g_test.opened && frame >= g_test.at) {
@@ -4732,7 +5580,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
             g_tab_request = 0;
             set_open(1);
             open = true;
-        } else if (!g_perf_mode && prep_pct < 0 && !notice && !deck_tip_active(open) && !spoils_panel_live() && !mod_toast_live() && !key_note_live() && !upd_ui_live() &&
+        } else if (!g_perf_mode && prep_pct < 0 && !notice && !deck_tip_active(open) && !spoils_panel_live() && !mod_toast_live() && !mod_boxes_live() && !mod_screen_live() && !feats_screen_live() && !feats_notice_live() && !key_note_live() && !upd_ui_live() &&
                    !spoils_panel_font_old() &&   // the names' font is made as the world loads, not at the first fight
                    !(TEST_HOOKS_ON() && (plan_in_step() || rt_perf_step_status(NULL, 0)))) {
             // nothing to show (no overlay, no preparation progress, no test plan or perf stepper box): the overlay
@@ -4742,6 +5590,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
         }
     }
     if (g_failed_flag()) {
+        feats_screen_close();   // nothing draws it: the game gets its input back
         set_open(0);
         if (TEST_HOOKS_ON()) plan_after_frame(false, shot);
         return 0;
@@ -4751,16 +5600,18 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     float scale = menu_scale(t->height);
     const char *game_lang = ui_text_lang(ov_language());
     if (!g_font_lang || strcmp(g_font_lang, menu_lang()) || strcmp(g_font_game_lang, game_lang) ||
-        spoils_panel_font_old())
-        g_font_scale = 0;   // the language or the battle spoils names changed
+        spoils_panel_font_old() || mod_screen_font_old(game_lang))
+        g_font_scale = 0;   // the language or the battle spoils names changed, or a page has texts the font was not made for
     if (!vk_up(t) || (g_font_scale != scale && !fonts_up(scale))) {
         rt_log("menu: Dear ImGui Vulkan back end set-up failed; the menu stays closed");
         g_failed.store(1);
-        mod_menu_support(-1);mod_menu_invalidate();
+        feats_screen_close();
+        mod_menu_support(-1);mod_menu_invalidate();mod_screen_no_overlay();
         mod_ui_interaction(0);
         set_open(0);
         return 0;
     }
+    if (mod_screen_up()) spoils_panel_tiles();
     look::latch();   // the Menu style of this frame
     if (g_style_scale != scale) {
         g_base_scaled = g_base_style;
@@ -4836,28 +5687,51 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
         plat_mutex_unlock(&text_lock);
     } else if (open) {
         if (g_style_game) ImGui::GetStyle() = g_game_scaled;   // the Menu style is the menu's own
+        static bool boxed;   // the last frame drew the box about a mod folder in F1's place
+        const bool was_boxed = boxed;
+        boxed = false;
         if (g_quit.load()) layout_quit(t->width, t->height);
         else if (g_pads.load()) layout_pads(t->width, t->height);
-        else {
-            layout_menu(t->width, t->height, scale);
+        else if (catalog_replace_draw(scale)) {   // an install would replace a mod folder (ui/catalog_replace.h)
+            boxed = true;
+        }
+        // over the title screen What's new stands alone: F1 is open so that no press reaches the game, but isn't drawn, nor
+        // is the mod catalog, which otherwise draws in F1's place while it is shown
+        else if (upd_ui_alone() || !catalog_window_draw(scale)) {
+            if (upd_ui_alone()) mod_ui_interaction(0);
+            else {
+                if (was_boxed && g_tab_request < 0) g_focus_page = g_tab;   // F1's window appears anew: its first row takes the cursor
+                layout_menu(t->width, t->height, scale);
+            }
             char version[96];
             menu_version(version, sizeof version);
             upd_ui_window(version, t->width, t->height, scale, g_pad_last);   // the update window over F1, while up
-            upd_ui_whats_new(t->width, t->height, scale, g_pad_last);         // What's new over F1, while up
+            upd_ui_whats_new(t->width, t->height, scale, g_pad_last);         // What's new, while up
             if (upd_ui_take_close()) set_open(0);   // What's new opened F1 for itself and was closed: F1 closes too
             // its contributors' link: F1 on Credits (not when F1 was closed the same frame: never carried to the next open)
             if (upd_ui_take_credits() && g_open.load(std::memory_order_relaxed)) g_tab_request = TAB_CREDITS;
+            upd_ui_back_tick(g_tab, g_try.tries || g_tab_request >= 0);
         }
         ImGui::GetStyle() = g_base_scaled;
     }
     spoils_panel_draw((int)t->width, (int)t->height, open);
+    mod_boxes_draw(t);
+    feats_notice_draw(t);
+    mod_screen_draw(t);
     mod_toast_draw(t);
+    feats_screen_draw(t);   // over the HUD pieces above: the screen hides the game
     key_note_draw(t, frame);
     perf_draw(t, scale);
     prep_draw(scale, prep_pct);
     notice_draw(scale, (float)t->width, prep_pct >= 0);
     deck_tip_draw(scale, (float)t->width, (float)t->height, open);
     ImGui::Render();
+#ifndef _WIN32
+    {   // typing into the menu's own text field (the mod catalog's search) and its text entry: SDL sends text only while
+        // text input is on, which only the game's screen keyboard turned on (swkbd_sdl.c)
+        sdl_typing(open && (text || io.WantTextInput));
+    }
+#endif
     if (open) g_save_pending = opt_save_tick(0);
     g_cost_ns += plat_now_ns() - t0;
     if (g_test.page >= 0 && frame >= g_test.opened + g_test.per_page * (uint64_t)(g_test.page + 1)) {

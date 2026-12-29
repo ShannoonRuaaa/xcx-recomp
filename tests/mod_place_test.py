@@ -264,6 +264,25 @@ class Place(keep.Game):
                                   XCX_TEST_ONE_LIST='1'), ['set 5 at 1 of 3 cloud 15'])
         self.assertEqual((self.versions(), self.leftovers()), ({}, []))
 
+    def test_cancel_while_a_download_is_read_and_unpacked(self):
+        big = {'mod.json': b'{"logic": {}}', 'romfs/a.bin': b'x' * 700000, 'romfs/b.bin': b'x'}
+        def canceled(**env):
+            self.out = self.run_game('start-set shelf', **env)
+            return [line for line in self.out if line.startswith('set ') and ' at ' in line]
+        self.library(self.with_files(big))
+        # as the archive is hashed, as its files are written, and as they are hashed again: not to the end of any of them
+        for at in ('read-stop:.install-shelf.zip', 'unpack-stop:a.bin', 'read-stop:a.bin'):
+            with self.subTest(at):
+                self.assertEqual(canceled(XCX_TEST_BREAK=at), ['set 5 at 0 of 1 shelf 15'])
+                self.assertEqual((tree(self.root / 'shelf'), self.leftovers(), self.kept()), ({}, [], []))
+                if at[0] == 'r':
+                    self.assertIn('reads 1', self.out)
+        # as the copy in its place is looked at, which has every file an install put there: no question, and it stays
+        self.run_game('install shelf')
+        self.library((dict(self.with_files(big)[0], version='3.0'), self.with_files(big)[1]))
+        self.assertEqual(canceled(XCX_TEST_BREAK='read-stop:mod.json'), ['set 5 at 0 of 1 shelf 15'])
+        self.assertEqual((tree(self.root / 'shelf'), self.leftovers(), self.kept()), (big, [], []))
+
     def test_what_cannot_be_moved_back_is_told(self):
         self.chain()   # pack can't be placed, then cloud not moved back: cloud is whole and stays, core goes
         got = self.set(XCX_TEST_BREAK='fail:3+')

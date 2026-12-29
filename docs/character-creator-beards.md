@@ -106,7 +106,7 @@ A player can change how a mustache or a beard sits: a size, a shift and a tilt w
 | Hook | Runs | Cost |
 |---|---|---|
 | Component setter entry `main+0x962e24` | each time any model's controller sets a named head component: when a model is built and when its dirty bit is set, not per frame | a name that is not `hige*`: three loads and a 4-byte compare. A `hige*` name: one pass over the head's components (a few dozen) |
-| Facial-hair loop entry `main+0x32c8a4` | once per loop run | one thread-local store, and the hair fit's look at the player's record ([character-creator.md](character-creator.md), "The fit in the field") |
+| Facial-hair loop entry `main+0x32c8a4` | once per loop run | one thread-local store, the hair fit's look at the player's record and its list of the avatars around ([character-creator.md](character-creator.md), "The fit in the field") |
 | `HigeType` reader entry `main+0x5461e8` | each call of the reader | one compare of the return address |
 | Grid item loop, after two instructions per grid | while a Mustache or Beard grid is built | one call per item |
 | Cell lookup entry `main+0x546aec` | each time an icon is set, not per frame | another kind: two loads and a compare; a Mustache or Beard id: a few loads and compares without pictures |

@@ -100,6 +100,32 @@ def build(wasm, out, clang, wasm2c, sysroot=None):
     return out / json.loads((out / name.value.decode()).read_text())['library']
 
 
+# The smallest mod the game takes: a script with an "init" that does nothing.
+SMALLEST = bytes.fromhex('0061736d01000000011b0560000060027f7f0060027f7f017f60037f7f7f017f60017f017f030201000504010101100606017f0141000b'
+                         '07110204696e69740000066d656d6f727902000a040102000b')
+
+
+def try_release(release, sysroot=None):
+    """Makes that mod's library with a release folder's own Clang and wasm2c, as the game does: a release that leaves out a file they need
+    fails here, not on a player's PC (tools/make_release.py, tools/make_release_linux.py). RuntimeError with the reason."""
+    release, exe = Path(release).resolve(), '.exe' if WIN else ''
+    with tempfile.TemporaryDirectory() as tmp:
+        wasm = Path(tmp) / 'main.wasm'
+        wasm.write_bytes(SMALLEST)
+        name = 'LOCALAPPDATA' if WIN else 'XDG_DATA_HOME'   # its key goes with the folder (runtime/wasm_key.c)
+        was = os.environ.get(name)
+        os.environ[name] = str(Path(tmp).resolve())
+        try:
+            build(wasm, Path(tmp) / 'built', release / 'llvm' / 'bin' / f'clang{exe}', release / 'bin' / f'wasm2c{exe}', sysroot)
+        except Refused as e:
+            raise RuntimeError(f'the release makes no library of a mod: {e}') from None
+        finally:
+            if was is None:
+                del os.environ[name]
+            else:
+                os.environ[name] = was
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('wasm')

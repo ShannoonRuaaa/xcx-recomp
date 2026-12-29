@@ -53,8 +53,9 @@ int romfs_mods_set(const char *id, int on) {
 }
 
 int main(int argc, char **argv) {
-    if (argc == 4 && !strcmp(argv[2], "ours")) {   // <mods folder> ours <id>: moved waiting ships game_files, then every moved id
+    if (argc == 4 && !strcmp(argv[2], "ours")) {   // <mods folder> ours <id>: moved waiting ships game_files, after how many have no folder, then every moved id
         dir = argv[1];
+        printf("missing %d, ", builtin_mods_missing());
         printf("%d %d %d %d, moved:", builtin_mods_moved(argv[3]), builtin_mods_waiting(argv[3]), builtin_mods_ships(argv[3]),
                builtin_mods_game_files(argv[3]));
         for (int i = 0; builtin_mods_moved_at(i); i++) printf(" %s", builtin_mods_moved_at(i));

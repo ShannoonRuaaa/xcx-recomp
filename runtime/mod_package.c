@@ -114,7 +114,7 @@ static int manifest(ModPackage *m,char *s,size_t size) {
 // A package without mod.ini: its mod.json (the data mods' file, docs/mod-state.md) may name its script
 // ("script": "main.lua", a file name of lower case letters, digits, '_' and '-' ending in .lua, or in .wasm: mod_wasm.h) with "version" (x.y.z;
 // a bare number N reads as N.0.0), "name", "api" (1 or 2, default 2) and "coop" ("shared", the default, "local", or "never":
-// accepted, and treated as "shared"; this version doesn't keep such a mod out of co-op yet). Its "id", when there, must be the folder's.
+// the mod isn't for co-op, runtime/mod_catalog_running.h). Its "id", when there, must be the folder's.
 // Only these top-level members are read. Escaped characters in strings are stepped over (so a card's "Kill \"Chain\""
 // placed before "script" loses nothing); a value read here that holds one is not read, and the key sought never has
 // one. 1 with the script's file name in script.
@@ -136,7 +136,7 @@ static int json_manifest(ModPackage *m,const char *s,size_t size,char *script,si
     if((v=json_value(s,end,"coop",&str,&n))){if(!str||!((n==6&&!memcmp(v,"shared",6))||(n==5&&(!memcmp(v,"local",5)||!memcmp(v,"never",5))))){strcpy(m->diagnostic,"Invalid \"coop\" in mod.json; expected \"shared\", \"local\" or \"never\".");return 0;}m->local=v[0]=='l';}
     return 1;
 }
-ModPlan *mod_packages_read(const char *root,ModLog log) {
+static ModPlan *plan_read(const char *root,ModLog log,void (*publish)(const ModView *)) {
     size_t length=0;
     char *enabled=snapshot(root,NULL,"enabled.txt",MOD_LIST_BYTES,&length);
     if (!enabled) { if (length) {diagnostic(log,"enabled.txt","unsafe, unreadable or oversized configuration; no packages loaded");return NULL;} enabled=calloc(1,1);length=0;if(!enabled)return NULL; }
@@ -193,7 +193,7 @@ ModPlan *mod_packages_read(const char *root,ModLog log) {
         if (m->rejected || !m->enabled) {
             ModView view={0};strcpy(view.id,m->id);snprintf(view.name,sizeof view.name,"%s",m->name[0]?m->name:m->id);strcpy(view.version,m->version);
             view.status=m->enabled?MOD_INCOMPATIBLE:MOD_DISABLED;
-            snprintf(view.diagnostic,sizeof view.diagnostic,"%s",m->enabled?"Manifest/API/language/version rejected":"Not enabled; restart after editing enabled.txt.");mod_ui_publish(&view);
+            snprintf(view.diagnostic,sizeof view.diagnostic,"%s",m->enabled?"Manifest/API/language/version rejected":"Not enabled; restart after editing enabled.txt.");publish(&view);
             m->rejected=1;continue;
         }
         m->source=snapshot(root,m->id,script,m->wasm?MOD_WASM_LIMIT:MOD_SOURCE_LIMIT,&m->source_size);
@@ -215,11 +215,22 @@ ModPlan *mod_packages_read(const char *root,ModLog log) {
     for(int i=0;i<plan->count;++i) {
         ModPackage *m=&plan->mods[i];ModView view={0};strcpy(view.id,m->id);snprintf(view.name,sizeof view.name,"%s",m->name[0]?m->name:m->id);strcpy(view.version,m->version);
         view.status=!m->enabled?MOD_DISABLED:m->rejected?MOD_INCOMPATIBLE:MOD_STARTING;
-        if(view.status==MOD_DISABLED) strcpy(view.diagnostic,"Not enabled. Changes require restart.");
+        if(view.status==MOD_DISABLED) strcpy(view.diagnostic,"Not enabled.");
         if(view.status==MOD_INCOMPATIBLE) snprintf(view.diagnostic,sizeof view.diagnostic,"%s",m->diagnostic[0]?m->diagnostic:"Package rejected; see log.");
-        mod_ui_publish(&view);
+        publish(&view);
     }
-    if (!any) { mod_packages_free(plan); return NULL; }
+    plan->runnable=any;
     return plan;
 }
+ModPlan *mod_packages_read(const char *root, ModLog log) {
+    ModPlan *plan=plan_read(root,log,mod_ui_publish);
+    if (plan && !plan->runnable) { mod_packages_free(plan); return NULL; }
+    return plan;
+}
+static void unpublished(const ModView *view) { (void)view; }
+int mod_package_needed(const ModPlan *p,int at) {
+    for (int j=0;j<p->count;++j) if (p->mods[j].enabled && !p->mods[j].rejected && mod_set_has(&p->mods[j].dependencies,at)) return 1;
+    return 0;
+}
+ModPlan *mod_packages_look(const char *root, ModLog log) { return plan_read(root,log,unpublished); }
 void mod_packages_free(ModPlan *plan) { if (plan) { for (int i=0;i<plan->count;++i) free(plan->mods[i].source); free(plan); } }

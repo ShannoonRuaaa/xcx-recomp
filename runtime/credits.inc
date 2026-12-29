@@ -14,7 +14,7 @@
 // only with their agreement.
 
 CREDIT_COLLABORATOR("jmars125", "Started XCX Recomp and leads it: the recompiler and the Vulkan renderer, DLSS and the "
-                    "upscalers, HDR, ultrawide, XCX Setup (installs from NSP, NSZ or a game folder, updates, Play), "
+                    "upscalers, HDR, ultrawide, XCX Setup (install, updates, Play), "
                     "the mod manager and the mods library, loose game-file mods, code cheats, crash and bug reports, and "
                     "most of the original settings")
 CREDIT_COLLABORATOR("TechnoOerba", "Mods that work together: Nexus Mods installs, mods merged at run time (data "
@@ -49,7 +49,7 @@ CREDIT_CONTRIBUTOR("lcd1232", "Russian text in the Linux setup")
 CREDIT_CONTRIBUTOR("tuwary", "An alpha-to-coverage fix for older AMD GPUs")
 CREDIT_CONTRIBUTOR("h-a-forster", "A large CPU saving on Linux: each thread asks for its id once, not on every lock")
 CREDIT_CONTRIBUTOR("simonwjackson", "Linux builds from folders with special characters in their path")
-CREDIT_CONTRIBUTOR("ShannoonRuaaa", "Low memory mode, the frame queue, Vulkan memory diagnostics and screen-space ray ambient occlusion")
+CREDIT_CONTRIBUTOR("ShannoonRuaaa", "Low memory mode, the frame queue, Vulkan memory diagnostics, screen-space ray ambient occlusion and movie shape keeping")
 CREDIT_CONTRIBUTOR("HK47196", "Wayland HDR10 surface format fix, render targets above 1080p, and the squad and co-op room design")
 CREDIT_CONTRIBUTOR("ulvvi", "Overdrive music: the idea, and where the game starts the Overdrive theme")
 

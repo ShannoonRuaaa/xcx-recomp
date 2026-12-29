@@ -381,8 +381,8 @@ static int join_aliases(V *v, int list, char *out, size_t cap, int strict) {
     }
     return 1;
 }
-// Keeps a field's aliases under the text key "<field>.aliases" ("en"), where the settings search of the list of mods reads
-// them (mod_catalog_source.c). A field with an option "aliases" has none: that key is the option's label.
+// Keeps a field's aliases under the text key "<field>.aliases" ("en"), where the catalog's settings search reads them.
+// A field with an option "aliases" has none: that key is the option's label.
 static int read_aliases(V *v, int node, const ModField *f) {
     if (mod_field_option(f, "aliases")) return 1;
     char words[ALIASES_TEXT], key[80];
@@ -394,10 +394,28 @@ static int read_aliases(V *v, int node, const ModField *f) {
     if (words[0] && !text_add(&v->text, "en", key, words)) return refuse(v, "out of memory");
     return 1;
 }
+// A field's "needs" (or "x-needs"): a mod id and an optional version range ("other-mod>=2.0", "pose-kit 1.x"), kept
+// under the text key "<field>.needs" for the settings view, which greys the row while the need is unmet (the range is
+// read there, as depends' ranges are). A malformed "x-needs" is ignored, as a malformed "x-aliases".
+static int read_needs(V *v, int node, const char *field) {
+    const ModPageDoc *d = v->d;
+    int i = member(d, node, "needs"), strict = i >= 0;
+    if (i < 0) i = member(d, node, "x-needs");
+    if (i < 0) return 1;
+    int str = d->n[i].type == MOD_NODE_STRING;
+    const char *s = str ? str_of(d, i) : "";
+    size_t n = str ? (size_t)d->n[i].str_len : 0, id = strcspn(s, "<>=^ ");
+    if (!text_ok(s, n, 97) || !id_ok(s, id))
+        return strict ? refuse(v, "\"needs\" is not a mod id with an optional version range (\"other-mod>=2.0\")") : 1;
+    char key[80];
+    snprintf(key, sizeof key, "%s.needs", field);
+    if (!text_add(&v->text, "en", key, s)) return refuse(v, "out of memory");
+    return 1;
+}
 
 static int read_field(V *v, int node, ModView *page, int index, int section) {
     static const char *const keys[] = {"id", "label", "type", "default", "min", "max", "options", "description",
-                                       "applies", "shown_when", "aliases", NULL};
+                                       "applies", "shown_when", "aliases", "needs", NULL};
     const ModPageDoc *d = v->d;
     ModField *f = &page->fields[index];
     memset(f, 0, sizeof *f);
@@ -461,7 +479,7 @@ static int read_field(V *v, int node, ModView *page, int index, int section) {
     if (!v->v2) return 1;
     char key[80];
     snprintf(key, sizeof key, "%s.desc", f->id);
-    if (!get_desc(v, node, key) || !read_aliases(v, node, f)) return 0;
+    if (!get_desc(v, node, key) || !read_aliases(v, node, f) || !read_needs(v, node, f->id)) return 0;
     char applies[16];
     int r = get_string(v, node, "applies", applies, sizeof applies, 1, 1);
     if (!r) return 0;
@@ -727,20 +745,25 @@ int mod_page_from_json(const char *json, size_t n, ModView *view, ModPageText **
 static atomic_flag text_gate=ATOMIC_FLAG_INIT;
 #define TEXT_PAGES (MOD_UI_MAX + MOD_DATA_PAGES)   // Lua pages and mod.json pages
 static struct {char mod[65];ModPageText *text;} texts[TEXT_PAGES];
+static int text_end,text_last;   // no text at or past text_end; the one found last (a page asks for its texts in a row)
 static void text_take(void) { while (atomic_flag_test_and_set_explicit(&text_gate,memory_order_acquire)) {} }
 static void text_release(void) { atomic_flag_clear_explicit(&text_gate,memory_order_release); }
 void mod_ui_text_set(const char *mod,ModPageText *text) {
     if(!mod){mod_page_text_free(text);return;}
     ModPageText *old=NULL;int slot=-1,free_slot=-1;text_take();
-    for(int i=0;i<TEXT_PAGES;++i){if(!strcmp(texts[i].mod,mod)&&texts[i].mod[0])slot=i;else if(!texts[i].mod[0]&&free_slot<0)free_slot=i;}
-    if(slot<0&&text&&free_slot>=0){slot=free_slot;snprintf(texts[slot].mod,sizeof texts[slot].mod,"%s",mod);}
+    for(int i=0;i<text_end;++i){if(!strcmp(texts[i].mod,mod)&&texts[i].mod[0])slot=i;else if(!texts[i].mod[0]&&free_slot<0)free_slot=i;}
+    if(free_slot<0&&text_end<TEXT_PAGES)free_slot=text_end;
+    if(slot<0&&text&&free_slot>=0){slot=free_slot;snprintf(texts[slot].mod,sizeof texts[slot].mod,"%s",mod);if(slot==text_end)++text_end;}
     if(slot>=0){old=texts[slot].text;texts[slot].text=text;if(!text)texts[slot].mod[0]=0;text=NULL;}
     text_release();mod_page_text_free(old);mod_page_text_free(text);   // no room: the page shows without them
 }
 int mod_ui_text(const char *mod,const char *lang,const char *key,char *out,size_t cap) {
     int ok=0;if(!mod||!out||!cap)return 0;text_take();
-    for(int i=0;i<TEXT_PAGES&&!ok;++i)if(texts[i].mod[0]&&!strcmp(texts[i].mod,mod)){
+    int i=text_last;
+    if(strcmp(texts[i].mod,mod))for(i=0;i<text_end&&strcmp(texts[i].mod,mod);++i){}
+    if(mod[0]&&i<text_end){
         const char *t=mod_page_text(texts[i].text,lang,key);if(t){snprintf(out,cap,"%s",t);ok=1;}
+        text_last=i;
     }
     text_release();return ok;
 }

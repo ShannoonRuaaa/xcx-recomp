@@ -7,7 +7,7 @@ into `site` lines (recomp/patches.py) when the game is lifted; the runtime (runt
 from the in-game menu. A cheat that only writes data (heap, main's data, pointer chains, button conditions) needs no
 patch: runtime/cheats.c runs it in its cheat VM.
 
-  python tools/cheats.py --exefs <dir> --mods <mods folder> [--builtin <folder>] --patches <patch file>
+  python tools/cheats.py --exefs <dir> [--mods <mods folder>] [--builtin <folder>] --patches <patch file>
                          --out <patch file> --status <file>
 
 --builtin is the folder of the port's own cheat lists (tools/data/cheats, which runtime/cheats.c embeds): its
@@ -867,7 +867,7 @@ def site_line(name, main, a, repl):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--exefs', type=Path, required=True)
-    ap.add_argument('--mods', type=Path, required=True, help='the mods folder next to xcx.exe')
+    ap.add_argument('--mods', type=Path, help='the mods folder, omitted for built-in cheats only')
     ap.add_argument('--builtin', type=Path, help='the folder of the built-in cheat lists (tools/data/cheats)')
     ap.add_argument('--patches', type=Path, required=True, help='the game version\'s patch file')
     ap.add_argument('--out', type=Path, required=True, help='the patch file with the cheats added')
@@ -878,7 +878,7 @@ def main():
     text = args.patches.read_text()
     bid = build_id(args.exefs / 'main')
     own = args.builtin / f'{bid}.txt' if args.builtin else None
-    files = ([(BUILTIN, own)] if own and own.is_file() else []) + cheat_files(args.mods, bid)
+    files = ([(BUILTIN, own)] if own and own.is_file() else []) + (cheat_files(args.mods, bid) if args.mods else [])
     per_file = [parse(f.read_text(encoding='utf-8-sig', errors='replace'), mod) for mod, f in files]
     cheats = [c for file in per_file for c in file]
     shared = cave_words(m, cheats)

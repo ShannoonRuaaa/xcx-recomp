@@ -45,7 +45,7 @@ class ModState(unittest.TestCase):
                         f'-I{rt / "platform"}', str(ROOT / 'tests/mod_state_check.c'), str(rt / 'collect_box.c'),
                         # "@setting:" options read the mod's settings page (runtime/mod_data_pages.c)
                         str(rt / 'mod_data_pages.c'), str(rt / 'mod_page.c'), str(rt / 'mod_settings.c'),
-                        str(rt / 'mod_was.c'), str(rt / 'folder_json.c'),
+                        str(rt / 'mod_was.c'), str(rt / 'folder_json.c'), str(rt / 'mod_store.c'),
                         str(rt / f'platform/{plat}.c'), str(rt / 'platform/common.c'), *libs, '-o', str(cls.exe)],
                        check=True)
 
@@ -110,13 +110,16 @@ class ModState(unittest.TestCase):
 
     def test_the_folders_we_ship(self):
         """Each folder of tools/data/builtin-mods, on: its features are, and nothing in its mod.json is refused."""
+        # what a build of game version 2.0.0 has (runtime/boot.c); a mod that requires anything else is left out and fails here
+        has = [f'cap {x} 1' for x in ('game-events', 'chest-events', 'mod-tutorials', 'mod-screens', 'mod-rules', 'creator-hairstyles', 'creator-facial-hair',
+                                         'answer-chest-bonus', 'wasm-draw', 'wasm-mods')]
         for f in sorted((ROOT / 'tools/data/builtin-mods').glob('*/mod.json')):
             mod, features = f.parent.name, json.loads(f.read_text(encoding='utf-8')).get('features', [])
             with self.subTest(mod):
                 (self.mods / mod).mkdir()
                 shutil.copy(f, self.mods / mod)
                 self.enable(mod)
-                out = self.run_script(*[f'feature {x}' for x in features], f'needs {mod}')
+                out = self.run_script(*has, *[f'feature {x}' for x in features], f'needs {mod}')
                 self.assertEqual([line for line in out if line.startswith('feature ')], [f'feature 1 {mod}'] * len(features), out)
                 self.assertIn('needs 0 -', out)
                 self.assertFalse([line for line in out if mod in line and any(w in line for w in ('refused', 'ignored', 'unknown', 'not used'))], out)
@@ -428,6 +431,106 @@ class ModState(unittest.TestCase):
         out = self.run_script(*self.load(), 'present 200', f'get 1 {FLAG}')
         self.assertEqual(self.answers(out, 'get'), [['1', '0']])
         self.assertTrue(any('checksum does not match' in line for line in out))
+
+    # ---- a mod's store and what its parts share (runtime/mod_store.c)
+
+    def test_a_mods_store_is_kept_with_the_save(self):
+        """Two mods with the same key, two saves loaded in turn: each reads back its own, and 0 is not the same as none."""
+        out = self.run_script('publish', 'time 1000', 'present 5', 'world', 'present 200', 'sget isle n 77', 'sset isle n 0', 'sget isle n 77', 'sset reef n 5',
+                              'sset isle zone/1501 4294967295', *self.save(), 'sset isle n 3', *self.save('gamedata02', 2000), 'sset isle n 4', 'sget isle n 77')
+        self.assertEqual(self.answers(out, 'sget'), [['77'], ['0'], ['4']])   # a set is there for the next get
+        self.assertEqual(self.answers(out, 'sset'), [['1']] * 5)
+        self.assertEqual(self.state()['mods']['isle']['values'], {'store/n': 0, 'store/zone/1501': 4294967295})
+        ask = ['sget isle n 77', 'sget reef n 77', 'sget isle zone/1501 77']
+        out = self.run_script('publish', *self.load(), 'present 200', *ask, *self.load('gamedata02', 2000), 'present 200', *ask, *self.load(), 'present 200', *ask)
+        self.assertEqual([x[0] for x in self.answers(out, 'sget')], ['0', '5', '4294967295', '3', '5', '4294967295', '0', '5', '4294967295'])
+
+    def test_a_store_before_a_save_is_in_play(self):
+        ask = ['sget isle n 77', 'sset isle n 1']
+        out = self.run_script(*ask, 'publish', *ask, 'time 1000', 'present 5', 'world', 'present 200', *ask, 'title', 'nogame', 'present 200', *ask)
+        self.assertEqual(self.answers(out, 'sset'), [['0'], ['0'], ['1'], ['0']])
+        self.assertEqual(self.answers(out, 'sget'), [['77']] * 4)
+        self.assertEqual(sum('while no save is in play' in x for x in out), 1)   # said once a mod
+
+    def test_a_set_at_the_title_reaches_no_save(self):
+        """The title already holds a save's state while the player picks another one from the list, whose file the game does not read again."""
+        self.run_script('publish', *self.start(), 'world', 'present 200', 'sset isle n 7', *self.save(), 'sset isle n 8', *self.save('gamedata02', 2000))
+        out = self.run_script('publish', *self.start('gamedata02', 2000), 'play', 'sget isle n 77', 'sset isle n 1', *self.load(), 'present 200', 'sget isle n 77', 'sset isle n 9')
+        self.assertEqual((self.answers(out, 'play'), self.answers(out, 'sget'), self.answers(out, 'sset')), ([['1', '1']], [['77'], ['7']], [['0'], ['1']]))
+
+    def test_the_store_of_a_mod_that_is_off_or_gone_stays(self):
+        self.run_script('publish', *self.start(), 'world', 'present 200', 'sset isle n 7', 'sset reef n 8', *self.save())
+        self.enable('reef')
+        shutil.rmtree(self.mods / 'isle')
+        out = self.run_script('publish', *self.load(), 'present 200', 'sget isle n 77', 'sset isle n 1', 'sget reef n 77', 'sset reef n 9', *self.save(time=1001))
+        self.assertEqual((self.answers(out, 'sget'), self.answers(out, 'sset')), ([['77'], ['8']], [['0'], ['1']]))
+        self.assertEqual({m: s['values'] for m, s in self.state()['mods'].items()}, {'isle': {'store/n': 7}, 'reef': {'store/n': 9}})
+        self.mod('isle', {'id': 'isle', 'version': '3'})
+        self.enable('isle', 'reef')
+        out = self.run_script('publish', *self.load(time=1001), 'present 200', 'sget isle n 77', 'sget reef n 77')
+        self.assertEqual(self.answers(out, 'sget'), [['7'], ['9']])
+
+    def test_a_store_in_a_damaged_file(self):
+        """A file whose checksum fails is set aside and the mods start with none; one with a number that is none is not read either."""
+        self.run_script('publish', *self.start(), 'world', 'present 200', 'sset isle n 7', 'sset reef n 8', *self.save())
+        p = self.working / 'mods' / 'state-gamedata01.json'
+        good = p.read_bytes()
+        for bad in (good.replace(b'"store/n": 7', b'"store/n": 6'), good[:len(good) // 2], b'', bytes(range(256)) * 20):
+            with self.subTest(len(bad)):
+                p.write_bytes(bad)
+                out = self.run_script('publish', *self.load(), 'present 200', 'sget isle n 77', 'sget reef n 77', 'sset isle n 5', 'sget isle n 77')
+                self.assertEqual(self.answers(out, 'sget'), [['77'], ['77'], ['5']])
+        for new in ('"store/n": -7', '"store/n": 99999999999', '"store/n": "x"', '"store/n": {}', '"store/n"'):   # the checksum is right
+            with self.subTest(new):
+                p.write_bytes(good)
+                self.edit_state('"store/n": 7', new)
+                out = self.run_script('publish', *self.load(), 'present 200', 'sget isle n 77', 'sset isle n 5', 'sget isle n 77')
+                self.assertEqual(self.answers(out, 'sget'), [['77'], ['5']])
+
+    def test_what_a_store_refuses(self):
+        long = 'a' * 48
+        out = self.run_script('publish', *self.start(), 'world', 'present 200', *(f'sset isle {k} 1' for k in (long, long + 'a', 'A', 'a:b', 'z\u00e9', 'a.b_c-d/e')))
+        self.assertEqual([x[0] for x in self.answers(out, 'sset')], ['1', '0', '0', '0', '0', '1'])
+        self.assertEqual(sum('a key or a block' in x for x in out), 1)
+        # 2,048 keys; one that is there can still change, and the next mod has its own room
+        out = self.run_script('publish', *self.start(), 'world', 'present 200', 'sfill isle 2100', 'sset isle k/2047 9', 'sset isle new 1', 'sget isle k/2047 0', 'sget isle new 77', 'sfill reef 3', 'sget reef k/2 77',
+                              *self.save())
+        self.assertEqual(self.answers(out, 'sfill'), [['2048'], ['3']])
+        self.assertEqual([x[0] for x in self.answers(out, 'sset')], ['1', '0'])
+        self.assertEqual([x[0] for x in self.answers(out, 'sget')], ['9', '77', '2'])
+        self.assertEqual(len(self.state()['mods']['isle']['values']), 2048)
+        out = self.run_script('publish', *self.load(), 'present 200', 'sget isle k/2046 0', 'sset isle new 1', 'sset isle k/3 1')
+        self.assertEqual((self.answers(out, 'sget'), self.answers(out, 'sset')), ([['2046']], [['0'], ['1']]))
+
+    def test_a_mod_turned_off_can_not_set(self):
+        out = self.run_script('publish', *self.start(), 'world', 'present 200', 'sset isle n 7', *self.save())
+        self.enable('reef')   # its folder is still there
+        out = self.run_script('publish', *self.load(), 'present 200', 'sget isle n 77', 'sset isle n 1', 'sset isle n 2', *self.save(time=1001))
+        self.assertEqual((self.answers(out, 'sget'), self.answers(out, 'sset')), ([['77']], [['0'], ['0']]))
+        self.assertEqual(sum('its store does nothing: the mod is off' in x for x in out), 1)
+        self.assertEqual(self.state()['mods']['isle']['values'], {'store/n': 7})
+
+    def test_the_blocks_a_mod_shares(self):
+        out = self.run_script('publish', *self.start(), 'world', 'present 200', 'shared isle a 9', 'share isle a 4 65', 'shared isle a 9', 'shared isle a 2', 'share isle a 4 65', 'share isle a 3 65', 'shared reef a 9',
+                              'share isle big 4096 66', 'shared isle big 4096', 'share isle big 4097 67', 'shared isle big 4096', 'share isle Bad 1 1',
+                              *(f'share isle b{i} 1 1' for i in range(7)), 'share isle b1 0 0', 'shared isle b1 9', 'share isle b6 1 1', 'share isle none 0 0',
+                              'sclose isle', 'shared isle a 9')
+        self.assertEqual(self.answers(out, 'shared'), [['0', '0', '238'], ['4', '65', '238'], ['2', '65', '238'], ['0', '0', '238'], ['4096', '66', '238'], ['4096', '66', '238'],
+                                                       ['0', '0', '238'], ['0', '0', '238']])
+        # (done, whether the drawing is woken): not for the same bytes again
+        self.assertEqual([' '.join(x) for x in self.answers(out, 'share')],
+                         ['1 1', '1 0', '1 1', '1 1', '0 0', '0 0', *['1 1'] * 6, '0 0', '1 1', '1 1', '1 0'])
+        self.assertEqual([sum(why in x for x in out) for why in ('more than 4,096 bytes', 'a ninth is refused')], [1, 1])
+        # a load of another save, and of the same one: gone; a fast travel moves the save time and nothing goes
+        out = self.run_script('publish', *self.start(), 'world', 'present 200', *self.save(), 'share isle a 4 65', 'time 1001', 'shared isle a 9', 'sget isle n 77', 'sset isle n 1', 'present 300', 'shared isle a 9',
+                              'sget isle n 77', *self.save(time=1001), *self.load(time=1001), 'present 200', 'shared isle a 9')
+        self.assertEqual([x[0] for x in self.answers(out, 'shared')], ['4', '4', '0'])
+        self.assertEqual((self.answers(out, 'sget'), self.answers(out, 'sset')), ([['77'], ['1']], [['1']]))
+        self.assertFalse(any('share' in x or '"a"' in x for x in self.state()['mods']['isle'].get('values', {})))
+
+    def test_two_parts_of_a_mod_at_once(self):
+        out = self.run_script('publish', *self.start(), 'world', 'present 200', 'race')
+        self.assertEqual(self.answers(out, 'race'), [['2048', '0']])   # no more than there is room for, and no block half of one share and half of another
 
     def test_reading_a_slot_without_loading_it_changes_nothing(self):
         self.run_script(f'set 1 {FLAG} 7', *self.save('gamedata01', 1000))
@@ -792,9 +895,9 @@ class ModState(unittest.TestCase):
 
     def test_what_a_player_can_do_about_a_capability(self):
         OFF, ON, LACKS, UNKNOWN = 0, 1, 2, 3
-        out = self.run_script('capstate globe', 'cap globe 0', 'capstate globe', 'cap globe 1', 'capstate globe', 'cap mod-rules 0',
-                              'capstate mod-rules', 'capstate wasm-mods', 'capstate answer-later')
-        self.assertEqual([int(a[1]) for a in self.answers(out, 'capstate')], [UNKNOWN, OFF, ON, LACKS, LACKS, LACKS])
+        out = self.run_script('capstate globe', 'cap globe 0', 'capstate globe', 'cap globe 1', 'capstate globe', 'cap mod-rules 0', 'cap mod-screens 0',
+                              'capstate mod-rules', 'capstate wasm-mods', 'capstate answer-later', 'capstate mod-screens')
+        self.assertEqual([int(a[1]) for a in self.answers(out, 'capstate')], [UNKNOWN, OFF, ON, LACKS, LACKS, LACKS, LACKS])
 
     def test_a_capability_with_an_invalid_name_is_refused(self):
         out = self.run_script('cap Globe 1', 'cap globe! 1', 'cap 9lives 1')
@@ -917,21 +1020,36 @@ class ModState(unittest.TestCase):
                 self.assertEqual(s, g, (text, caps))
 
     def run_switching(self, lines):
-        """run_script with 'off <id>' / 'on <id>' lines that change romfs-enabled.txt between presents."""
+        """run_script with 'off <id>' / 'on <id>' lines that change romfs-enabled.txt between presents, and
+        'update <mod.json>' lines that put a mod's next version in its folder ('reload' follows, as the game's own does)."""
         out = []
         on = {'isle', 'reef'}
         env = dict(os.environ, XCX_MOD_DIR=str(self.mods))
         env.pop('XCX_MOD_STATE', None)
-        proc = subprocess.Popen([str(self.exe), str(self.committed), str(self.working)], stdin=subprocess.PIPE,
-                                stdout=subprocess.PIPE, text=True, env=env)
+        for _ in range(MAP_TRIES):   # as in run_script; no file has changed yet when it starts again
+            proc = subprocess.Popen([str(self.exe), str(self.committed), str(self.working)], stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, text=True, env=env)
+            try:
+                proc.stdin.write('sync\n')
+                proc.stdin.flush()
+            except OSError:   # it has ended already; its line says why
+                pass
+            started = proc.stdout.readline().rstrip('\n')
+            if started == 'sync' or not started.startswith('fatal cannot map the guest addresses'):
+                break
+            proc.communicate(timeout=60)
+        self.assertEqual(started, 'sync')
         for line in lines:
-            if line.startswith(('off ', 'on ')):
+            if line.startswith(('off ', 'on ', 'update ')):
                 proc.stdin.write('sync\n')   # every line before has run: now the list changes
                 proc.stdin.flush()
                 while (got := proc.stdout.readline().rstrip('\n')) != 'sync':
                     self.assertTrue(got, 'the check program ended early')
                     out.append(got)
-                verb, mid = line.split()
+                verb, mid = line.split(maxsplit=1)
+                if verb == 'update':   # a new mod.json in the mod's folder, the list as it was
+                    self.mod(json.loads(mid)['id'], mid)
+                    continue
                 (on.discard if verb == 'off' else on.add)(mid)
                 self.enable(*sorted(on))
                 continue
@@ -939,6 +1057,130 @@ class ModState(unittest.TestCase):
         stdout, _ = proc.communicate(timeout=60)
         self.assertEqual(proc.returncode, 0, stdout)
         return out + stdout.splitlines()
+
+    # ---- a mod's update keeps what the player has
+
+    SHOAL = {'flags': [{'name': 'found', 'type': 1, 'id': FLAG + 40}, {'name': 'visits', 'type': 8, 'id': FLAG + 41}],
+             'rewards': [{'name': 'cache', 'index': REWARD + 9}]}
+
+    def shoal(self, version='1.0.0', **parts):
+        """The mod.json of a mod with two flags and a reward, or of a later version of it."""
+        manifest = {'id': 'shoal', 'version': version, **self.SHOAL, **parts}
+        self.mod('shoal', manifest)
+        self.enable('isle', 'shoal')
+        return json.dumps(manifest)
+
+    def shoal_save(self):
+        """A save made with version 1.0.0: found 1, visits 200, the reward claimed, a runtime value of 12."""
+        self.shoal()
+        self.run_script(f'set 1 {FLAG + 40} 1', f'set 8 {FLAG + 41} 200', f'reward {REWARD + 9} 1', 'vset shoal logic/kills 12',
+                        *self.save())
+        section = self.state()['mods']['shoal']
+        self.assertEqual(section, {'flags': {'found': 1, 'visits': 200}, 'rewards': {'cache': 1}, 'values': {'logic/kills': 12},
+                                   'version': '1.0.0'})
+        return section
+
+    def test_an_update_that_adds_values_keeps_the_old_ones(self):
+        self.shoal_save()
+        self.shoal('1.1.0', flags=[{'name': 'new', 'type': 1, 'id': FLAG + 39}, *self.SHOAL['flags']],
+                   rewards=[*self.SHOAL['rewards'], {'name': 'second', 'index': REWARD + 10}])
+        out = self.run_script(*self.load(), 'present 10', f'get 1 {FLAG + 39}', f'get 1 {FLAG + 40}', f'get 8 {FLAG + 41}',
+                              'vget shoal logic/kills', 'vget shoal logic/new', 'saved shoal',
+                              f'set 1 {FLAG + 39} 1', 'vset shoal logic/new 3', *self.save(time=1100),
+                              f'reward {REWARD + 9} 0', f'reward {REWARD + 10} 0')
+        self.assertEqual(self.answers(out, 'reward'), [['4'], ['0']])   # the old one claimed, the new one not
+        self.assertEqual(self.answers(out, 'get'), [['1', '0'], ['1', '1'], ['1', '200']])
+        self.assertEqual(self.answers(out, 'vget'), [['1', '12'], ['0', '0']])
+        self.assertEqual(self.answers(out, 'saved'), [['1', '1.0.0']])
+        self.assertEqual(self.state()['mods']['shoal'],
+                         {'flags': {'found': 1, 'new': 1, 'visits': 200}, 'rewards': {'cache': 1},
+                          'values': {'logic/kills': 12, 'logic/new': 3}, 'version': '1.1.0'})
+
+    def test_new_numbers_in_an_update_keep_what_the_names_hold(self):
+        self.shoal_save()
+        self.shoal('1.1.0', flags=[{'name': 'visits', 'type': 8, 'id': FLAG + 40}, {'name': 'found', 'type': 1, 'id': FLAG + 41}],
+                   rewards=[{'name': 'cache', 'index': REWARD + 12}])
+        out = self.run_script(*self.load(), 'present 10', f'get 8 {FLAG + 40}', f'get 1 {FLAG + 41}', *self.save(time=1100),
+                              f'reward {REWARD + 12} 0')
+        self.assertEqual(self.answers(out, 'get'), [['1', '200'], ['1', '1']])
+        self.assertEqual(self.answers(out, 'reward'), [['4']])   # claimed, at its new number too
+        self.assertEqual(self.state()['mods']['shoal']['rewards'], {'cache': 1})
+
+    def test_what_an_update_drops_stays_in_the_save_for_the_version_before(self):
+        section = self.shoal_save()
+        self.shoal('2.0.0', flags=[self.SHOAL['flags'][0]], rewards=[])
+        out = self.run_script(*self.load(), 'present 10', f'get 1 {FLAG + 40}', *self.save(time=1100))
+        self.assertEqual(self.answers(out, 'get'), [['1', '1']])
+        self.run_script(*self.load(time=1100), 'present 10', *self.save(time=1200))         # and through a second save
+        self.shoal()                                                                        # back to 1.0.0
+        out = self.run_script(*self.load(time=1200), 'present 10', f'get 8 {FLAG + 41}', 'vget shoal logic/kills', 'saved shoal',
+                              *self.save(time=1300))
+        self.assertEqual(self.answers(out, 'get'), [['1', '200']])
+        self.assertEqual(self.answers(out, 'vget'), [['1', '12']])
+        self.assertEqual(self.answers(out, 'saved'), [['1', '2.0.0']])
+        self.assertEqual(self.state()['mods']['shoal'], section)
+
+    def test_a_value_renamed_by_an_update_starts_new_and_the_old_one_stays(self):
+        # a saved value goes by its name: a new name is a new value, and the old one is there for the version before
+        self.shoal_save()
+        self.shoal('1.1.0', flags=[{'name': 'discovered', 'type': 1, 'id': FLAG + 40}, self.SHOAL['flags'][1]])
+        out = self.run_script(*self.load(), 'present 10', f'get 1 {FLAG + 40}', f'set 1 {FLAG + 40} 1', *self.save(time=1100))
+        self.assertEqual(self.answers(out, 'get'), [['1', '0']])
+        self.assertEqual(self.state()['mods']['shoal']['flags'], {'discovered': 1, 'found': 1, 'visits': 200})
+
+    def test_a_flag_whose_type_an_update_changes_keeps_its_value(self):
+        self.shoal_save()
+        self.shoal('1.1.0', flags=[{'name': 'found', 'type': 16, 'id': FLAG + 40}, {'name': 'visits', 'type': 1, 'id': FLAG + 41}])
+        out = self.run_script(*self.load(), 'present 10', f'get 16 {FLAG + 40}', f'get 1 {FLAG + 41}', *self.save(time=1100))
+        self.assertEqual(self.answers(out, 'get'), [['1', '1'], ['1', '200']])
+        self.assertEqual(self.state()['mods']['shoal']['flags'], {'found': 1, 'visits': 200})
+
+    def test_an_update_while_the_mod_is_off_and_a_save_in_between(self):
+        section = self.shoal_save()
+        self.enable('isle')
+        self.run_script(*self.load(), 'present 10', *self.save(time=1100))
+        self.assertEqual(self.state()['mods']['shoal'], section)
+        self.shoal('1.1.0', flags=[*self.SHOAL['flags'], {'name': 'new', 'type': 1, 'id': FLAG + 42}])
+        out = self.run_script(*self.load(time=1100), 'present 10', f'get 8 {FLAG + 41}', 'vget shoal logic/kills', 'saved shoal')
+        self.assertEqual((self.answers(out, 'get'), self.answers(out, 'vget'), self.answers(out, 'saved')),
+                         ([['1', '200']], [['1', '12']], [['1', '1.0.0']]))
+
+    def test_every_slot_keeps_its_own_values_through_an_update(self):
+        self.shoal()
+        for n, slot in enumerate(('gamedata01', 'gamedata02', 'gamedata03'), 1):
+            self.run_script(f'set 8 {FLAG + 41} {n}', f'vset shoal logic/kills {10 * n}', *self.save(slot, 1000 * n))
+        self.shoal('1.1.0', flags=[*self.SHOAL['flags'], {'name': 'new', 'type': 1, 'id': FLAG + 42}])
+        # slot 1 is played and saved with the new version; the others were never loaded since
+        self.run_script(*self.load('gamedata01', 1000), 'present 10', f'set 1 {FLAG + 42} 1', *self.save('gamedata01', 5000))
+        self.assertEqual(self.state('gamedata01')['mods']['shoal'],
+                         {'flags': {'new': 1, 'visits': 1}, 'rewards': {}, 'values': {'logic/kills': 10}, 'version': '1.1.0'})
+        for n, slot in ((2, 'gamedata02'), (3, 'gamedata03')):
+            self.assertEqual(self.state(slot)['mods']['shoal']['version'], '1.0.0')
+            out = self.run_script(*self.load(slot, 1000 * n), 'present 10', f'get 8 {FLAG + 41}', 'vget shoal logic/kills', f'get 1 {FLAG + 42}')
+            self.assertEqual((self.answers(out, 'get'), self.answers(out, 'vget')), ([['1', str(n)], ['1', '0']], [['1', str(10 * n)]]))
+
+    def test_a_mod_json_an_update_broke_loses_nothing(self):
+        section = self.shoal_save()
+        self.mod('shoal', '{"id": "shoal", "version": "1.1.0", "flags": [')   # cut short
+        self.run_script(*self.load(), 'present 10', *self.save(time=1100))
+        self.shoal()
+        out = self.run_script(*self.load(time=1100), 'present 10', f'get 8 {FLAG + 41}', 'vget shoal logic/kills', *self.save(time=1200))
+        self.assertEqual((self.answers(out, 'get'), self.answers(out, 'vget')), ([['1', '200']], [['1', '12']]))
+        self.assertEqual(self.state()['mods']['shoal'], section)
+
+    def test_a_mod_updated_while_the_game_runs(self):
+        # the list of enabled mods stays as it was: the new mod.json is read all the same, and what was set since the
+        # last save stays too
+        self.shoal_save()
+        v2 = json.dumps({'id': 'shoal', 'version': '1.1.0', 'rewards': [],
+                         'flags': [self.SHOAL['flags'][0], {'name': 'new', 'type': 1, 'id': FLAG + 42}]})
+        out = self.run_switching([*self.load(), 'present 30', f'set 8 {FLAG + 41} 201', f'update {v2}', 'reload', 'present 60',
+                                  f'get 1 {FLAG + 40}', f'set 1 {FLAG + 42} 1', 'vget shoal logic/kills', *self.save(time=1100)])
+        self.assertEqual((self.answers(out, 'get'), self.answers(out, 'vget')), ([['1', '1']], [['1', '12']]))
+        self.assertEqual(self.state()['mods']['shoal'],
+                         {'flags': {'cache': 1, 'found': 1, 'new': 1, 'visits': 201}, 'rewards': {}, 'values': {'logic/kills': 12},
+                          'version': '1.1.0'})   # (a name no longer declared is written with the flags and read from either)
+        self.assertNotIn('_undeclared', self.state()['mods'])
 
     # ---- leaving a mod's land
 
@@ -1868,6 +2110,42 @@ class RuntimeValues(ModState):
                               'vget extras tier/4', 'vget core-feature none', 'loads')
         self.assertEqual(self.answers(out, 'vget'), [['1', '9500'], ['1', '3'], ['0', '0']])
         self.assertEqual(self.answers(out, 'loads'), [['1', '1']])
+
+    def test_forget_drops_an_owners_data_in_the_held_save(self):
+        # the mod catalog's "Forget this save's data": nothing is held before a load; after it, one owner's values and
+        # flags go, and the next save writes the file without them, the other owners' kept
+        self.run_script('owner core-feature', 'vset core-feature score/4 9500', 'vset extras tier/4 3',
+                        f'set 1 {FLAG} 7', *self.save())
+        out = self.run_script('has extras', 'forget extras')
+        self.assertEqual((self.answers(out, 'has'), self.answers(out, 'forget')), ([['0']], [['0']]))
+        self.assertEqual(self.answers(out, 'forgets'), [['0']])   # nothing held: nobody has to read again
+        out = self.run_script('owner core-feature', *self.load(), 'present 10', 'has extras', 'has isle', 'has nobody',
+                              'forget extras', 'has extras', 'vget extras tier/4', 'vget core-feature score/4',
+                              'forget isle', f'get 1 {FLAG}', *self.save())
+        self.assertEqual(self.answers(out, 'has'), [['1'], ['1'], ['0'], ['0']])
+        self.assertEqual(self.answers(out, 'forget'), [['1'], ['1']])
+        self.assertEqual(self.answers(out, 'forgets'), [['1'], ['1']])
+        self.assertEqual(self.answers(out, 'vget'), [['0', '0'], ['1', '9500']])
+        self.assertEqual(self.answers(out, 'get'), [['1', '0']])
+        st = self.state()['mods']
+        self.assertNotIn('values', st['extras'])
+        self.assertEqual(st['isle']['flags'], {})
+        self.assertEqual(st['core-feature']['values'], {'score/4': 9500})
+
+    def test_forget_takes_the_sites_a_mod_that_is_on_found(self):
+        self.site_mods('shoal', 'cove')
+        self.run_script('newgame', 'site 110 1 0 0', 'site 111 26 2 3', *self.save())
+        out = self.run_script('newgame', 'site 110 1 0 0', 'site 111 26 2 3', *self.load(), 'has shoal', 'forget shoal',
+                              'has shoal', 'has cove', *self.save(time=1001))
+        self.assertEqual(self.answers(out, 'has'), [['1'], ['0'], ['1']])
+        self.assertEqual(self.answers(out, 'forget'), [['1']])
+        self.assertEqual(self.recorded(), {'shoal': {'fn/shoal': [110, 254, 0, 0]}, 'cove': {'fn/cove': [111, 26, 2, 3]}})
+        # that save again, the game's own bytes as they were: not found; and what is found after a forget counts
+        out = self.run_script('newgame', 'site 110 1 0 0', 'site 111 26 2 3', *self.load(time=1001), 'sites', 'has shoal',
+                              'forget cove', 'site 111 1 0 0', 'has cove', *self.save(time=1002))
+        self.assertEqual(self.sites(out), ['111:26.2.3'])
+        self.assertEqual(self.answers(out, 'has'), [['0'], ['1']])
+        self.assertEqual(self.recorded()['cove'], {'fn/cove': [111, 1, 0, 0]})
 
     def test_a_value_named_like_a_flag_stays_apart_from_it(self):
         out = self.run_script(f'set 1 {FLAG} 7', 'vset isle seen 3', f'get 1 {FLAG}', 'vget isle seen', *self.save())

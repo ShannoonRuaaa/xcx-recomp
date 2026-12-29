@@ -114,6 +114,7 @@ class Missions:
     def __init__(self, game, game_dir, lang=None):
         self.g, self.game_dir, self.archive = game, game_dir, game.t.archive
         self.lang, self._text = lang, None
+        self.scripts = {}       # points.script()'s: {name: what it read}
         self.rules = rules.MissionRules(game)
         self.collect = game.t.by_id('FLD_QuestCollect')
         self.target = game.t.by_id('FLD_TargetList', ['posX1', 'posY1', 'posZ1', 'rad1', 'zone1'])

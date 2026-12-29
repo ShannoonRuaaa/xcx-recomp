@@ -1,12 +1,13 @@
 # Settings pages for mods
 
-A mod can give players a settings page in F1 > Mods: switches, sliders and lists, each with a description, grouped in
-sections, in the menu's language. A game-file mod declares its page in its `mod.json`; a Lua mod registers the same
+A mod can give players a settings page: switches, sliders and lists, each with a description, grouped in sections, in
+the menu's language. A game-file mod declares its page in its `mod.json`; a Lua mod registers the same
 page from Lua (`host.settings.register`, [lua-mods.md](lua-mods.md)). Both are checked by the same rules, the values
-are kept in the same file, and the Mods tab draws them the same way.
+are kept in the same file, and both show the same way: on the Settings tab of the mod's page in the
+[mod catalog](https://github.com/jmars125/xcx-recomp/blob/master/docs/mod-catalog.md) (F1 > Mods > Open the Mod Catalog, then the mod's card).
 
-A game-file mod's page sits under its On box in the library. While the mod is off, the page stays visible but greyed,
-with "Turn <mod> on to change these"; its values are kept.
+While the mod is off, its settings stay visible but greyed; their values are kept. A Lua mod's settings show once its
+script runs, which starts with the game.
 
 ## A page in mod.json
 
@@ -54,12 +55,13 @@ with "Turn <mod> on to change these"; its values are kept.
 | `id`, `label` | the field's id and its label. |
 | `type` | `bool` (a switch, `default` true or false), `integer` (a slider: `min`, `max`, `default`, whole numbers within ±1,000,000) or `enum` (a list: 2 to 8 `options`, each with `id`, `label` and an optional `description`; `default` is an option id). |
 | `description` | optional: a greyed line under the row, also its tooltip. An enum shows the chosen option's description too. |
-| `applies` | optional: `live` (the default) or `next-start`. A next-start field says "Applies at the next start of the game" under its row, and the mod reads the value the page had when the game started until the next start. |
+| `applies` | optional: `live` (the default) or `next-start`. A next-start field says "Applies at the next start of the game" under its row, and the mod reads the value the page had when the game started until the next start; on a page that a script registers, the value from when the script last started. |
 | `shown_when` | optional: `"<field>=<option>"` or `"<field>=true"` / `"=false"`, naming an earlier enum or bool field. The row shows only while that field holds that value: for choices that only mean something under another one. Its value is kept while it is hidden. |
-| `aliases` | optional: up to 8 other words for this setting, each at most 32 bytes, as `["zoom", "fov"]`. An enum with an option whose id is `aliases` can't have any. The list of mods the game keeps (`runtime/mod_catalog.h`) searches them; nothing in the menu shows them yet. |
+| `aliases` | optional: up to 8 other words for this setting, each at most 32 bytes, as `["zoom", "fov"]`. An enum with an option whose id is `aliases` can't have any. They also find this setting in the Mod Catalog's search (F1 > Mods). |
+| `needs` | optional: a mod this setting needs, as `"weather-core"` or `"weather-core>=2.0"`. The row is grayed, with the reason, while that mod is off or missing. |
 
-Builds from before `aliases` refuse a version 2 page that has it, and one with translated words (`<field>.aliases`, below). If
-your page should work there too, write the words as `x-aliases` and leave the translated ones out.
+Builds from before `aliases` or `needs` refuse a version 2 page that has it, and one with translated words (`<field>.aliases`,
+below). If your page should work there too, write them as `x-aliases` and `x-needs` and leave the translated words out.
 
 Ids are lower case letters first, then letters, digits, `_`, `-` or `.`, at most 64 bytes; a version 2 page's ids
 have no `.`, which joins the keys of its texts (below). `title` and `desc` are kept
@@ -90,7 +92,7 @@ in the Mods tab and in the log; the mod itself still loads, and `@setting:` opti
 [`--check-mod`](mods/06-test-your-mod.md#check-the-files) finds such a key, with its line, without starting the game.
 
 Version 1 pages (the Lua format since the first Lua mods) stay accepted, in `mod.json` too: they have no descriptions,
-sections, translations, `applies`, `shown_when` or `aliases`, and they ignore keys they don't know.
+sections, translations, `applies`, `shown_when`, `aliases` or `needs`, and they ignore keys they don't know.
 
 A mod whose page matters can require the capability `settings-pages` (`"requires": ["settings-pages"]`,
 `docs/mod-state.md`, "Mods that need a capability"): a build older than settings pages in `mod.json` then
@@ -217,8 +219,8 @@ The game reads its data tables and most of its files once, when it starts. A set
 length in a table, a scene that differs between two file sets) is a `next-start` field, and it reaches the files in
 one of two ways: a table value taken from the setting, or a variant, a second set of the mod's files. Both read the
 value the page had when the game started; a field that applies `live` can't feed either. While the field's value
-differs from the one the game started with, its row says "Changed: takes effect at the next start of the game" in
-the Mods tab's restart color, in place of the greyed "Applies at the next start of the game".
+differs from the one the game started with, its row is marked **Next start** and its description says "Changed: takes
+effect at the next start of the game", in place of "Applies at the next start of the game".
 
 ### Table values from a setting
 
@@ -304,7 +306,7 @@ Lua mod that runs (64 at most) may have one. Per page: 8 fields, 4 sections, 8 o
 | File | What it holds |
 |---|---|
 | `runtime/mod_page.c` | the validator for both sources (`mod_page_read`), the reader of `mod.json`'s page (`mod_page_from_json`), and the page texts by mod (`mod_ui_text`) |
-| `runtime/mod_data_pages.c` | game-file mods' pages: read on first use, read again when the Mods tab shows the mod and its `mod.json` changed; `mod_data_page_value` gives `@setting:` options and Lua's `host.settings.get` their values |
+| `runtime/mod_data_pages.c` | game-file mods' pages: read on first use, read again when the menu shows the mod and its `mod.json` changed; `mod_data_page_value` gives `@setting:` options and Lua's `host.settings.get` their values |
 | `runtime/mod_settings.c` | the stored values: read against the page one by one, saved with the lines the page doesn't have, copied before every save that loses something |
 | `runtime/mod_was.c` | `was` in `mod.json`: the old names of settings and options, used when the stored values are read; `runtime/folder_json.c` reads the JSON |
 | `runtime/mod_state.c` | `variants` in `mod.json` (`read_variants`), whether a variant holds at this start (`mod_state_variants`, declared in `runtime/mod_variants.h`), the `@setting:` values for data tables (`mod_state_setting_values`) |

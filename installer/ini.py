@@ -33,7 +33,7 @@ SECTIONS = {'lang': 'game', 'fps_limit': 'display', 'upscaler': 'graphics'}
 # \r at the end), a key's case and one XCX_ prefix don't count, and there are no comments behind a value.
 LINE = re.compile(r'[^\n]*\n|[^\n]+')
 ACTIVE = {key: re.compile(rf'([ \t]*)(?:xcx_)?{key}([ \t\r]*=[ \t]*)(.*?)([ \t\r]*?)(\r?\n?)', re.IGNORECASE | re.ASCII)
-          for key in SECTIONS}
+          for key in (*SECTIONS, 'mod_dir')}
 COMMENTED = re.compile(r'[ \t]*[#;][ \t]*(?:xcx_)?lang[ \t]*=.*?(\r?\n?)', re.IGNORECASE | re.ASCII)
 SECTION = re.compile(r'[ \t]*\[([^\]\n]*)\]')
 
@@ -114,6 +114,12 @@ def set_language(text, lang):
         lines.append(eol)
     lines += [f'[game]{eol}', f'lang = {lang}{eol}']
     return ''.join(lines)
+
+
+def get_mod_dir(text):
+    """The game owns this setting. Setup only reads it."""
+    found = active_lines(LINE.findall(text.partition('\0')[0]), 'mod_dir')
+    return value_of(used_line(found)[2]) if found else ''
 
 
 def get_language(text):

@@ -63,7 +63,11 @@ class ModsPage:
         self.title = ui.Group(right, self.desk)
         self.title.pack(fill='x')
         intro = ui.Words(right, self.desk, tone=theme.DIM, font='small')   # packed first: the description shrinks
-        app.bind_text(intro, 'text', 'mods.intro', folder=str(self.dest / 'mods'))
+        try:
+            folder = mods.configured_mods_dir(self.dest) or self.dest / 'mods'
+            app.bind_text(intro, 'text', 'mods.intro', folder=str(folder))
+        except mods.ModError as e:
+            app.bind_text(intro, 'text', e.id, **e.params)
         intro.pack(side='bottom', fill='x', pady=(p(12), 0))
         self.status = ui.Words(right, self.desk, font='button')
         self.status.pack(side='bottom', fill='x', pady=(p(12), 0))

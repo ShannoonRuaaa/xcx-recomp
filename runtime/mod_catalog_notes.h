@@ -14,6 +14,8 @@ int cat_notes_folder_ok(const char *id);
 int cat_notes_read_disk(const char *id, ModNotes *out);
 // A note as one or two sentences in the menu's language, without its place: what is wrong, then what the game does.
 void cat_note_text(const ModNote *n, char *out, size_t cap);
+// Its place: "mod.json, line 12: card.tagline" ("mod.json" for the file as a whole).
+void cat_note_place(const ModNote *n, char *out, size_t cap);
 
 #ifdef __cplusplus
 }

@@ -7,7 +7,7 @@ color = [14, 15, 23]
 blend = "alpha"
 alpha = 0.5
 slices = { left = 32, middle = 8 }
-ship = true
+mod = "battle-spoils"
 
 [[shape]]
 kind = "polygon"

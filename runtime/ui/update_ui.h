@@ -27,7 +27,7 @@ void upd_ui_card(ImDrawList *dl, float X, float Y, float H, bool pad);
 
 // The title strip's plate, in the Game look: right-aligned to right, centered on cy, text of size fs (today's version
 // text's), scale the menu's; pad: the last input was a pad (the Y cap, else U). With nothing newer (or the check off) it
-// draws the version text as the menu always had it, which a click turns into the status window; while the version the
+// draws the version text with the same key, which opens the status window; while the version the
 // last update replaced is kept, "0.2.1 · 0.2.0 kept", which opens the update window with Go back.
 void upd_ui_plate_game(const char *version, float right, float cy, float fs, float scale, bool pad);
 // The same in the Classic look, on the title line, right-aligned in the window.
@@ -46,13 +46,20 @@ bool upd_ui_window_up(void);
 void upd_ui_window(const char *version, uint32_t w, uint32_t h, float scale, bool pad);
 bool upd_ui_launcher(void);       // RecompLauncher started the game: the Game tab's row is greyed (its rules)
 
-// What's new: the installed version's highlights, contributors and changes (update_check.h upd_whats_new),
-// over F1 in the update window's frame. It opens once, at the title screen, on the first start of a version: the title
-// screen asks for F1 (upd_ui_take_open), and closing the window closes F1 again (upd_ui_take_close). Under RecompLauncher
-// the plate opens it too. A highlight that adds a setting is a button: Try it closes the window and F1 goes to that row
+// What's new: the installed version's highlights, contributors and changes (update_check.h upd_whats_new), in the update
+// window's frame. It opens once, at the title screen, on the first start of a version: the title screen asks for F1
+// (upd_ui_take_open), which holds the game's input but is not drawn (upd_ui_alone), and closing the window closes F1
+// again (upd_ui_take_close). From F1 the update and status windows have a button for it, and under RecompLauncher the
+// plate opens it. A highlight that adds a setting is a button: Try it closes the window and F1 goes to that row
 // (upd_ui_take_try, the setting's key). The contributors' strip links to the Credits tab (upd_ui_take_credits).
 void upd_ui_whats_new(uint32_t w, uint32_t h, float scale, bool pad);
+bool upd_ui_alone(void);              // the title screen's own What's new is up: draw no F1 behind it
 bool upd_ui_take_open(void);          // F1 should open for What's new (polled while F1 is closed)
 bool upd_ui_take_close(void);         // What's new closed and had opened F1 itself: close F1 (once)
 const char *upd_ui_take_try(void);    // a setting's key once after Try it, else NULL
 bool upd_ui_take_credits(void);       // once after the contributors' Credits link: F1 shows its Credits tab
+// After Try it or Credits, F1's next B or Esc comes back to What's new, once, with the cursor where it was. Another tab or
+// F1 closing drops that. back_tick: once per frame F1 is laid out, with its tab, moving while F1 is on its way to the row.
+bool upd_ui_back_set(void);           // B leads back to What's new: the footer says so
+void upd_ui_back_tick(int tab, bool moving);
+bool upd_ui_back(void);               // B was pressed: What's new is up again; false when it wasn't set
