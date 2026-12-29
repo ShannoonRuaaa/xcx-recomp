@@ -710,6 +710,18 @@ class ModsTest(unittest.TestCase):
             self.assertEqual(e.exception.id, 'mods.needs_newer')
 
     def test_setup_installs_whole_mods_from_the_library(self):
+        self.check_library_changes(self.dest / 'mods')
+
+    def test_setup_changes_only_the_configured_collection(self):
+        root = self.dest.parent / 'shared mods'
+        root.mkdir()
+        (self.dest / 'xcx.ini').write_text(f'[files]\nmod_dir = "{root}"\n', encoding='utf-8')
+        with mock.patch.dict(os.environ):
+            os.environ.pop('XCX_MOD_DIR', None)
+            self.check_library_changes(root)
+        self.assertFalse((self.dest / 'mods').exists())
+
+    def check_library_changes(self, root):
         # a hosted mod with its page's files in folders, one of only a mod.json, and one whose mod.json names the script
         full, a = self.hosted('full', {'mod.ini': self.INI % b'full', 'main.lua': b'x=1', 'info.ini': b'license=MIT\n',
                                        'pictures/a/cover.jpg': b'jpg', 'README.zh-Hans.md': b'r'},
@@ -721,7 +733,6 @@ class ModsTest(unittest.TestCase):
         for mid in index:
             self.setup_installs(index[mid])
             mods.set_enabled(self.dest, mid, True)
-        root = self.dest / 'mods'
         for name, data in {**a, **b, **c}.items():
             self.assertEqual((root / name[5:]).read_bytes(), data)
         lists = lambda: tuple(sorted(mods.read_list(root / f)) for f in ('enabled.txt', 'romfs-enabled.txt', 'catalog.txt'))
