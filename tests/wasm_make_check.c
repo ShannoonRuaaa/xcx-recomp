@@ -2,6 +2,7 @@
 // one case a process and looks at what is left on the disk, once the worker is done (but for "stop"). Everything is beside this program, as
 // beside the game.
 #include "../runtime/wasm_make.c"
+#include "../runtime/mod_in_play.h"
 #include "../runtime/platform/platform.h"
 #include "../runtime/romfs_mods.h"
 #include <stdarg.h>
@@ -9,18 +10,21 @@
 #include <stdlib.h>
 #include <string.h>
 
-static int reloads, checks, logged;
+static int reloads, checks, ended, logged;
 static const RomfsModsBuilder *asked;
 void rt_log(const char *fmt, ...) {
+    char line[4096];
     va_list a;
     va_start(a, fmt);
-    fputs("log: ", stdout), vprintf(fmt, a), putchar('\n');
+    vsnprintf(line, sizeof line, fmt, a);
     va_end(a);
+    printf("log: %s\n", line);   // in one call: the worker logs while main prints its answers, which must start a line
     fflush(stdout);
     __atomic_add_fetch(&logged, 1, __ATOMIC_SEQ_CST);
 }
 void romfs_mods_reload(void) { __atomic_add_fetch(&reloads, 1, __ATOMIC_SEQ_CST); }
 void romfs_mods_check_files(void) { __atomic_add_fetch(&checks, 1, __ATOMIC_SEQ_CST); }
+static void at_end(void) { if (checks == __atomic_add_fetch(&ended, 1, __ATOMIC_SEQ_CST)) return; puts("ended before the list knew"); }
 void romfs_mods_builder(const RomfsModsBuilder *b) { asked = b; }
 void rt_mods_shutdown(void) {}
 
@@ -46,6 +50,7 @@ static int at_work(void) {
 //   ask:<mod>      one question, its answer printed
 //   done:<mod>     asked until it is no longer being made
 //   again:<mod>    switched on by the player
+//   in_play:<mod>  whether it can be switched while the game runs
 //   move:<a>:<b>   a file or folder put in another's place (the old one is moved away)
 //   sleep:<ms>     and  stop  the game ends
 //   logged:<n>     until the builder has written n lines, a minute at most
@@ -54,7 +59,7 @@ int main(int argc, char **argv) {
     char mods[1100], dir[1200], to[1200], old[1300], why[300];
     if (!plat_exe_path(mods, sizeof mods - 5)) return 2;   // not an argument: Windows would turn its letters into '?'
     strcpy(plat_last_sep(mods), "/mods");
-    wasm_make_init(strcmp(argc > 1 ? argv[1] : "", "look"));
+    wasm_make_init(strcmp(argc > 1 ? argv[1] : "", "look"), at_end);
     for (int i = 1; i < argc; i++) {
         char *what = argv[i], *name = strchr(what, ':');
         if (name) *name++ = 0;
@@ -68,6 +73,7 @@ int main(int argc, char **argv) {
             while ((s = state_of(dir, why)) == 1 && plat_now_ms() < end) plat_sleep_ms(5);
             printf("%s %d %s\n", name, s, why);
         } else if (!strcmp(what, "again")) asked->again(dir);
+        else if (!strcmp(what, "in_play")) printf("%s in play: %d\n", name, mod_in_play(dir));
         else if (!strcmp(what, "sleep")) plat_sleep_ms((uint32_t)atoi(name));
         else if (!strcmp(what, "move")) {
             char *b = strchr(name, ':');
@@ -92,6 +98,6 @@ int main(int argc, char **argv) {
     }
     for (const uint64_t end = plat_now_ms() + 60000; !stopping() && at_work(); plat_sleep_ms(5))
         if (plat_now_ms() > end) return puts("the worker does not end"), 3;
-    printf("reloads %d checks %d slowest %.1f ms\n", reloads, checks, slowest);
+    printf("reloads %d checks %d ended %d slowest %.1f ms\n", reloads, checks, ended, slowest);
     return 0;
 }

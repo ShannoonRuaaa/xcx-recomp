@@ -56,12 +56,16 @@ owner.
 | | the room does not answer, or is full | the game's failure window: its own "squad not found" message for no answer, "The squad is full." for a full room; no session |
 | | another game joins or leaves | the count on the details screen changes; `coop: peer 2 joined at station 2 ...`; `coop: the details screen shows 2 / 2` |
 | presses Leave on the details screen | leaves the room (`coop_session_leave`); when the creator leaves with two or more others, they get a new room (below) | `online_ext_session(0)`; `coop: session ended: left (reason 1) ...` |
-| presses Start | nothing yet: a room has nothing to start | `coop: Start pressed with 2 in the room (members 0x3)`; the screen closes as the game's own does |
+| presses Start (Return to Game when the screen was opened in the field, Start Game at a load) | nothing yet: a room has nothing to start | `coop: Start pressed with 2 in the room (members 0x3)`; the screen closes as the game's own does |
 | | the room ends from the other side | when the creator went and two or more games are left, the room starts again (below). Otherwise a toast ("The squad has ended."), `online_ext_session(0)`, the end and its reason in the log. If the details screen is up, the game also shows its own window for a squad that ended and closes the screen |
 
 A passcode that names no room (neither a port, 1 to 65535, nor an invite) is refused at once with a log line and the
 game's own failure window. While this game is in a room a second create or join is refused; the join card then asks
 with an empty text ([coop.md](coop.md), "The handlers"), and the answer is 1.
+
+**A mod that isn't for co-op.** While one runs, no room is made or joined, by a card, by `coop_start` or for a second player on this PC: `begin` in
+`runtime/coop_addon.c` asks `online_kept_out` ([coop.md](coop.md)) for every one of them, logs it and answers a card's wait with the reason. A room
+that was up before such a mod was turned on goes on; it doesn't start again after its creator left.
 
 **What a passcode is.** For a room on this computer its port in decimal, up to five digits, which fit the details
 screen's field. For a room with `coop_network = 1` an invite ([invite.md](invite.md)), which does not fit: the screen
@@ -202,6 +206,7 @@ a room are sessions the test opens beside the add-on's. No game files.
   the passcode and leave; the count follows; a second create or join is refused; Leave ends it with no toast;
 - `coop_port`: the room's port, a taken port fails at once, a value that is no port means any free port;
 - the join card: into another game's room; the room's end reaches the screens; a second session in the same process;
+- a mod that isn't for co-op: create, join and both kinds of `coop_start` are refused with the reason, once;
 - passcodes that name no room, a room that does not answer (the game's own message) and a full room (its words);
 - `coop_players`: the default of two seats turns a third game away, a joiner shows the seats of the room it joined, a
   value that is no room size means two;

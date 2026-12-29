@@ -19,8 +19,8 @@ You need a working executable built with Lua mod support, a plain-text editor an
 ## Start from the starter mod
 
 [examples/mods/template](../../examples/mods/template) is a small mod that works: it counts your fast travels and says so. It has a
-card, a cover, a README, a changelog, one setting and rules, so you can change one thing at a time. No screen of the game shows the card
-and the cover yet. It needs a build newer than release 0.2.0.
+card, a cover, a README, a changelog, one setting and rules, so you can change one thing at a time. The Mod Catalog (F1 > Mods)
+shows the card and the cover, and its page the README and the changelog. It needs a build newer than release 0.2.0.
 
 1. Copy the folder into `mods` and name it after your mod, such as `yourname.my-mod`.
 2. Write that same name as `"id"` in its `mod.json`. Of two mods with the same id, only one gets its flags and rules.

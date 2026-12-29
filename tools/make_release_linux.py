@@ -20,7 +20,7 @@ glslangValidator (tools/fsr3lib/build.py), the .NET 10 SDK and Python 3.12+ with
                runtime headers, romfs.c, patches.c and mod_menu_adapter.c (compiled per install),
                xcx.png (the window icon), deps/ (Vulkan headers 1.4.363, VMA, zstd
                built static; SDL3, Opus and libvpx come from the sysroot)
-    bin/       xcx_xlate (+ .id), ninja, xcx-unpack (tools/build_unpack.py), libSDL3.so.0 (the sysroot's;
+    bin/       xcx_xlate (+ .id), ninja, wasm2c (tools/build_wasm2c.py), xcx-unpack (tools/build_unpack.py), libSDL3.so.0 (the sysroot's;
                the game finds it beside itself), libffx_fsr3_vk.so (AMD's FSR 3.1, built from the FidelityFX SDK's open
                source by tools/fsr3lib/build.py; the setup copies it beside the game for upscaler = fsr3)
     third_party/fsr4up-vk/   fsr4up-vk's source, which the setup's FidelityFX step builds (installer/fsr4up.py)
@@ -296,6 +296,9 @@ def build_bin(out, llvm, sysroot):
     exe = build_unpack.build(llvm / 'bin' / 'clang', b / 'xcx-unpack',
                              ['--target=x86_64-linux-gnu', f'--sysroot={sysroot}', '-fuse-ld=lld'])
     build_unpack.smoke(exe)
+    import build_wasm2c   # bin/wasm2c, with which the game makes a mod's .wasm ready (runtime/wasm_setup.c)
+    build_wasm2c.smoke(build_wasm2c.build(llvm / 'bin' / 'clang++', b / 'wasm2c',
+                                          ['--target=x86_64-linux-gnu', f'--sysroot={sysroot}', '-fuse-ld=lld']))
     sdl = (sysroot / 'usr' / 'lib' / 'x86_64-linux-gnu' / 'libSDL3.so.0').resolve()
     shutil.copy2(sdl, b / 'libSDL3.so.0')
 
@@ -724,6 +727,10 @@ def check_bundle(out):
     if r.returncode:
         sys.exit(f'bundle check: window selftest exit {r.returncode}\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}')
     print('bundle check: the window built every screen and closed')
+    sys.path.insert(0, str(ROOT / 'tools' / 'wasm_mod'))
+    import build_mod
+    build_mod.try_release(out, out / 'llvm' / 'sysroot')
+    print('bundle check: its Clang, sysroot and wasm2c make the library of a mod')
     for entry in ('AppRun', 'xcx-setup'):
         check_play(out, entry)
 

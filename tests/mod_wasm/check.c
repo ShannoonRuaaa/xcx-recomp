@@ -4,6 +4,8 @@
 //   check <mods folder> again <times>          the runtime started and stopped so often: how much memory stays behind
 // What each mod does to the game is counted: a line a mod with its calls and a hash of them in order.
 #include "mod_runtime.c"
+#include "mod_store.h"
+#include "romfs_mods.h"
 #include <stdarg.h>
 #include <time.h>
 
@@ -19,8 +21,8 @@ static void did(const char *owner, const char *what, uint32_t a, uint32_t b) {
 }
 
 // ---- The game side (mod_game.h)
-static const char *const kinds[] = {"", "enemy.defeated", "save.loaded", "zone.entered", "fast.traveled", "party.wiped", "zone.moved", "city.entered"};
-enum { DEFEAT = 1, LOAD, ZONE, TRAVEL, WIPE, KINDS = 8 };
+static const char *const kinds[] = {"", "enemy.defeated", "save.loaded", "zone.entered", "fast.traveled", "party.wiped", "zone.moved", "city.entered", "chest.dropped"};
+enum { DEFEAT = 1, LOAD, ZONE, TRAVEL, WIPE, CHEST = 8, KINDS };
 static uint32_t rng, seqs[KINDS], clock_ms;
 static long left;
 int mod_game_kind(const char *name) {
@@ -37,28 +39,66 @@ int mod_game_take(ModGameEvent *e) {
     rng ^= rng << 13, rng ^= rng >> 17, rng ^= rng << 5;
     const uint32_t r = rng % 1000;
     memset(e, 0, sizeof *e);
-    e->kind = r < 800 ? DEFEAT : r < 960 ? TRAVEL : r < 975 ? ZONE : r < 990 ? WIPE : LOAD;
+    e->kind = r < 800 ? DEFEAT : r < 900 ? CHEST : r < 960 ? TRAVEL : r < 975 ? ZONE : r < 990 ? WIPE : LOAD;
     snprintf(e->name, sizeof e->name, "%s", kinds[e->kind]);
     e->seq = ++seqs[e->kind], e->fired_ns = (uint64_t)(clock_ms += 10) * 1000000u;
-    if (e->kind == DEFEAT) e->n = 3, strcpy(e->field[0], "row"), strcpy(e->field[1], "family"), strcpy(e->field[2], "kind"), e->value[0] = 2000 + r, e->value[1] = 600 + r % 40, e->value[2] = 700 + r % 37;
+    if (e->kind == DEFEAT) e->n = 4, strcpy(e->field[3], "own"), e->value[3] = r % 9 != 0, strcpy(e->field[0], "row"), strcpy(e->field[1], "family"), strcpy(e->field[2], "kind"), e->value[0] = 2000 + r, e->value[1] = 600 + r % 40, e->value[2] = 700 + r % 37;
+    if (e->kind == CHEST) e->n = 2, strcpy(e->field[0], "row"), strcpy(e->field[1], "rank"), e->value[0] = 2000 + r, e->value[1] = 1 + r % 3;
     if (e->kind == ZONE) e->n = 2, strcpy(e->field[0], "zone"), strcpy(e->field[1], "from"), e->value[0] = 1500 + r % 7, e->value[1] = 1500;
     return 1;
 }
 int mod_game_flag(const char *o, const char *name, uint32_t v) { return did(o, name, v, 1), 1; }
 int mod_game_give(const char *o, uint32_t t, uint32_t id, uint32_t n) { return did(o, "give", t * 10000 + id, n), 1; }
 int mod_game_toast(const char *o, const char *text) { return did(o, text, 0, 2), 1; }
+int mod_game_tutorial(const char *o) { return did(o, "tutorial", 0, 3), 1; }
 int mod_game_flag_get(const char *o, const char *name, uint32_t *v) { return (void)o, *v = 7, !strcmp(name, "badge"); }
 int mod_game_value_get(const char *o, const char *name, uint32_t *v) { return (void)o, *v = 3, !strcmp(name, "kills"); }
 int mod_game_saved_version(const char *o, char *out, int cap) { return (void)o, (void)out, (void)cap, 0; }
+static int unmet, ready;   // ready: the game has started (main)
+int romfs_mods_unmet(const char *id, char *why, size_t cap) { return (void)id, snprintf(why, cap, "%s", unmet ? "the reason" : ""), unmet; }
+int mod_game_there(const char *o) { return (void)o, 1; }
+int mod_game_loaded(ModGameEvent *e) { return (void)e, 0; }
+int mod_game_features_known(void) { return ready; }
 int mod_game_let_in(const char *o) { return strcmp(o, "refused") != 0; }
 uint32_t mod_game_let_in_generation(void) { return 1; }
 int mod_game_question(const char *name) { return !strcmp(name, "chest-bonus"); }
 int mod_game_answer(const char *o, const char *name, uint32_t v) { return (void)o, (void)v, mod_game_question(name) ? 1 : -1; }
 void mod_game_answers_drop(const char *o) { (void)o; }
+// Feats: a Lua script's alone (tests/mods has them)
+int mod_game_feats_declare(const char *o, const ModFeatSet *s, char *err, size_t cap) { return (void)o, (void)s, (void)err, (void)cap, 0; }
+void mod_game_feats_drop(const char *o) { (void)o; }
+int mod_game_feat(const char *o, const char *id, int raise, uint32_t v) { return (void)o, (void)id, (void)raise, (void)v, 0; }
 
 // ---- The game has started: 0 until the mods have (main)
-static int ready;
+
 int mod_capabilities_ready(void) { return ready; }
+
+// ---- What the mods keep, in one save that lives as long as this runs (mod_state.h)
+#include "mod_state.h"
+static struct { char owner[65], name[96]; uint32_t v; } held[5000];
+static int nheld;
+int mod_state_same_play(void) { return 1; }
+int rt_world_loaded(void) { return 1; }
+int mod_state_on(void) { return 1; }
+int mod_state_owner_on(const char *o) { return (void)o, 1; }
+uint32_t mod_state_loads(void) { return seqs[LOAD]; }
+uint32_t mod_state_save_loads(void) { return seqs[LOAD]; }
+static int held_at(const char *o, const char *name) {
+    int i = 0;
+    while (i < nheld && (strcmp(held[i].owner, o) || strcmp(held[i].name, name))) i++;
+    return i;
+}
+int mod_state_value(const char *o, const char *name, uint32_t *v) { const int i = held_at(o, name); return i < nheld ? *v = held[i].v, 1 : 0; }
+void mod_state_set_value(const char *o, const char *name, uint32_t v) {
+    const int i = held_at(o, name);
+    if (i == nheld) snprintf(held[i].owner, sizeof held[i].owner, "%s", o), snprintf(held[i].name, sizeof held[i].name, "%s", name), nheld++;
+    held[i].v = v;
+}
+int mod_state_count_values(const char *o, const char *prefix) {
+    int n = 0;
+    for (int i = 0; i < nheld; i++) n += !strcmp(held[i].owner, o) && !strncmp(held[i].name, prefix, strlen(prefix));
+    return n;
+}
 
 // ---- The mod's page: "power" is a slider that goes from 1 to 2 halfway, "way" a list on its second choice, "loud" is on, and "later" is 5 now and 6
 // from the next start on
@@ -118,6 +158,56 @@ static int again(const char *mods, int times) {
     return printf("again: %d started, %lld KB left\n", ran, (taken() - before) >> 10), 0;
 }
 
+// ---- Every mod turned off and on again while the runtime goes on, n times, with 200 events in between
+static void in_play(ModPlan *p) { for (int i = 0; i < p->count; i++) p->mods[i].in_play = 1; }
+static int how_many(const ModRuntime *rt) { int n = 0; for (int k = 0; k < rt->count; k++) n += rt->states[k].initialized && !rt->states[k].failed; return n; }
+static unsigned calls_now(void) { unsigned n = 0; for (int k = 0; k < MOD_LIMIT; k++) n += done[k].calls; return n; }
+static void switches(ModRuntime *rt, const char *root, int n) {
+    double worst = 0;
+    int on = 0, off = 0;
+    for (int i = 0; i < 2 * n; i++) {
+        ModPlan *next = i & 1 ? mod_packages_look(root, report) : calloc(1, sizeof *next);
+        in_play(next);
+        const double t = now();
+        if (mod_runtime_switch(rt, next, 0)) puts("switches: some wait");
+        if (now() - t > worst) worst = now() - t;
+        if (i & 1) on += how_many(rt) == next->count; else off += !how_many(rt);
+        mod_packages_free(next);
+        const unsigned before = calls_now();
+        left = 200;
+        while (mod_runtime_actions(rt, never)) {}
+        if ((calls_now() == before) == (i & 1)) puts("switches: heard while off, or nothing while on");
+    }
+    printf("switches: all on %d times, all off %d times, slowest %.1f ms\n", on, off, worst / 1e6);
+}
+
+// ---- A start with the library of one mod not made yet: LATE is its note, which is away until the end of the "build"
+static void look(ModRuntime *rt, const char *root, const char *what, int wait) {
+    ModPlan *now = mod_packages_look(root, report);
+    in_play(now);
+    printf("late: %s: %d wait\n", what, mod_runtime_switch(rt, now, wait));
+    mod_packages_free(now);
+}
+static void late(const char *root, const char *note) {
+    char away[4200];
+    snprintf(away, sizeof away, "%s.away", note);
+    if (rename(note, away)) exit(6);
+    ModPlan *plan = mod_packages_read(root, report);
+    in_play(plan);
+    for (int i = 0; i < plan->count; i++)   // as mods.c, hold_back
+        if (!mod_runtime_made(&plan->mods[i])) plan->mods[i].enabled = 0, plan->mods[i].rejected = 1, printf("late: %s held back\n", plan->mods[i].id);
+    ModRuntime *rt = mod_runtime_start(plan, report, never);
+    while (mod_runtime_event(rt, never)) {}
+    unmet = ROMFS_MOD_BUILDING, look(rt, root, "being made", 1);
+    if (getenv("LATE_FAILS")) unmet = ROMFS_MOD_UNBUILT, look(rt, root, "can't be made", 1);
+    if (rename(away, note)) exit(6);
+    if (!getenv("LATE_FAILS")) unmet = 0, look(rt, root, "made", 1);
+    left = 200;
+    while (mod_runtime_actions(rt, never)) {}
+    for (int i = 0; i < MOD_LIMIT && done[i].id[0]; i++) printf("did: %s %u calls\n", done[i].id, done[i].calls);
+    mod_runtime_stop(rt), mod_packages_free(plan);
+}
+
 int main(int argc, char **argv) {
     if (argc < 4) return 2;
     if (!strcmp(argv[2], "again")) return mod_wasm_init(), mod_page_hooks(declared, page_value), again(argv[1], atoi(argv[3]));
@@ -126,8 +216,10 @@ int main(int argc, char **argv) {
     rng = (uint32_t)atoi(argv[3]) * 2654435761u | 1;
     if (argc > 4) mod_runtime_author((unsigned)atoi(argv[4]));
     mod_wasm_init(), mod_page_hooks(declared, page_value);
+    if (getenv("LATE")) return ready = 1, late(argv[1], getenv("LATE")), 0;
     ModPlan *plan = mod_packages_read(argv[1], report);
     if (!plan) return puts("no runtime"), 0;
+    in_play(plan);
     ready = !getenv("XCX_CHECK_EARLY");
     ModRuntime *rt = mod_runtime_start(plan, report, never);
     while (mod_runtime_event(rt, never)) {}
@@ -148,6 +240,25 @@ int main(int argc, char **argv) {
     printf("time: %.0f ns an event, slowest batch %.0f us\n", (now() - t0) / (double)(events ? events : 1), worst / 1000);
     for (int i = 0; i < MOD_LIMIT && done[i].id[0]; i++)
         printf("did: %s %u calls %016llx\n", done[i].id, done[i].calls, (unsigned long long)done[i].hash);
-    mod_runtime_stop(rt), mod_packages_free(plan);
+    if (getenv("SWITCHES")) switches(rt, argv[1], atoi(getenv("SWITCHES")));
+    for (int i = 0; i < nheld; i++) printf("held: %s %s %u\n", held[i].owner, held[i].name, held[i].v);
+    for (int off = 0; off < 2; off++) {   // what a script showed last, as mod_draw.c asks for it; then with the scripts gone
+        static const char *const ids[] = {"show", "show-stops"};
+        for (int i = 0; i < 2; i++) {
+            uint32_t version = 0, n = 0, heard = 0;
+            uint8_t bytes[WASM_MOD_STATE];
+            const int some = mod_wasm_shown(ids[i], &version, bytes, &n), again = mod_wasm_shown(ids[i], &version, bytes, &n);
+            if (n == sizeof heard) memcpy(&heard, bytes, sizeof heard);
+            if (!i) {   // what its parts share, as its drawing reads it
+                ModStore *s = mod_store_open("zone-tally");
+                uint32_t got[2] = {0}, size = 0;
+                mod_store_answer(s, &(WasmKeepAsk){.what = WASM_ASK_SHARED, .side = WASM_MOD_DRAWS, .len = 5, .name = "tally", .to = (uint8_t *)got, .n = sizeof got}, &size);
+                printf("tally: %d %u %u %u\n", off, size, got[0], got[1]);
+                mod_store_close(s);
+            }
+            if (some) printf("shown: %s %d %u %u %d\n", ids[i], off, n, heard, again);
+        }
+        if (!off) mod_runtime_stop(rt), mod_packages_free(plan);
+    }
     return 0;
 }

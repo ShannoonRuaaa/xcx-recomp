@@ -17,7 +17,7 @@ enum { SPOILS_SHOWN = 96 };   // lines on the panel at most (the oldest go first
 // What the card beside the panel says of a piece of gear, from the game's tables and in its language
 enum { SPOILS_TRAITS = 3 };
 typedef struct {
-    int known;                              // 0: not gear, no card
+    int known;                              // 0: no card (not gear, or left out by the setting)
     int armor, level, value;                // value: Defense for armor, Attack for a weapon
     int traits;                             // battle traits, named with their tier ("Max HP Up XX")
     char type[48], trait[SPOILS_TRAITS][64];
@@ -28,7 +28,7 @@ typedef struct {
     uint32_t count, sold, credits;          // copies taken, of them sold, credits for those
     int rarity, key;                        // 1-5; a key item
     int icon;                               // its cell in the game's item icon sheet
-    uint32_t ms;                            // its time in focus (more for a key item, an Intergalactic and gear)
+    uint32_t ms;                            // its time in focus (more for a key item, an Intergalactic and a card)
     RtSpoilsGear gear;
 } RtSpoilsLine;
 int rt_spoils_list_live(void);

@@ -8,7 +8,8 @@
 // --id: the mods' mod.json declares row ROW of table TABLE (hex), and that is the number it was given.
 // --held: another thread holds the merge lock, as a merge made ahead does, until the asks are over or 5 seconds have
 // passed; "held 1" when it still had it after the last ask. --beside: only the first mod's files are asked for, while
-// another thread makes the merge of all of them ahead again and again ("ahead <made> of <asked>").
+// another thread makes the merge of all of them ahead again and again ("ahead <made> of <asked>"). "gone <path>": what was served is no longer
+// there.
 #include "../runtime/bdat_merge_serve.c"
 
 static uint8_t *ard, arh_file[32];
@@ -157,6 +158,7 @@ int main(int argc, char **argv) {
         int ok = bdat_merge_serve("rom", key, mods, beside ? 1 : n, out, sizeof out);
         t = plat_now_ns() - t;
         printf("served %s\nms %.2f\n", ok ? out : "-", (double)t / 1e6);
+        if (ok && plat_file_size(out) < 0) printf("gone %s\n", out);
     }
     if (held) printf("held %d\n", atomic_load(&holds));
     atomic_store(&over, 1);

@@ -179,7 +179,12 @@ typedef struct {
 // One line per event: "priority: ...", "left out: <mod>: ...", "caveat: <mod>: ...", "adds nothing: <mod>: ...",
 // "partly alike: <mod>: ..."; and, no events, "patched: <mod>: ..." for the rows of other mods it changes and
 // "kept: <mod>: ..." for what its whole tables lack of the game's, or have from an older version, and the game keeps
-// (bdat_merge_lacks).
+// (bdat_merge_lacks); and, no event either, per mod that changes some of the same values of a merged table as the one
+// whose are used, "overlap: <lower mod>: with <higher mod>: table <8 hex digits>[ <its name from a JSON table of
+// either>]: N same, M differ, <16 hex digits> <16 hex digits>[, column <8 hex digits>]": how many of those values the two
+// set alike and how many differently (the higher one's are used), a fingerprint of each one's values there, the higher
+// one's first, and the column's name hash when every value they set differently is in that one column (for the mod
+// catalog: mod_catalog_attention.c).
 typedef void (*BdatNote)(void *ctx, const char *line);
 
 // Runs fn(ctx, i) for every i in [0, n), in any order and possibly at the same time; returns when all have returned.
@@ -345,12 +350,29 @@ void bdat_merge_next_clear(void);
 enum { BDAT_TAG_LEFT_OUT = 1, BDAT_TAG_CAVEAT = 2, BDAT_TAG_ADDS_NOTHING = 4 };
 int bdat_merge_mod_tag(const char *id, char *out, size_t cap, int *flags);
 int bdat_merge_next_mod_tag(const char *id, char *out, size_t cap, int *flags);   // of the merges made for the next start
+// The same for what the next start will say: its data tables by the merges made ahead, the files that aren't made ahead
+// (the raster, placement files) by this run's.
+int bdat_merge_ahead_mod_tag(const char *id, char *out, size_t cap, int *flags);
 
 // The lines of this run's merges (next 0) or of those made for the next start (next 1) that are about mod id, read
 // from their report files: values it won or lost by priority, its changes left out, its caveats, and whether it adds
 // nothing or is partly alike, each as "<file>: <line>" into out (*kinds: as bdat_merge_status, priority lines 0). The
 // count, up to cap. For the Mods tab's details under the mod's row.
 int bdat_merge_mod_lines(const char *id, int next, char (*out)[320], int *kinds, int cap);
+
+// The overlaps of this run's merges (the "overlap" lines of their reports): mods by id. Up to cap into out; the count.
+typedef struct {
+    char lo[65], hi[65];   // the mod with the lower priority and the one above it, whose values are used
+    char lo_name[96], hi_name[96];   // their names as the report gives them
+    char key[64];          // the game file ("bdat/common.bdat")
+    uint32_t table;        // the table's name hash
+    char name[48];         // its name, when a JSON table of either mod gives it; "" otherwise
+    uint32_t col;          // the column's name hash when every value set differently is in that column; 0 otherwise
+    unsigned same, differ; // values both set alike, and set differently
+    uint64_t fhi, flo;     // fingerprints of the higher and the lower mod's values there
+} BdatOverlap;
+int bdat_merge_overlaps(BdatOverlap *out, int cap);
+int bdat_merge_next_overlaps(BdatOverlap *out, int cap);   // of the merges made for the next start
 
 // Line i (from 0) of what the merges did this run, for the F1 Mods tab; 0 past the last. *kind: 0 a summary line,
 // 1 a change left out, 2 a caveat, 3 a mod that adds nothing (a higher one has all its changes), 4 a mod partly alike.

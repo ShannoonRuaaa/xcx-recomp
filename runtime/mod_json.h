@@ -25,6 +25,19 @@ static inline const char *json_value(const char *s,const char *end,const char *k
 // 1 when the top level has a member of this name, whatever its value.
 static inline int json_has(const char *text, size_t size, const char *key) { return json_at(text, text + size, key) != NULL; }
 
+// A member that is an object, from its { to its }: its own members are read with the calls above and below. NULL for none or another kind.
+static inline const char *json_object(const char *text, size_t size, const char *key, size_t *n) {
+    const char *b = json_at(text, text + size, key), *end = text + size;
+    if (!b || *b != '{') return NULL;
+    int depth = 0;
+    for (const char *p = b; p < end; p++) {
+        if (*p == '"') { for (p++; p < end && *p != '"'; p++) if (*p == '\\') p++; }
+        else if (*p == '{' || *p == '[') depth++;
+        else if ((*p == '}' || *p == ']') && !--depth) return *n = (size_t)(p + 1 - b), b;
+    }
+    return NULL;
+}
+
 // 1 when the member is a list of strings with this one in it.
 static inline int json_lists(const char *s,const char *end,const char *key,const char *item) {
     const size_t len=strlen(item);const char *q=json_at(s,end,key);
@@ -45,6 +58,16 @@ static inline int json_names_script(const char *text, size_t size) {
     size_t n = 0;
     const char *v = json_value(text, text + size, "script", &str, &n);
     return v && str && json_script_stem(v, n);
+}
+
+// 1 when the top-level "draw" names a .wasm file (mod_draw.c) or there is a "menu" (a page, mod_screen.c): installer/mods.py,
+// card_has_program, looks at the same.
+static inline int json_names_module(const char *text, size_t size) {
+    int str = 0;
+    size_t n = 0;
+    if (json_has(text, size, "menu")) return 1;
+    const char *v = json_value(text, text + size, "draw", &str, &n);
+    return v && str && n > 5 && !memcmp(v + n - 5, ".wasm", 5);
 }
 
 // A string of the top level, copied; 0 when it isn't there or doesn't fit.

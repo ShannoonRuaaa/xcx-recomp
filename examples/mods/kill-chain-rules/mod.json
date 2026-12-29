@@ -1,6 +1,6 @@
 {
   "id": "kill-chain-rules",
-  "name": "Kill Chain",
+  "name": "Kill Chain (rules only)",
   "version": "1.0.0",
   "requires": ["mod-rules", "answer-chest-bonus"],
   "logic": {

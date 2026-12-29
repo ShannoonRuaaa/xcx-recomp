@@ -1,0 +1,261 @@
+{
+  "id": "kill-chain",
+  "version": "1.0.0",
+  "all_or_nothing": true,
+  "scope": "save",
+  "coop": "local",
+  "saves_need": {"which": "none"},
+  "applies": "live",
+  "requires": [
+    "answer-chest-bonus",
+    "chest-events",
+    "mod-rules",
+    "mod-tutorials",
+    "wasm-draw",
+    "wasm-mods"
+  ],
+  "draw": "main.wasm",
+  "card": {
+    "author": "TechnoOerba",
+    "tagline": "Chase one enemy family for better chests.",
+    "points": [
+      "Beat the same family of enemies in a row to build a chain",
+      "From 5 in a row, better chests get likelier, more at 10, 20 and 35",
+      "A counter on screen shows the chain and when your odds go up",
+      "Never gives a chest the enemy couldn't drop",
+      "Ends on fast travel, a party wipe, a load or entering New LA"
+    ],
+    "category": "battle",
+    "tags": [
+      "chain",
+      "chests",
+      "loot",
+      "drops"
+    ],
+    "hue": 12,
+    "cover": "pictures/cover.jpg",
+    "gallery": [
+      {
+        "file": "pictures/1.jpg",
+        "caption": "A chain of 12: better chests are likelier, and the bar fills toward 20",
+        "text": {
+          "zh-Hans": "连杀12次：更易掉落好宝箱，横条显示距下一等级（20次）的进度"
+        }
+      },
+      {
+        "file": "pictures/2.jpg",
+        "caption": "The chain breaks when an enemy of another family falls",
+        "text": {
+          "zh-Hans": "击败其他族群的敌人时连杀链中断，计数器随之碎裂"
+        }
+      }
+    ],
+    "text": {
+      "zh-Hans": {
+        "name": "连杀链",
+        "tagline": "连续击败同一族群，宝箱会更好。",
+        "points": [
+          "连续击败同一族群的敌人即可累积连杀",
+          "连续 5 次起更易掉落好宝箱，10、20、35 次时再提高",
+          "屏幕上的计数器显示连杀数和几率提升",
+          "不会掉落该敌人本不会掉落的宝箱",
+          "快速移动、全灭、读档或进入 NLA 时中断"
+        ]
+      }
+    }
+  },
+  "tutorial": {
+    "id": "kill-chain",
+    "tab": "combat",
+    "title": "tutorial.title",
+    "pages": [
+      {
+        "picture": "tutorial/1.jpg",
+        "text": "tutorial.1"
+      },
+      {
+        "picture": "tutorial/2.jpg",
+        "text": "tutorial.2"
+      },
+      {
+        "picture": "tutorial/3.jpg",
+        "text": "tutorial.3"
+      },
+      {
+        "picture": "tutorial/4.jpg",
+        "text": "tutorial.4"
+      }
+    ]
+  },
+  "logic": {
+    "values": {
+      "kind": {},
+      "chain": {},
+      "broke": {},
+      "breaks": {}
+    },
+    "tables": {
+      "levels": [
+        [
+          0,
+          0
+        ],
+        [
+          5,
+          5
+        ],
+        [
+          10,
+          10
+        ],
+        [
+          20,
+          15
+        ],
+        [
+          35,
+          20
+        ]
+      ]
+    },
+    "answers": {
+      "chest-bonus": {
+        "from": "chain",
+        "through": "levels"
+      }
+    },
+    "texts": {
+      "counter": {
+        "en": "Chain",
+        "zh-Hans": "连杀"
+      },
+      "level-up": {
+        "en": "Chest odds up",
+        "zh-Hans": "宝箱几率提高"
+      }
+    },
+    "rules": [
+      {
+        "on": "enemy.defeated",
+        "if": [
+          "event.own == 1",
+          "chain >= 5",
+          "kind != event.kind"
+        ],
+        "do": [
+          "set broke chain",
+          "add breaks 1"
+        ]
+      },
+      {
+        "on": "enemy.defeated",
+        "if": [
+          "event.own == 1",
+          "kind != event.kind"
+        ],
+        "do": [
+          "set kind event.kind",
+          "set chain 0"
+        ]
+      },
+      {
+        "on": "enemy.defeated",
+        "if": [
+          "event.own == 1"
+        ],
+        "do": [
+          "add chain 1",
+          "feat-raise longest chain"
+        ]
+      },
+      {
+        "on": "enemy.defeated",
+        "if": [
+          "event.own == 1",
+          "chain >= 5"
+        ],
+        "do": [
+          "tutorial"
+        ]
+      },
+      {
+        "on": [
+          "party.wiped",
+          "fast.traveled",
+          "zone.moved",
+          "city.entered"
+        ],
+        "if": [
+          "chain >= 5"
+        ],
+        "do": [
+          "set broke chain",
+          "add breaks 1"
+        ]
+      },
+      {
+        "on": [
+          "party.wiped",
+          "fast.traveled",
+          "zone.moved",
+          "city.entered"
+        ],
+        "do": [
+          "set chain 0"
+        ]
+      },
+      {
+        "on": "chest.dropped",
+        "if": [
+          "event.rank == 1",
+          "chain >= 35"
+        ],
+        "do": [
+          "feat-add top 1"
+        ]
+      }
+    ],
+    "feats": {
+      "title": {
+        "en": "Kill Chain",
+        "zh-Hans": "连杀链"
+      },
+      "records": [
+        {
+          "id": "longest",
+          "name": {
+            "en": "Longest kill chain",
+            "zh-Hans": "最长连杀链"
+          },
+          "desc": {
+            "en": "The longest chain of defeats of one enemy family.",
+            "zh-Hans": "连续击败同一族群敌人的最长连杀链。"
+          },
+          "goals": [
+            10,
+            25,
+            50,
+            100
+          ]
+        },
+        {
+          "id": "top",
+          "name": {
+            "en": "Gold at the top of a chain",
+            "zh-Hans": "连杀巅峰的金宝箱"
+          },
+          "desc": {
+            "en": "Gold chests dropped while the kill chain is at its top level. Needs Kill Chain on.",
+            "zh-Hans": "连杀链处于最高等级时掉落的金宝箱。需要开启“连杀链”。"
+          },
+          "goals": [
+            1,
+            10,
+            25,
+            50
+          ]
+        }
+      ]
+    }
+  }
+}

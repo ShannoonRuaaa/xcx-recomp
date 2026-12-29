@@ -100,12 +100,12 @@ class GameEvents(unittest.TestCase):
     def test_event_seq_time_and_saved_version(self):
         # every event says which one of its kind it is and when (ms); save.loaded says the mod's version in that save
         self.package('stamps',"return {init=function() end, shutdown=function() end, events={['host.started']=function() end,\n"
-                              " ['game.save.loaded']=function(e) host.log('loaded seq '..e.seq..' saved '..tostring(e.saved_version)) end,\n"
+                              " ['game.save.loaded']=function(e) host.log('loaded seq '..e.seq..' saved '..tostring(e.saved_version)..' own '..tostring(host.has('enemy.defeated.own'))) end,\n"
                               " ['game.enemy.defeated']=function(e) host.log('defeat seq '..e.seq..' time '..e.time) end}}\n")
         self.package('fresh',"return {init=function() end, shutdown=function() end, events={['host.started']=function() end,\n"
                              " ['game.save.loaded']=function(e) host.log('fresh saved '..tostring(e.saved_version)) end}}\n")
         self.enable('stamps','fresh'); out=self.run_host()
-        self.assertIn('loaded seq 1 saved 0.0.9',out); self.assertIn('fresh saved nil',out)
+        self.assertIn('loaded seq 1 saved 0.0.9 own true',out); self.assertIn('fresh saved nil',out)
         self.assertIn('defeat seq 1 time 200',out); self.assertIn('defeat seq 2 time 300',out)
     def test_a_dropped_event_shows_as_a_gap(self):
         self.package('gaps',"return {init=function() end, shutdown=function() end, events={['host.started']=function() end,\n"
@@ -218,6 +218,53 @@ class GameEvents(unittest.TestCase):
             out=self.run_host()
             self.assertIn('no mod.ini, and no mod.json naming a .lua or .wasm script',out,why)
             self.assertNotIn('game: reef',out,why)
+
+    FEATS=("return {init=function()\n"
+           "  host.feats.register{title='Hunting', records={\n"
+           "   {id='hunts', name={en='Hunts', fr='Chasses'}, desc='Enemies defeated.', goals={1,10,25,50}}}}\n"
+           " end, shutdown=function() end, events={['host.started']=function() end,\n"
+           " ['game.enemy.defeated']=function(e) assert(host.feats.add('hunts',1)); assert(host.feats.raise('hunts',e.row))\n"
+           "  assert(not host.feats.add('nothing',1)) end}}\n")
+    def test_feats(self):
+        self.package('hunter',self.FEATS); self.enable('hunter')
+        out=self.run_host()
+        self.assertIn('game: hunter feat hunts "Hunts" (fr "Chasses") "Enemies defeated." goals 1 10 25 50 in "Hunting"',out)
+        self.assertIn('game: hunter/hunts add 1',out); self.assertIn('game: hunter/hunts raise 2021',out)
+        self.assertNotIn(' error',out)
+
+    def refused(self,register,said):
+        self.package('wrong',"return {init=function() host.feats.register("+register+") end, shutdown=function() end,"
+                             " events={['host.started']=function() end}}\n")
+        self.enable('wrong')
+        out=self.run_host()
+        self.assertIn('wrong error init:',out); self.assertIn(said,out); self.assertNotIn('game: wrong feat',out)
+    def test_feats_goals_must_rise(self):
+        self.refused("{title='T', records={{id='a', name='A', desc='D', goals={1,2,2,3}}}}",'rising')
+    def test_feats_texts_need_english(self):
+        self.refused("{title='T', records={{id='a', name={fr='A'}, desc='D', goals={1,2,3,4}}}}",'in English')
+    def test_feats_unknown_key(self):
+        self.refused("{title='T', records={{id='a', name='A', desc='D', goals={1,2,3,4}, icon=1}}}",'no such key: icon')
+
+    def test_feats_compact(self):
+        self.package('slim',self.FEATS.replace("title='Hunting',","title='Hunting', compact=true,")); self.enable('slim')
+        self.assertIn('game: slim feats compact 1',self.run_host())
+    def test_feats_compact_is_a_boolean(self):
+        self.refused("{title='T', compact=1, records={{id='a', name='A', desc='D', goals={1,2,3,4}}}}",'compact is true or false')
+
+    def test_feats_dropped_when_init_fails(self):
+        self.package('broken',"return {init=function() host.feats.register{title='T', records={{id='a', name='A', desc='D',"
+                              " goals={1,2,3,4}}}}; error('later') end, shutdown=function() end, events={['host.started']=function() end}}\n")
+        self.enable('broken')
+        self.assertIn('game: broken feats dropped',self.run_host())
+
+    def test_example_feats_mod(self):
+        shutil.copytree(ROOT/'examples/mods/feats-example',self.root/'feats-example'); self.enable('feats-example')
+        out=self.run_host('travel')
+        for feat in ['defeats','warps','streak']: self.assertIn('game: feats-example feat '+feat+' ',out)
+        self.assertEqual(out.count('game: feats-example/defeats add 1'),3)
+        self.assertEqual(out.count('game: feats-example/warps add 1'),1)
+        self.assertEqual([l.rsplit(' ',1)[1] for l in out.splitlines() if l.startswith('game: feats-example/streak raise')],['1','2','1'])
+        self.assertNotIn(' error',out)
 
     def test_coop_key(self):
         # "shared" (the default), "local" or "never"; anything else rejects the package, in mod.json and mod.ini alike

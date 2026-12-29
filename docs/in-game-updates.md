@@ -31,8 +31,8 @@ Only `off` turns the check off; any other word means Daily. The setting applies 
   you have and the one that is available ("0.2.1 available"), in amber for an important fix. Click it, or press Y on a
   controller or U on the keyboard, to open the update window. In the Game menu style the footer's hints add the same
   key ("See 0.2.1"); the Classic style has no hint line, so its plate names the key itself.
-- **The status window.** With nothing newer, the version text looks as it always did, but a click (or Y, or U) opens
-  a small window that says how the check stands: up to date, with when it last checked ("checked 5 min ago") and a
+- **The status window.** With nothing newer, the version text has the same key beside it, and Y, U or a click opens a
+  small window that says how the check stands: up to date, with when it last checked ("checked 5 min ago") and a
   newer release you skipped, if there is one; why the last check failed (no connection, an error from GitHub, GitHub's
   hourly limit for your network, an answer that could not be read, or a check that cannot run here: a game folder it
   cannot write to, or no curl on Linux) and when
@@ -94,8 +94,9 @@ removes the package, and the window says what happened and offers **Update** aga
 XCX-Setup by hand. An update that sends no answer at all (stopped before it began) counts as ended after two hours. No
 quit starts a failed update again. If Setup's update mode can't be started after **Restart and update**, the game
 starts again as F1's Restart does. Setup's own record of the run is `update/result.json` ([installer.md](installer.md),
-"Updating from the game"). After a successful update the game removes the package it downloaded, except after a
-switch that kept the old version: then its Setup stays for going back.
+"Updating from the game"). After a successful update the game removes the package it downloaded, except when its Setup
+is still needed: after a switch that kept the old version, for going back, and after an update in place, to make mods
+with a `.wasm` ready ([wasm-mods.md](wasm-mods.md)), until a later update brings another or you press Play in another Setup.
 
 On Linux the AppImage mounts itself through FUSE; where `/dev/fuse` or `fusermount` is missing (some containers), the
 game asks it to unpack itself into a temporary folder and run from there instead.
@@ -151,8 +152,8 @@ then runs at the next quit.
 
 ## What's new
 
-The first time the game starts after an update, the title screen opens the F1 menu with a **What's new** window for
-the version you now have: its highlights, the people who made the release, and every change, by area. It shows once per
+The first time the game starts after an update, a **What's new** window opens over the title screen for the version you
+now have: its highlights, the people who made the release, and every change, by area. It shows by itself once per
 version, works offline, and works the same when RecompLauncher did the updating.
 
 - **Highlights** are cards at the top. A highlight that adds a setting has **Try it**: it closes the window and puts
@@ -161,12 +162,17 @@ version, works offline, and works the same when RecompLauncher did the updating.
 - **The release's contributors** are named on their own strip under the highlights, in at most three lines (a longer
   list ends in "+N"). The strip links to the F1 menu's **Credits** tab: choosing it closes the window and leaves F1
   open there.
-- **Every change**, by area (Crashes, Graphics, Game and menus, ...), fills the pane below; the mouse wheel, L and R
-  on a controller, or Page Up and Page Down scroll it.
-- B or Esc closes the window, and the F1 menu with it when the window opened it. The title screen's update cards wait
-  until then.
-- Under RecompLauncher the version plate at the top right of the F1 menu opens the same window again: Y on a
-  controller, U on the keyboard, or a click.
+- **Every change**, by area (Crashes, Graphics, Game and menus, ...), fills the pane below; the mouse wheel, the
+  right stick on a controller (the further it is pushed, the faster), or Page Up and Page Down scroll it, as in the
+  update window.
+- B or Esc closes the window: over the title screen that leads straight back to the title, with no F1 menu in between.
+  The title screen's update cards wait until then.
+- After **Try it** or **Credits**, the F1 menu's next B or Esc comes back to What's new, once, with the cursor where it
+  was; the footer names it (in the Classic style, the line at the bottom left). Another tab, or closing the F1 menu,
+  drops that, and B closes the menu as usual.
+- **To open it again**, press Y on a controller or U on the keyboard in the F1 menu, or click the version at its top
+  right: the window that opens has a **What's new** button (a small screen may have no room for it in an update window
+  full of build progress). Under RecompLauncher the same key opens What's new at once.
 
 **What's new after an update** (the F1 menu's Game tab, **Updates** group; `whats_new` in the `[game]` section of
 `xcx.ini`): `1` (*On*, the default) or `0` (*Off*: never). The setting does not depend on the update check.

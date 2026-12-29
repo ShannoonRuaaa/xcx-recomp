@@ -24,7 +24,7 @@
 // XCX_MOD_INDEX: the index to read instead of the library's (format 2 or 4), an https URL or a local file.
 // XCX_MOD_TEST_FILES=1 also lets the index give file: URLs, and takes the files of a local index's hosted mods from the
 // folder it is in, so tests install from disk; XCX_MOD_TEST_PACE=<ms>: each of those takes that long, like a download.
-// XCX_MODLIB_SCRIPT="install <id>; on <id>; off <id>; remove <id>; ...": steps the library thread runs, in order,
+// XCX_MODLIB_SCRIPT="install <id>; on <id>; off <id>; remove <id>; back <id>; unwait <id>; ...": steps the library thread runs, in order,
 // once the index was first read (the Mods tab starts that), each logged with its outcome; for tests that cannot
 // click. "replace <id>" and "cancel <id>" answer the question an install left (modlib_ask).
 #include "mod_library.h"
@@ -36,12 +36,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <time.h>
 #include "host.h"
 #include "mod_fetch.h"
 #include "mod_zip.h"
 #include "builtin_mods.h"
 #include "coop_couch.h"
+#include "mod_journal.h"
 #include "mod_json.h"
 #include "mod_state.h"
 #include "mod_version.h"
@@ -97,6 +97,9 @@ typedef struct {
 } InstallSet;
 static InstallSet set, set_before;   // set_before: the one it took the place of, whose downloads go
 static volatile int stop_asked;      // modlib_stop
+// Cancel ends the hashing and unpacking of a download too, not only its transfer (mod_zip_stop). Set from an install's start until its
+// mods go to their places: from there on nothing is cut short.
+static int canceled(void) { return mod_zip_stop && *mod_zip_stop; }
 // reason: MODLIB_WHY_NONE unless outcome is MODLIB_DONE_FAILED
 static void set_last(const char *id, int outcome, int reason) {
     plat_mutex_lock(&lock);
@@ -694,7 +697,8 @@ static int write_list(const char *file, const char *id, int on) {
         return 0;
     }
     plat_file_mkdir_p(root());
-    const int ok = plat_file_write_atomic(path, text, len);
+    int ok = plat_file_write_atomic(path, text, len);
+    for (int i = 0; i < 20 && !ok; i++) plat_sleep_ms(5), ok = plat_file_write_atomic(path, text, len);   // the mods' thread may be reading it
     free(text);
     return ok;
 }
@@ -995,6 +999,17 @@ static int data_only(const char *top) {
     return !f.count;
 }
 
+// Whether a folder's mod.json names a module that draws, or a page.
+static int draws(const char *top) {
+    char path[4400];
+    snprintf(path, sizeof path, "%s/mod.json", top);
+    uint64_t size = 0;
+    char *text = plat_file_size(path) > 0 ? (char *)plat_file_read(path, &size) : NULL;
+    const int yes = text && json_names_module(text, (size_t)size);
+    free(text);
+    return yes;
+}
+
 // The names in a folder of one MOD_ROOT entry (one per language for an entry with a '*'), each with its spelling in the
 // mod's folder (want): of several names for one spelling the exact one, else the first in sorted order.
 #define ROOT_LANGS 32   // more languages of one file than the menu has: the rest stay where they are
@@ -1067,7 +1082,7 @@ static void normalise_one(const char *name, int kind) {
     if (plat_fs_kind(path) == PLAT_FS_FILE) {
         if (mod_id_device(name, strlen(name))) device_note(name);
         else if (!valid_id(name))
-            note(MODLIB_NOTE_NAME, "\"%s\" in the mods folder is not read: a Lua mod's folder name may have only lowercase letters, "
+            note(MODLIB_NOTE_NAME, "\"%s\" in the mods folder is not read: a script mod's folder name may have only lowercase letters, "
                     "digits, '.', '_' and '-'.%s", name, NULL);
         return;
     }
@@ -1252,7 +1267,7 @@ static int copy_entry(const char *name, int kind, uint64_t size, int64_t mtime, 
     (void)size, (void)mtime;
     Copy *c = ctx;
     const size_t len = strlen(c->path), n = strlen(name);
-    if (len + n + 2 > sizeof c->path || c->n > 1 << 20) return c->bad = 1, 0;
+    if (len + n + 2 > sizeof c->path || c->n > 1 << 20 || canceled()) return c->bad = 1, 0;
     c->path[len] = '/';
     memcpy(c->path + len + 1, name, n + 1);
     if (kind == PLAT_FS_DIR) {
@@ -1313,6 +1328,19 @@ static int copy_digest(const char *dir, char out[65]) {
     const int ok = !c->bad;
     copy_free(c);
     return ok;
+}
+
+int modlib_version_whole(const char *dir) {
+    char path[4400], content[80] = "", now[65];
+    snprintf(path, sizeof path, "%s/library.ini", dir);
+    uint64_t size = 0;
+    int bad;
+    char *ini = romfs_mods_list_text(path, &size, &bad);
+    if (bad) return -1;
+    if (ini) ini_value(ini, "content", content, sizeof content);
+    free(ini);
+    if (!content[0]) return 0;   // an install ends with it
+    return copy_digest(dir, now) ? !strcmp(now, content) : -1;
 }
 
 static int linkish(const char *source) { return !strcmp(source, "library") || !strncmp(source, "http", 4); }
@@ -1481,6 +1509,42 @@ static int scan_entry(const char *name, int kind, uint64_t size, void *ctx) {
     return 1;
 }
 
+// The version of a mod's folder: library.ini's, else its own word.
+static void version_of(const char *in, const char *id, char out[MODLIB_VERSION]) {
+    char dir[4200], path[4300], name[96] = "-", author[64] = "-";
+    snprintf(dir, sizeof dir, "%s/%s/%s", root(), in, id);
+    snprintf(path, sizeof path, "%s/library.ini", dir);
+    uint64_t size = 0;
+    char *ini = (char *)plat_file_read(path, &size);
+    out[0] = 0;
+    if (ini) ini_value(ini, "version", out, MODLIB_VERSION);
+    free(ini);
+    if (!out[0]) manifest_says(dir, name, author, out);
+}
+// What waits for the next start, and the versions before.
+static void other_versions(ModLibRow *rows, int n) {
+    static ModJournalLine line[MOD_JOURNAL_MAX];
+    char path[4300];
+    const int lines = mod_journal_lines(root(), line, MOD_JOURNAL_MAX);
+    join(path, sizeof path, root(), ".versions");
+    const int kept = exists(path);
+    for (int i = 0; i < n && (lines || kept); i++) {
+        ModLibRow *r = &rows[i];
+        for (int k = 0; k < lines; k++)
+            if (!strcmp(line[k].id, r->id)) {
+                r->waits = line[k].back ? MODLIB_WAITS_BACK : MODLIB_WAITS_UPDATE;
+                version_of(line[k].back ? ".queue/back" : ".queue/ready", r->id, r->wait_version);
+            }
+        snprintf(path, sizeof path, "%s/.versions/%s", root(), r->id);
+        if (kept && !r->builtin && exists(path)) r->kept = 1, version_of(".versions", r->id, r->kept_version);
+    }
+}
+// Whether the library's version is news to the copy here, or to the one that waits.
+static int news_to(const char *version, const ModLibRow *have) {
+    if (have->builtin || have->waits == MODLIB_WAITS_BACK) return 0;
+    return version_newer(version, have->waits && have->wait_version[0] ? have->wait_version : have->version);
+}
+
 static int by_name(const void *a, const void *b) {
     const ModLibRow *x = a, *y = b;
     return strcasecmp(x->name, y->name);
@@ -1490,7 +1554,7 @@ static int by_name(const void *a, const void *b) {
 static void rescan(void) {
     static ModLibRow have[MODLIB_ROWS];
     Scan s = {have, 0, MODLIB_ROWS, 0};
-    if (root()) plat_fs_list(root(), scan_entry, &s);
+    if (root()) plat_fs_list(root(), scan_entry, &s), other_versions(have, s.n);
     static ModLibRow rows[MODLIB_ROWS];
     int n = 0;
     plat_mutex_lock(&lock);
@@ -1507,7 +1571,10 @@ static void rescan(void) {
                 r.installed = 1;
                 memcpy(r.kind, have[k].kind, sizeof r.kind);   // the copy here is switched by what it is, not by what an update makes it
                 r.enabled = have[k].enabled;
-                r.update = !have[k].builtin && version_newer(r.version, have[k].version);
+                r.update = news_to(r.version, &have[k]);
+                r.waits = have[k].waits, r.kept = have[k].kept;
+                memcpy(r.wait_version, have[k].wait_version, sizeof r.wait_version);
+                memcpy(r.kept_version, have[k].kept_version, sizeof r.kept_version);
                 memcpy(r.have_version, have[k].version, sizeof r.have_version);
                 r.builtin = have[k].builtin;
                 r.no_files = have[k].no_files;
@@ -1522,7 +1589,7 @@ static void rescan(void) {
             }
         // an entry in parts (index-3.json) is installed when any of its parts is: the parts are listed, not it
         for (int k = 0; r.manual && !r.installed && k < s.n; k++)
-            if (!strcmp(have[k].group, r.id)) in_parts = 1, have[k].page_update = version_newer(r.version, have[k].version);
+            if (!strcmp(have[k].group, r.id)) in_parts = 1, have[k].page_update = news_to(r.version, &have[k]);
         if (in_parts) continue;
         if (r.manual && r.installed) r.page_update = r.update, r.update = r.manual = 0;   // here: a mod like any other
         rows[n++] = r;
@@ -1631,7 +1698,7 @@ static int file_sha(const char *path, char out[65], uint64_t *size) {
     uint64_t off = 0;
     for (;;) {
         int64_t got = plat_file_pread(f, buf, sizeof buf, off);
-        if (got < 0) { plat_file_close(f); return 0; }
+        if (got < 0 || canceled()) { plat_file_close(f); return 0; }
         if (!got) break;
         sha256_update(&s, buf, (size_t)got);
         off += (uint64_t)got;
@@ -1686,8 +1753,8 @@ static const char *install_job(const Entry *e, const char *staged) {
             free(zip);
             char romfs[4300];
             join(romfs, sizeof romfs, staged, "romfs");
-            if (!err && plat_fs_kind(romfs) != PLAT_FS_DIR && !data_only(staged))   // scripts come from the library itself
-                err = fail(MODLIB_WHY_BAD_FILE, "the zip has a script and no game files");
+            if (!err && plat_fs_kind(romfs) != PLAT_FS_DIR && (!data_only(staged) || draws(staged)))   // programs come from the library itself
+                err = fail(MODLIB_WHY_BAD_FILE, "the zip has a script, a drawing or a page and no game files");
         }
         plat_fs_unlink(path);
         return err;
@@ -1711,6 +1778,23 @@ static const char *install_job(const Entry *e, const char *staged) {
         return fail(MODLIB_WHY_BAD_FILE, "its mod.json is not what the library says");
     return NULL;
 }
+// Whether the library's entry for the mod r, or the one it is a part of, says "coop": "never" in its "about". The installed copy keeps
+// that in its library.ini, for a mod whose own files don't say it (mod_catalog_known.h).
+static int listed_no_coop(const ModLibRow *r) {
+    char *page = malloc(PAGE_MAX + 1), word[8] = "";
+    if (page && modlib_page(r->group[0] ? r->group : r->id, page, PAGE_MAX + 1)) {
+        Json j = {page, page + strlen(page), 0};
+        char key[32];
+        if (eat(&j, '{') && !eat(&j, '}')) do {
+            if (!string(&j, key, sizeof key) || !eat(&j, ':')) break;
+            if (!strcmp(key, "coop") && at_string(&j)) string(&j, word, sizeof word);
+            else skip(&j, 2);
+        } while (!j.bad && eat(&j, ','));
+    }
+    free(page);
+    return !strcmp(word, "never");
+}
+
 // library.ini of the mod in staged, which has all its other files; 0 when it can't be written whole.
 static int write_library_ini(const char *staged, const ModLibRow *row) {
     char text[2048], path[4300], content[65];
@@ -1719,8 +1803,10 @@ static int write_library_ini(const char *staged, const ModLibRow *row) {
     if (!r) return 0;
     *r = *row;
     one_line(r->name), one_line(r->author), one_line(r->version), one_line(r->homepage), one_line(r->source);   // a newline would start a key of its own
-    int n = snprintf(text, sizeof text, "name = %s\nauthor = %s\nversion = %s\nkind = %s\nsource = %s\ncontent = %s\n", r->name,
-                     r->author, r->version, r->kind, comes_from(r), content);
+    int n = snprintf(text, sizeof text, "name = %s\nauthor = %s\nversion = %s\nkind = %s\nsource = %s\n", r->name, r->author,
+                     r->version, r->kind, comes_from(r));
+    if (listed_no_coop(r)) n += snprintf(text + n, sizeof text - (size_t)n, "coop = never\n");
+    n += snprintf(text + n, sizeof text - (size_t)n, "content = %s\n", content);
     free(r);
     snprintf(path, sizeof path, "%s/library.ini", staged);
     return plat_file_write(path, text, (size_t)n);
@@ -1757,7 +1843,7 @@ static int flush_entry(const char *name, int kind, uint64_t size, void *ctx) {
 }
 
 typedef struct { int type; char id[65]; } Job;
-enum { JOB_INDEX, JOB_INSTALL, JOB_DROP, JOB_REMOVE };   // INSTALL: set; DROP: the downloads it keeps go
+enum { JOB_INDEX, JOB_INSTALL, JOB_DROP, JOB_REMOVE, JOB_REMOVE_GROUP, JOB_BACK, JOB_UNWAIT };   // INSTALL: set; DROP: the downloads it keeps go
 
 // ---- the library's mod authors, for the F1 menu's Credits tab (modlib_authors)
 // Every entry of the library's index-4.json (index-3.json of a library without one), which also lists the mods only XCX Setup installs (downloaded from their
@@ -1924,6 +2010,24 @@ int modlib_requires(const char *id, char out[MODLIB_REQUIRES_CAP]) {
     return out[0] != 0;
 }
 
+int modlib_file(const char *id, const char *name, ModLibFile *out) {
+    const char *base = library_base();
+    int found = 0;
+    plat_mutex_lock(&lock);
+    for (int i = 0; id && i < index_count && !found; i++) {
+        const Entry *e = &index_entries[i];
+        if (strcmp(e->row.id, id)) continue;
+        for (int k = 0; k < e->nfiles && !found; k++) {
+            if (strcmp(e->files[k].name, name)) continue;
+            found = snprintf(out->url, sizeof out->url, "%s%s/%s", base, e->path, name) < (int)sizeof out->url;
+            snprintf(out->sha256, sizeof out->sha256, "%s", e->files[k].sha256);
+            out->size = e->files[k].size;
+        }
+    }
+    plat_mutex_unlock(&lock);
+    return found;
+}
+
 // Whether text is a list of a later format than this build reads, and not one that is damaged.
 static int index_too_new(const char *text, size_t n) {
     if (!text) return 0;
@@ -2025,6 +2129,10 @@ static int load_index(void) {
     return n >= 0;
 }
 
+static void (*on_switch)(void);   // modlib_on_switch; set before the first change
+void modlib_on_switch(void (*fn)(void)) { on_switch = fn; }
+static void changed(void) { if (on_switch) on_switch(); }
+
 // A script mod, by its folder: catalog.txt names those.
 static int scripts_only(const char *dir) {
     char path[4300];
@@ -2078,45 +2186,27 @@ static int now_gone(const char *id, int wait) {
     return ok;
 }
 
+void modlib_placed(const char *id, int back) {
+    (void)back;
+    if (!now_placed(id, 0)) rt_log("mod library: the lists of %s could not be written", id);
+}
+
 // Folders of mods/ whose name starts with a dot are nobody's mod. An install and a removal use these, and XCX Setup the same
 // but for the first:
 //   .install-<id>        a mod being downloaded or unpacked: deleted, whoever's it is. XCX Setup's are .setup-install-<random>, which
 //                        nothing here touches: it may be filling one, and it deletes those a day old itself.
 //   .was-<id>-<ms>       the copy an update moved out of the way: goes back when mods/<id> is missing (the update stopped between
-//                        its two renames), else it is deleted when it is an install nobody changed, or kept
+//                        its two renames), else it is the version before when it is an install nobody changed (mod_journal.h), or kept
 //   .keep-<id>-<ms>      the same for a folder the player was asked about: goes back, or is kept
 //   .gone-<id>-<ms>      a removal, maybe half deleted: deleted, never put back, and no older .was- or .keep- of its id goes back
 //                        either. While one of those can't be moved it stays, to say so.
 //   .del-<id>-<ms>       a copy nobody needs, maybe half deleted: deleted, and says nothing about its id
 //   .previous/<id>       a kept folder, whole. Nothing here deletes or replaces one: when the name is taken, the next goes to
 //   .previous/<id>~<time>   (no id has a ~)
+//   .queue/, .versions/  mod_journal.h's
 // Before these, both an update and a removal used .old-<id>-<ms>, and XCX Setup's updates .old-<id> (cleanup_old).
 
-// Where a folder goes when it is kept; aside: not under the id alone, for one that may not be whole. 0 when it can't be made.
-static int kept_path(const char *id, int aside, char *out, size_t cap) {
-    char dir[4200], stamp[24] = "";
-    join(dir, sizeof dir, root(), ".previous");
-    plat_file_mkdir_p(dir);
-    if (plat_fs_kind(dir) != PLAT_FS_DIR) return 0;
-    snprintf(out, cap, "%s/%s", dir, id);
-    if (!aside && !exists(out)) return 1;
-    const time_t now = time(NULL);
-    const struct tm *t = localtime(&now);
-    if (t) strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", t);
-    for (int k = 1; k < 1000; k++) {
-        snprintf(out, cap, k > 1 ? "%s/%s~%s-%d" : "%s/%s~%s", dir, id, stamp, k);
-        if (!exists(out)) return 1;
-    }
-    return 0;
-}
-
-// What can't be moved now stays where it is for the next start.
-static void keep_folder(const char *path, const char *id, int aside) {
-    char to[4300];
-    if (kept_path(id, aside, to, sizeof to) && rename_folder(path, to, 1) == PLAT_FS_OK)
-        rt_log("mod library: the folder %s had is kept in mods/.previous/%s", id, strrchr(to, '/') + 1);
-    else rt_log("mod library: the folder %s had is still in %s", id, path);
-}
+static void keep_folder(const char *path, const char *id, int aside) { mod_journal_keep_own(root(), path, id, aside); }
 
 // Deletes a folder nobody needs. It is renamed to .del- first: half of one under its old name, left by a close of the game or by
 // a file another program has open, would pass for a copy somebody changed, and be kept. Not renamed, it stays whole for the next start.
@@ -2128,6 +2218,12 @@ static void discard(const char *path, const char *id) {
 
 // The folder an install moved out of the way, with the new one in place; asked: the player was asked about it.
 static void settle(const char *path, const char *id, int asked) {
+    char source[200];
+    if (!asked && copy_why(path, source) == MODLIB_ASK_NONE) mod_journal_keep(root(), path, id);
+    else keep_folder(path, id, 0);
+}
+// The same for a mod that was removed since: there is no version before.
+static void settle_gone(const char *path, const char *id, int asked) {
     char source[200];
     if (!asked && copy_why(path, source) == MODLIB_ASK_NONE) discard(path, id);
     else keep_folder(path, id, 0);
@@ -2226,6 +2322,7 @@ static void set_drop(InstallSet *w) {
 
 // The set ends as state with the outcome installed_message just left; canceled in the meantime it neither asks nor has failed.
 static void set_end(int state) {
+    mod_zip_stop = NULL;
     if (state != MODLIB_SET_ASKED && (!set.keep || state != MODLIB_SET_FAILED)) set_drop(&set);
     plat_mutex_lock(&lock);
     const int stopped = stop_asked && (state == MODLIB_SET_ASKED || state == MODLIB_SET_FAILED);
@@ -2292,7 +2389,7 @@ static const char *set_fetch(int i, const Entry *e, const char *tried) {
     return err;
 }
 
-typedef struct { char old[4300]; int had; } Placed;
+typedef struct { char old[4300]; int had, waits; } Placed;   // waits: runs now, so it changes at the next start (mod_journal.h)
 
 // Mod i is in its place for good: its old copy goes or is kept, and it is in the lists it belongs in.
 static void set_placed(int i, const Entry *e, const Placed *at) {
@@ -2301,6 +2398,7 @@ static void set_placed(int i, const Entry *e, const Placed *at) {
     // in this order: while the old copy is there, cleanup looks at the lists again
     if (at->had && now_placed(id, 1)) settle(at->old, id, set.yes[i]);
     else if (at->had) rt_log("mod library: the lists of %s could not be written; the next start does it", id);
+    mod_journal_placed(root(), id);
     rt_log("mod library: installed %s %s", id, e->row.version);
 }
 
@@ -2311,6 +2409,7 @@ static int aside_left(const char *id);
 static int set_place(const Entry *e, Placed *at) {
     int i = 0;
     for (; i < set.n; i++) {
+        if (at[i].waits) continue;
         const char *id = set.id[i];
         char staged[4200], dir[4200];
         staged_path(id, staged);
@@ -2340,6 +2439,7 @@ static int set_place(const Entry *e, Placed *at) {
     if (i == set.n) return 1;
     set.stays = 0;
     while (i--) {
+        if (at[i].waits) continue;
         char staged[4200], dir[4200];
         staged_path(set.id[i], staged);
         join(dir, sizeof dir, root(), set.id[i]);
@@ -2354,8 +2454,31 @@ static int set_place(const Entry *e, Placed *at) {
         } else if (rename_folder(at[i].old, dir, 0) != PLAT_FS_OK)
             rt_log("mod library: the copy of %s comes back at the next start", set.id[i]);
     }
-    if (set.stays) romfs_mods_reload();
+    romfs_mods_reload();   // also when every folder is back: the mods may have been read while one was away or new
+    changed();
     return 0;
+}
+
+// Whether a copy of the mod's files taken now would pull them from under this run.
+static int runs(const char *id) { return mod_journal_ran(id); }
+
+// The mods of the set that run now: their new versions wait for the next start, as one group. After the others are placed, so what they
+// need is there whatever cuts this off. 0 when they can't: then they stay as they are.
+static int set_wait(const Entry *e, const Placed *at) {
+    static char staged[MODLIB_SET_MAX][4200];
+    ModJournalItem item[MODLIB_SET_MAX];
+    int n = 0, first = 0;
+    for (int i = set.n; i--;)
+        if (at[i].waits) staged_path(set.id[i], staged[n]), item[n] = (ModJournalItem){set.id[i], staged[n], set.yes[i]}, n++, first = i;
+    if (!n) return 1;
+    if (!mod_journal_put(root(), item, n)) {
+        installed_message(set.id[first], 1, "%s could not be updated: its new version could not be put in the mods folder.%s", e[first].row.name,
+                          NULL, MODLIB_DONE_FAILED, write_why(0));
+        return 0;
+    }
+    for (int i = 0; i < set.n; i++)
+        if (at[i].waits) set.files[i][0] = 0, rt_log("mod library: %s %s waits for the next start", set.id[i], e[i].row.version);
+    return 1;
 }
 
 // Installs the set: asks about every folder first, then downloads everything, then places it, all or nothing.
@@ -2364,6 +2487,7 @@ static void install_set(void) {
     static Placed at[MODLIB_SET_MAX];
     char tried[65] = "";
     set_drop(&set_before);
+    mod_zip_stop = &stop_asked;   // until set_end, or the first mod goes to its place
     for (int again = 0, i;; again++) {
         uint64_t need = 0;
         for (i = 0; i < set.n; i++) {
@@ -2401,12 +2525,24 @@ static void install_set(void) {
         join(dir, sizeof dir, root(), set.id[i]);
         if (!set.yes[i] && put_ask(&e[i].row, dir)) return set_end(MODLIB_SET_ASKED);
         if (set_stopped(i, &e[i])) return;
+        at[i].waits = exists(dir) && runs(set.id[i]);
+        at[i].had = at[i].waits;
     }
+    mod_zip_stop = NULL;
     if (!set_place(e, at)) return set_end(MODLIB_SET_FAILED);
-    for (int i = 0; i < set.n; i++) set_placed(i, &e[i], &at[i]);
+    int placed = 0;
+    for (int i = 0; i < set.n; i++)
+        if (!at[i].waits) set_placed(i, &e[i], &at[i]), placed++;
+    if (!set_wait(e, at)) {
+        set.stays = placed;
+        if (placed) romfs_mods_reload(), changed();
+        return set_end(MODLIB_SET_FAILED);
+    }
     romfs_mods_reload();   // an updated mod that is on: its new files
+    changed();
     const int last = set.n - 1;   // the mod that was asked for
-    installed_message(set.id[last], 0, at[last].had ? "Updated %s.%s" : "Installed %s. Turn it on below.%s", e[last].row.name, NULL,
+    installed_message(set.id[last], 0, at[last].waits ? "%s is updated at the next start of the game.%s"
+                      : at[last].had ? "Updated %s.%s" : "Installed %s. Turn it on below.%s", e[last].row.name, NULL,
                       at[last].had ? MODLIB_DONE_UPDATED : MODLIB_DONE_INSTALLED, MODLIB_WHY_NONE);
     set_end(MODLIB_SET_DONE);
 }
@@ -2424,7 +2560,7 @@ static void install(const char *id, int yes) {
     install_set();
 }
 
-// What installs and removals that were interrupted left in mods/ (the names above, kept_path).
+// What installs and removals that were interrupted left in mods/ (the names above).
 typedef struct { char name[160]; int timed; uint64_t ms; int dir; } Leftover;   // timed: ms is in the name
 typedef struct { Leftover *at; int n, cap; } Leftovers;
 
@@ -2467,6 +2603,8 @@ static int leftover_id(const Leftover *e, char id[160]) {
 static void put_back(const char *path, const char *dir, const char *id, int wait) {
     if ((wait ? rename_folder(path, dir, 1) : plat_fs_rename(path, dir, 1)) == PLAT_FS_OK)
         rt_log("mod library: %s is back: its update was interrupted", id);
+    else return;
+    if (wait) romfs_mods_reload(), changed();   // the game runs already, and has read the mods without it
 }
 
 static int gone_since(const Leftovers *l, const char *id, uint64_t ms) {
@@ -2576,7 +2714,9 @@ static void cleanup(int back) {
             if (!newer_held(&l, i, id)) put_back(path, dir, id, !back);
             continue;
         }
-        if (!back) settle(path, id, keep);
+        if (back) continue;
+        if (there) settle(path, id, keep);
+        else settle_gone(path, id, keep);
     }
     for (int i = 0; i < l.n; i++) {   // then the ones that never go back
         const Leftover *e = &l.at[i];
@@ -2627,6 +2767,7 @@ static void remove_job(const char *id) {
     const int why = off ? MODLIB_WHY_NONE : write_why(0);
     if (off) {
         romfs_mods_reload();
+        changed();
         // renamed first, so a file the game still has open cannot keep a half-deleted mod under its own name
         snprintf(old, sizeof old, "%s/.gone-%s-%llu", root(), id, (unsigned long long)stamp());
         moved = rename_folder(dir, old, 0);
@@ -2642,12 +2783,16 @@ static void remove_job(const char *id) {
     }
     if (stays) {
         romfs_mods_reload();
+        changed();
         set_message(1, off ? "%s could not be removed: the game may still be reading it. Turn it off, restart the game "
                              "and remove it then.%s"
                            : "%s could not be removed: a list of mods could not be written (the log says why).%s", id, NULL);
         set_last(id, MODLIB_DONE_FAILED, !off ? why : moved == PLAT_FS_BUSY ? MODLIB_WHY_IN_USE : write_why(0));
         return;
     }
+    // Only now: a mod that could not be removed keeps its version before and what waits for it. When this can't be done, or the game ends
+    // here, the next start drops what waits: it is for the copy that is gone.
+    if (!mod_journal_forget(root(), id)) rt_log("mod library: what waits for %s could not be cleared yet", id);
     Leftovers l = {0};   // an older copy of it that could not be moved then
     plat_fs_list(root(), leftover_entry, &l);
     if (l.n) qsort(l.at, (size_t)l.n, sizeof *l.at, newest_first);
@@ -2656,7 +2801,7 @@ static void remove_job(const char *id) {
         if (!copy_of(e, id)) continue;
         join(path, sizeof path, root(), e->name);
         if (e->name[1] == 'o') cleanup_old(&l, i, path, 0);   // another mod's, going by the whole name, may go back
-        else settle(path, id, e->name[1] == 'k');
+        else settle_gone(path, id, e->name[1] == 'k');
     }
     free(l.at);
     if (!aside_left(id)) rm_tree(old);   // what the game still holds open stays until the next cleanup
@@ -2685,6 +2830,37 @@ static void leave(const ModLibAsk *q) {
     set_last(q->id, MODLIB_DONE_FAILED, q->why == MODLIB_ASK_OTHER ? MODLIB_WHY_SAME_ID : MODLIB_WHY_KEPT_YOURS);
 }
 
+// The version before takes the mod's place, now or at the next start.
+static void back_job(const char *id) {
+    char dir[4200], name[96], source[200];
+    join(dir, sizeof dir, root(), id);
+    snprintf(name, sizeof name, "%s", id);
+    plat_mutex_lock(&lock);
+    for (int i = 0; i < view.count; i++)
+        if (!strcmp(view.rows[i].id, id) && view.rows[i].name[0]) memcpy(name, view.rows[i].name, sizeof name);
+    plat_mutex_unlock(&lock);
+    const ModJournalItem item = {id, NULL, copy_why(dir, source) != MODLIB_ASK_NONE};
+    if (!mod_journal_put(root(), &item, 1))
+        return installed_message(id, 1, "%s could not go back: the version before could not be moved.%s", name, NULL, MODLIB_DONE_FAILED, write_why(0));
+    if (runs(id)) {
+        rt_log("mod library: %s goes back to the version before at the next start", id);
+        return installed_message(id, 0, "%s goes back to the version before at the next start of the game.%s", name, NULL, MODLIB_DONE_UPDATED, MODLIB_WHY_NONE);
+    }
+    int back = mod_journal_swap(root(), id, modlib_placed);   // again for a moment: one that is refused is undone and still waits
+    for (int i = 0; i < 20 && !back && !mod_journal_damaged(id); i++) plat_sleep_ms(5), back = mod_journal_swap(root(), id, modlib_placed);
+    if (!back) {
+        romfs_mods_reload();   // the mods may have been read while a refused try had the folder away
+        changed();
+        if (mod_journal_damaged(id))
+            return installed_message(id, 1, "%s could not go back: the version before was damaged. The one you have stays.%s", name, NULL, MODLIB_DONE_FAILED, MODLIB_WHY_OTHER);
+        mod_journal_drop(root(), id);
+        return installed_message(id, 1, "%s could not go back: the game may be reading its files.%s", name, NULL, MODLIB_DONE_FAILED, MODLIB_WHY_IN_USE);
+    }
+    romfs_mods_reload();
+    changed();
+    installed_message(id, 0, "%s is back at the version before.%s", name, NULL, MODLIB_DONE_UPDATED, MODLIB_WHY_NONE);
+}
+
 static int set_enabled_now(const char *id, int on);
 
 static void run_script(const char *script) {
@@ -2703,6 +2879,8 @@ static void run_script(const char *script) {
             else clear_ask(), set_job(install_kind(id)), install(id, 1);
         }
         else if (!strcmp(verb, "remove")) set_job(MODLIB_JOB_REMOVE), remove_job(id);
+        else if (!strcmp(verb, "back")) set_job(MODLIB_JOB_UPDATE), back_job(id);
+        else if (!strcmp(verb, "unwait")) mod_journal_drop(root(), id);
         else if (!strcmp(verb, "on") || !strcmp(verb, "off")) {
             rescan();
             set_enabled_now(id, verb[1] == 'n');
@@ -2735,6 +2913,26 @@ static void job_thread(void *arg) {
         install_set();
     } else if (job.type == JOB_DROP) {
         set_drop(&set);
+    } else if (job.type == JOB_BACK) {
+        back_job(job.id);
+    } else if (job.type == JOB_UNWAIT) {
+        if (!mod_journal_drop(root(), job.id)) rt_log("mod library: what %s waits for could not be called off", job.id);
+    } else if (job.type == JOB_REMOVE_GROUP) {   // every installed part of an entry, one after the other
+        static char ids[MODLIB_ROWS][65];
+        int n = 0;
+        plat_mutex_lock(&lock);
+        for (int i = 0; i < view.count; i++)
+            if (view.rows[i].installed && !view.rows[i].builtin && !strcmp(view.rows[i].group, job.id))
+                snprintf(ids[n++], sizeof ids[0], "%s", view.rows[i].id);
+        plat_mutex_unlock(&lock);
+        int failed = 0;   // the first part's MODLIB_WHY_* that could not go
+        for (int i = 0; i < n; i++) {
+            remove_job(ids[i]);
+            plat_mutex_lock(&lock);
+            if (!failed && last_outcome == MODLIB_DONE_FAILED) failed = last_reason;
+            plat_mutex_unlock(&lock);
+        }
+        set_last(job.id, failed ? MODLIB_DONE_FAILED : MODLIB_DONE_REMOVED, failed);
     } else {
         remove_job(job.id);
     }
@@ -2750,11 +2948,13 @@ static void job_thread(void *arg) {
 }
 
 // want: JOB_INSTALL's set. 1 when the job started; 0 when the library is busy or has no folder.
+static int next_waits(RomfsModsWait *out, int cap, uint64_t *stamp);
 static int start(int type, const char *id, const InstallSet *want) {
     if (!root()) return 0;
     // read before the lock: it looks into the folder
-    const int quiet = type == JOB_INDEX || type == JOB_DROP;   // no job of a mod: the last one's outcome stays
-    const int kind = quiet ? MODLIB_JOB_NONE : type == JOB_INSTALL ? install_kind(want->id[0]) : MODLIB_JOB_REMOVE;
+    const int quiet = type == JOB_INDEX || type == JOB_DROP || type == JOB_UNWAIT;   // no job of a mod: the last one's outcome stays
+    const int kind = quiet ? MODLIB_JOB_NONE : type == JOB_INSTALL ? install_kind(want->id[0])
+                     : type == JOB_BACK ? MODLIB_JOB_UPDATE : MODLIB_JOB_REMOVE;
     plat_mutex_lock(&lock);
     if (busy) { plat_mutex_unlock(&lock); return 0; }
     Job *job = calloc(1, sizeof *job);
@@ -2777,6 +2977,7 @@ static int start(int type, const char *id, const InstallSet *want) {
     } else if (!quiet && set.state == MODLIB_SET_ASKED) set.state = MODLIB_SET_FAILED;   // its question is gone
     snprintf(job->id, sizeof job->id, "%s", id ? id : "");
     busy = 1;
+    if (!started) romfs_mods_next_waits(next_waits);
     started = 1;
     job_kind = kind;
     view.state = type == JOB_INDEX ? MODLIB_LOADING : MODLIB_WORKING;
@@ -2797,6 +2998,32 @@ static int start(int type, const char *id, const InstallSet *want) {
     return 0;
 }
 
+// What waits for the next start, for the look ahead at its data tables (romfs_mods.h, romfs_mods_next_waits).
+static int next_waits(RomfsModsWait *out, int cap, uint64_t *stamp) {
+    if (!root()) return 0;
+    if (stamp) {   // the journal is written anew with each change
+        char path[4300];
+        int64_t v[2] = {0, 0};
+        join(path, sizeof path, root(), ".queue/journal.txt");
+        plat_file_stat(path, &v[0], &v[1]);
+        *stamp = (uint64_t)v[1] * 31u + (uint64_t)v[0];
+    }
+    ModJournalLine *line = out && cap ? malloc(MOD_JOURNAL_MAX * sizeof *line) : NULL;
+    const int n = line ? mod_journal_lines(root(), line, cap < MOD_JOURNAL_MAX ? cap : MOD_JOURNAL_MAX) : 0;
+    for (int i = 0; i < n; i++) {
+        snprintf(out[i].id, sizeof out[i].id, "%s", line[i].id);
+        snprintf(out[i].folder, sizeof out[i].folder, "%s/%s", line[i].back ? ".queue/back" : ".queue/ready", line[i].id);
+        // which copy of it waits: its library.ini's time, as one update may replace another that waited
+        char path[4400];
+        int64_t v[2] = {0, 0};
+        snprintf(path, sizeof path, "%s/%s/library.ini", root(), out[i].folder);
+        plat_file_stat(path, &v[0], &v[1]);
+        out[i].mark = (uint64_t)v[1] * 31u + (uint64_t)v[0];
+    }
+    free(line);
+    return n;
+}
+
 void modlib_snapshot(ModLibView *v) {
     if (!__atomic_load_n(&started, __ATOMIC_RELAXED)) start(JOB_INDEX, NULL, NULL);
     // the rows in use only, and only after a change: a full list is about 3.4 MB, and the Mods tab asks every frame
@@ -2810,6 +3037,15 @@ void modlib_snapshot(ModLibView *v) {
     memcpy(v->rows, view.rows, (size_t)view.count * sizeof *view.rows);
     memcpy((char *)v + past, (const char *)&view + past, sizeof view - past);
     plat_mutex_unlock(&lock);
+}
+
+int modlib_notes(ModLibNote *out, int *n, uint64_t *generation) {
+    if (!__atomic_load_n(&started, __ATOMIC_RELAXED)) start(JOB_INDEX, NULL, NULL);
+    plat_mutex_lock(&lock);
+    const int changed = view.generation != *generation;
+    if (changed) *generation = view.generation, *n = view.nnotes, memcpy(out, view.notes, (size_t)view.nnotes * sizeof *out);
+    plat_mutex_unlock(&lock);
+    return changed;
 }
 
 void modlib_refresh(void) { start(JOB_INDEX, NULL, NULL); }
@@ -2949,6 +3185,16 @@ void modlib_remove(const char *id) {
     start(JOB_REMOVE, id, NULL);
 }
 
+void modlib_back(const char *id) {
+    if (id && valid_id(id)) start(JOB_BACK, id, NULL);
+}
+void modlib_unwait(const char *id) {
+    if (id && valid_id(id)) start(JOB_UNWAIT, id, NULL);
+}
+void modlib_remove_group(const char *group) {
+    if (group && valid_id(group)) start(JOB_REMOVE_GROUP, group, NULL);
+}
+
 void modlib_reread_enabled(void) {
     plat_mutex_lock(&lock);
     for (int i = 0; i < view.count; i++)
@@ -2958,6 +3204,7 @@ void modlib_reread_enabled(void) {
     mark_over_limit_locked();
     publish_locked();
     plat_mutex_unlock(&lock);
+    changed();
 }
 
 static _Thread_local int refusal;   // modlib_refusal's: the library's own thread switches mods too
@@ -3027,5 +3274,6 @@ static int set_enabled_now(const char *id, int on) {
     mark_over_limit_locked();
     publish_locked();
     plat_mutex_unlock(&lock);
+    changed();
     return ok;
 }

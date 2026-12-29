@@ -82,6 +82,7 @@ INSTALL_WAYS = 1
 INDEX_MAX_ENTRIES = 5000
 INDEX_MAX = 64 << 20             # bytes of a list. runtime/mod_library.c, INDEX_MAX
 AGENT = 'XCX-Setup-mods'
+CARD_MAX = 1 << 20              # the longest mod.json (runtime/mod_page.c, JSON_MAX)
 UNPACK_LIMIT = 16 << 30          # bytes a game-file mod may unpack to
 # What a mod hosted in the library may bring (package_name, package_ok)
 PACKAGE_FILES = 64
@@ -201,21 +202,27 @@ JSON_SCRIPT = re.compile(rb'[ \t\r\n]*:[ \t\r\n]*"([^"\\]*)"')
 JSON_MEMBER = re.compile(rb'[ \t\r\n]*:')
 
 
-def names_script(data):
-    """Whether the bytes of a mod.json name a script, found as the game finds it (runtime/mod_json.h, json_names_script):
-    the first top-level "script" counts, and neither a byte order mark nor JSON that is wrong elsewhere hides it. A
-    strict reader here would call a mod harmless whose code the game runs."""
+def top_member(data, key):
+    """Where the value of a mod.json's first top-level member of this name begins in its bytes, or None. Found as the game finds it
+    (runtime/mod_json.h, json_at): neither a byte order mark nor JSON that is wrong elsewhere hides it."""
     depth = at = 0
     while token := JSON_TOKEN.search(data, at):
         at = token.end()
         if token[1] is None:
             depth += 1 if token[0] in b'{[' else -1
         elif not token[2]:   # a string without its end
-            return False
-        elif depth == 1 and token[1] == b'script' and JSON_MEMBER.match(data, at):
-            value = JSON_SCRIPT.match(data, at)
-            return bool(value) and (len(value[1]) > 4 and value[1].endswith(b'.lua') or len(value[1]) > 5 and value[1].endswith(b'.wasm'))
-    return False
+            return None
+        elif depth == 1 and token[1] == key and JSON_MEMBER.match(data, at):
+            return at
+    return None
+
+
+def names_script(data, key=b'script', kinds=(b'.lua', b'.wasm')):
+    """Whether the bytes of a mod.json name a script (runtime/mod_json.h, json_names_script). A strict reader here would call a mod
+    harmless whose code the game runs. key, kinds: another key and its file's endings."""
+    at = top_member(data, key)
+    value = JSON_SCRIPT.match(data, at) if at is not None else None
+    return bool(value) and any(len(value[1]) > len(k) and value[1].endswith(k) for k in kinds)
 
 
 def script_mod(folder):
@@ -234,8 +241,15 @@ def script_mod(folder):
 
 
 def card_has_script(data):
-    """Whether a mod.json's bytes make its mod a Lua mod: names_script, in a file the game reads."""
+    """Whether a mod.json's bytes make its mod a script mod: names_script, in a file the game reads."""
     return len(data) <= 65536 and b'\0' not in data and names_script(data)
+
+
+def card_has_program(data):
+    """card_has_script, or its "draw" names a .wasm file (runtime/mod_draw.c), or it has a "menu", a page
+    (runtime/mod_screen.c): all are run from the mod's own folder."""
+    # the script's limit is not this one's
+    return card_has_script(data) or names_script(data, b'draw', (b'.wasm',)) or top_member(data, b'menu') is not None
 
 
 LISTS = {'romfs': 'romfs-enabled.txt', 'lua': 'enabled.txt'}
@@ -340,22 +354,24 @@ def has_cheats(folder):
 
 
 def lift_root_files(old, final):
-    """Moves what the game reads from a mod's own folder (mod_layout.MOD_ROOT: mod.json, cheats/, minimap/, mapscreen/,
-    collectopedia/) from old, the folder that holds the mod's romfs folder, to final, the mod's folder (old itself: a
-    name in another case gets the game's spelling), where nothing of that name is yet. Names match in any case (the
-    exact spelling first, else the first in sorted order). Runs before the romfs folder moves (and, for a folder named
-    after the mod, before it is renamed), so a failed move (an OSError) leaves the romfs folder where the next listing
-    finds it again and retries."""
+    """Moves what the game reads from a mod's own folder (mod_layout.MOD_ROOT: mod.json, cheats/, card/ and the rest)
+    from old, the folder that holds the mod's romfs folder, to final, the mod's folder (old itself: a name in another
+    case gets the game's spelling), where nothing of that name is yet. Names match in any case (the exact spelling
+    first, else the first in sorted order). Runs before the romfs folder moves (and, for a folder named after the mod,
+    before it is renamed), so a failed move (an OSError) leaves the romfs folder where the next listing finds it again
+    and retries."""
     names = sorted(p.name for p in old.iterdir())
     for entry in mod_layout.MOD_ROOT:
-        want = entry.rstrip('/')
-        name = want if want in names else next((n for n in names if n.lower() == want), None)
-        if name is None:
-            continue
-        src, dst = old / name, final / want
-        kind_ok = src.is_dir() if entry.endswith('/') else src.is_file()
-        if kind_ok and not is_link(src) and not (dst.exists() or dst.is_symlink()):
-            os.replace(src, dst)
+        found = {}   # spelling in the mod's folder -> name here; several for an entry with a language in it
+        for name in names:
+            want = mod_layout.root_name(entry, name)
+            if want and (want not in found or name == want):
+                found[want] = name
+        for want, name in found.items():
+            src, dst = old / name, final / want
+            kind_ok = src.is_dir() if entry.endswith('/') else src.is_file()
+            if kind_ok and not is_link(src) and not (dst.exists() or dst.is_symlink()):
+                os.replace(src, dst)
 
 
 def normalise(root):
@@ -665,6 +681,9 @@ def installed(dest, notes=None):
             row['needs'] = needs_of(folder, caps)
             state, why = last.get(folder.name, ('', ''))
             row['unfit'] = why if state == 'not applied' else None
+        elif script_mod(folder):   # a .wasm the game can't use, say
+            state, why = last.get(folder.name, ('', ''))
+            row['unfit'] = why if state == 'not applied' else None
         out.append(row)
     return out
 
@@ -683,9 +702,9 @@ STATUS_FILE = 'mod-status.txt'
 
 
 def last_status(root):
-    """What the game said of each enabled game-file mod at its last start (mods/mod-status.txt, runtime/romfs_mods.c
+    """What the game said of each enabled mod at its last start (mods/mod-status.txt, runtime/romfs_mods.c
     write_status): {folder: (state, reason)}. "not applied" is a mod that is all or nothing with a file that doesn't
-    fit the game, or made for another game version (runtime/mod_whole.c); the window shows its reason."""
+    fit the game, made for another game version (runtime/mod_whole.c), or with a .wasm the game can't use; the window shows its reason."""
     try:
         text = (Path(root) / STATUS_FILE).read_text(encoding='utf-8', errors='replace')
     except OSError:
@@ -838,12 +857,13 @@ def later_entry(m):
 
 def index_entry(m, base):
     """An entry as the manager keeps it: "wants", the capabilities it needs from the game (None for one this manager
-    can't install: a later way, or needs it can't read), "base", where a hosted mod's files are, and "descriptions",
-    its page's one-line text by language."""
+    can't install: a later way, or needs it can't read), "base", where a hosted mod's files are, "descriptions",
+    its page's one-line text by language, and "no_coop", whether the page says it is not for co-op."""
     out = {k: v for k, v in m.items() if k not in ('needs', 'about', 'pictures')}
     needs, way = m.get('needs', []), m.get('install', 1)
     good = isinstance(needs, list) and all(isinstance(n, str) and n for n in needs) and type(way) is int
-    out.update(wants=needs if good and way <= INSTALL_WAYS else None, base=base, descriptions={})
+    out.update(wants=needs if good and way <= INSTALL_WAYS else None, base=base, descriptions={},
+               no_coop=isinstance(m.get('about'), dict) and m['about'].get('coop') == 'never')
     card = m['about'].get('card') if isinstance(m.get('about'), dict) else None
     text = card.get('text') if isinstance(card, dict) else None
     for lang, t in (text.items() if isinstance(text, dict) else ()):
@@ -1054,11 +1074,11 @@ def preview(dest, path, top=None, layout=None):
         members = archive.members(path, layout)
 
         def scripted(name):
-            if next(m.size for m in members if m.name == name) > 65536:   # looked at before it is unpacked
+            if next(m.size for m in members if m.name == name) > CARD_MAX:   # looked at before it is unpacked
                 return False
             with tempfile.TemporaryDirectory() as tmp:
-                archive.extract(path, layout, {name: 'mod.json'}, Path(tmp) / 'card', 65536)
-                return card_has_script((Path(tmp) / 'card' / 'mod.json').read_bytes())
+                archive.extract(path, layout, {name: 'mod.json'}, Path(tmp) / 'card', CARD_MAX)
+                return card_has_program((Path(tmp) / 'card' / 'mod.json').read_bytes())
         p = mod_layout.plan(members, GamePaths.of_install(dest), top, scripted)
     except (archive.ArchiveError, mod_layout.LayoutError) as e:
         raise ModError(e.id, **e.params) from e
@@ -1080,18 +1100,20 @@ def unpack_romfs(path, folder, dest=None, plan=None, layout=None):
         count = archive.extract(path, layout, picks, Path(folder), UNPACK_LIMIT)
     except archive.ArchiveError as e:
         raise ModError(e.id, **e.params) from e
-    if p.how == 'data' and not data_only(Path(folder)):   # its mod.json names a script, which only the library brings
+    if p.how == 'data' and (not data_only(Path(folder)) or card_has_program((Path(folder) / 'mod.json').read_bytes())):   # it names a program, which only the library brings
         raise ModError('mods.zip_no_romfs')
     return count
 
 
 # ---- operations ----------------------------------------------------------------------------------------------------
 
-def write_info(staged, kind, name, author='', version='', source='', group='', part='', includes=(), group_name=''):
+def write_info(staged, kind, name, author='', version='', source='', group='', part='', includes=(), group_name='',
+               no_coop=False):
     """<id>/library.ini: name, author, version and kind of an installed mod. The game's F1 menu writes the same file
     when it installs a mod (runtime/mod_library.c, write_library_ini), so each manager sees the other's installs.
     A part of a library entry also names the entry (group, and group_name for the game's Mods tab, which lists the
-    parts together under it), the part and the parts it contains (includes)."""
+    parts together under it), the part and the parts it contains (includes). no_coop: the
+    entry's page says it is not for co-op, kept for a mod whose own files don't say so (runtime/mod_catalog_known.h)."""
     # the game keeps a value only when it fits its field (runtime/mod_library.c, ini_value; ModLibRow: name 96 bytes,
     # author 64, version 32, group 65, group_name 96, with the closing 0), so each is cut to fit in UTF-8 bytes, on a
     # character boundary; a value Cyrillic letters (2 bytes each) make long is cut, not dropped
@@ -1104,6 +1126,8 @@ def write_info(staged, kind, name, author='', version='', source='', group='', p
     rows = [('name', name), ('author', author), ('version', version), ('kind', kind), ('source', source)]
     if group:
         rows += [('group', group), ('group_name', group_name or group), ('part', part), ('includes', ','.join(includes))]
+    if no_coop:
+        rows.append(('coop', 'never'))
     text = ''.join(f'{k} = {clean(k, v)}\n' for k, v in rows)
     (staged / 'library.ini').write_text(text, encoding='utf-8', newline='\n')
     if source != 'folder':   # an install, with every other file in place: a record of them (copy_why)
@@ -1666,7 +1690,7 @@ def install_part(dest, entry, part, path=None, progress=None, layout=None, plan=
         source = entry.get('homepage') or 'library'
         write_info(staged, 'romfs', name, entry.get('author', ''), entry.get('version', ''), source,
                    entry['id'] if part.get('id') else '', part.get('id', ''), part.get('includes', ()),
-                   entry.get('name') or entry['id'])
+                   entry.get('name') or entry['id'], no_coop=entry.get('no_coop', False))
         row = {'kind': 'romfs', 'version': entry.get('version', ''), 'name': name, 'source': source}
         if part.get('id'):
             row.update(group=entry['id'], part=part['id'])
@@ -1694,7 +1718,7 @@ def install_hosted(dest, entry, progress=None, replace=()):
         if not (data_only(staged) if kind == 'romfs' else (staged / 'mod.ini').is_file() or script_mod(staged)):
             raise ModError('mods.index_format')
         write_info(staged, kind, entry.get('name', mid), entry.get('author', ''), entry.get('version', ''),
-                   entry.get('homepage') or 'library')
+                   entry.get('homepage') or 'library', no_coop=entry.get('no_coop', False))
         row = {'kind': kind, 'version': entry.get('version', ''), 'name': entry.get('name', mid),
                'source': entry.get('homepage') or 'library'}
         place(root, mid, staged, check_entry(root, entry, mid, entry.get('name', mid), replace), row)   # again: it may have changed

@@ -27,6 +27,30 @@ int cat_card_path_ok(const char *path);
 // A card link: https://, at most 256 bytes, no space and nothing text_clean.h would take out.
 int cat_card_link_ok(const char *url);
 
+// ---- mod.json "credits" (mod_catalog_card.c)
+// "credits": [{"group": "testers", "names": ["Ann", "Bo"], "line": "Played every boss twice",
+//              "text": {"fr": "...", "zh-Hans": "..."}}, ...]
+// group: one of the known ids (CAT_CREDIT_*: testers, inspiration, thanks, translation, art, code), drawn in the menu
+// language, or any other words, shown as written. line: optional; "text" gives it in other menu languages.
+#define CAT_CREDIT_GROUPS 8
+#define CAT_CREDIT_NAMES 16
+enum { CAT_CREDIT_OTHER, CAT_CREDIT_TESTERS, CAT_CREDIT_INSPIRATION, CAT_CREDIT_THANKS, CAT_CREDIT_TRANSLATION,
+       CAT_CREDIT_ART, CAT_CREDIT_CODE };
+typedef struct {
+    int kind;                      // CAT_CREDIT_*
+    char group[CAT_NAME];          // as written (CAT_CREDIT_OTHER shows it)
+    char line[CAT_LINE];           // in the menu language, else English, "" none
+    char names[CAT_CREDIT_NAMES][CAT_AUTHOR];
+    int name_count;
+} CatCreditGroup;
+typedef struct {
+    CatCreditGroup groups[CAT_CREDIT_GROUPS];
+    int count;
+} CatCredits;
+// Reads mod.json's "credits" into *out (count 0 when there is none). lang: the menu language ("en" or NULL: English).
+// Bad entries are left out with a line through warn. Returns 0 when the file is not JSON.
+int cat_card_credits(const char *json, size_t n, const char *lang, CatCredits *out, CatWarn warn, void *ctx);
+
 #ifdef __cplusplus
 }
 #endif

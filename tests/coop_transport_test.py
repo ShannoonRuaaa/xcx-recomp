@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -65,7 +66,6 @@ class CoopTransport(unittest.TestCase):
             self.skipTest('no clang')
         work = ROOT / 'build' / 'test' / 'coop_transport'
         work.mkdir(parents=True, exist_ok=True)
-        exe = work / ('coop_transport_check.exe' if os.name == 'nt' else 'coop_transport_check')
         env = dict(os.environ)
         if os.name == 'nt':
             env['PATH'] = str(Path(cc).parent) + os.pathsep + env.get('PATH', '')
@@ -81,14 +81,21 @@ class CoopTransport(unittest.TestCase):
         sources.append(rt / 'coop_link.c')
         library = mbedtls_units.build(cc, work, env)
         include = [f'-I{d}' for d in mbedtls_units.INCLUDES]
-        for opt in ('-O0', '-O2'):
+        exes = {opt: work / f'coop_transport_check{opt}{".exe" if os.name == "nt" else ""}' for opt in ('-O0', '-O2')}
+        for opt, exe in exes.items():
             # -g: a crash report names functions and lines (symbolized)
             subprocess.run([cc, opt, '-g', '-std=gnu11', '-Wall', '-Wno-unused-function', '-I', str(rt),
                             *include, *map(str, sources), *library, '-o', str(exe), *libs],
                            check=True, env=env, cwd=ROOT)
-            for backend in ('loopback', 'dtls'):
-                r = subprocess.run([str(exe), backend], capture_output=True, text=True, env=env, timeout=600)
-                self.assertEqual(r.returncode, 0, symbolized(cc, exe, r.stdout) + r.stderr)
+        # The four runs go side by side once both are built: each mostly waits for its own timers, on ports of its own.
+        runs = [(opt, backend) for opt in exes for backend in ('loopback', 'dtls')]
+        with ThreadPoolExecutor(len(runs)) as pool:
+            done = [pool.submit(subprocess.run, [str(exes[opt]), backend], capture_output=True, text=True, env=env,
+                                timeout=600) for opt, backend in runs]
+        for (opt, backend), run in zip(runs, done):
+            with self.subTest(opt=opt, backend=backend):
+                r = run.result()    # raises here when this run timed out; the others still report
+                self.assertEqual(r.returncode, 0, symbolized(cc, exes[opt], r.stdout) + r.stderr)
                 print(opt, r.stdout.splitlines()[-1])
 
 

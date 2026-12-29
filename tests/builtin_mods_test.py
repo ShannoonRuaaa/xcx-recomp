@@ -6,7 +6,7 @@
   build that ships none), links never followed, record lines that aren't ids or aren't ours left alone, many parts.
 - tools/gen_builtin_mods.py: runtime/builtin_mods_files.inc is current, and every built-in mod in
   tools/data/builtin-mods/ says builtin = 1, default = on|off, a name and a description in English and
-  Simplified Chinese; one that XCX Setup installs (docs/mod-folders.md) also has a mod catalog card in both.
+  Simplified Chinese, and has a mod catalog card in both.
 - installer/mods.py: a built-in (one the game lists in builtin-mods.txt) is listed with its own description and can't
   be removed; a copied folder that says builtin = 1 is an ordinary mod.
 Needs clang for the first part (MSYS2 UCRT64, or the llvm folder of XCX Setup on PATH).
@@ -240,15 +240,17 @@ class Installer(unittest.TestCase):
         return subprocess.run([str(self.exes['a']), str(self.mods), 'ours', mid], capture_output=True, text=True, check=True).stdout.strip()
 
     def test_our_folders(self):
-        """builtin_mods.c's list of our ids: moved, waiting, ships, has game files; and the moved ones."""
-        self.assertEqual(self.ours('t.moved'), '1 0 1 0, moved: t.moved t.gone')
+        """builtin_mods.c's list of our ids: moved, waiting, ships, has game files; the moved ones, and how many of them have no folder."""
+        self.assertEqual(self.ours('t.moved'), 'missing 2, 1 0 1 0, moved: t.moved t.gone')
         (self.mods / 't.moved' / 'romfs').mkdir(parents=True)
-        self.assertEqual(self.ours('t.moved'), '1 0 1 0, moved: t.moved t.gone')   # an empty romfs is no game file
+        self.assertEqual(self.ours('t.moved'), 'missing 2, 1 0 1 0, moved: t.moved t.gone')   # an empty romfs is no game file
         (self.mods / 't.moved' / 'romfs' / 'a.bin').write_text('x')
-        self.assertEqual(self.ours('t.moved'), '1 0 1 1, moved: t.moved t.gone')
-        self.assertEqual(self.ours('t.waits'), '0 1 0 0, moved: t.moved t.gone')   # never ours to show
-        self.assertEqual(self.ours('t.off'), '0 0 1 1, moved: t.moved t.gone')     # the exe installs it: as before
-        self.assertEqual(self.ours('t.other'), '0 0 0 0, moved: t.moved t.gone')
+        self.assertEqual(self.ours('t.moved'), 'missing 2, 1 0 1 1, moved: t.moved t.gone')
+        (self.mods / 't.moved' / 'mod.json').write_text('{}')
+        self.assertEqual(self.ours('t.moved'), 'missing 1, 1 0 1 1, moved: t.moved t.gone')
+        self.assertEqual(self.ours('t.waits'), 'missing 1, 0 1 0 0, moved: t.moved t.gone')   # never ours to show
+        self.assertEqual(self.ours('t.off'), 'missing 1, 0 0 1 1, moved: t.moved t.gone')     # the exe installs it: as before
+        self.assertEqual(self.ours('t.other'), 'missing 1, 0 0 0 0, moved: t.moved t.gone')
 
     def test_the_bytes_the_exe_ships(self):
         def file(name, mod, path):
@@ -282,7 +284,7 @@ class Installer(unittest.TestCase):
         self.assertNotIn('t.moved', (self.mods / 'builtin-mods.txt').read_text(encoding='utf-8').split())
 
     def test_exe_to_setup_and_back(self):
-        """A mod that moves: installed by the exe, then by XCX Setup, then the earlier exe again. On and off never change."""
+        """The Classic mods' way: installed by the exe, then by XCX Setup, then the earlier exe again. On and off never change."""
         for choice in (['t.on'], ['t.off'], ['t.on', 't.off'], []):
             with self.subTest(choice):
                 shutil.rmtree(self.mods, ignore_errors=True)
@@ -308,14 +310,13 @@ class Installer(unittest.TestCase):
 
 class Sources(unittest.TestCase):
     def test_our_ids(self):
-        """The game's list of our mods: every feature declared in C, every mod folder of ours that XCX Setup installs
-        (those with a README), every row of the one-time copy."""
+        """The game's list of our mods: every feature declared in C, every mod folder of ours, every row of the one-time copy."""
         rt = ROOT / 'runtime'
         listed = re.search(r'#define OUR_MODS(.*?)\n#endif', (rt / 'builtin_mods.c').read_text(encoding='utf-8'), re.S).group(1)
         ids = re.findall(r'\{"([a-z0-9.-]+)", [01]\}', listed)
         self.assertEqual(len(ids), len(set(ids)))
-        want = {f.parent.name for f in (ROOT / 'tools/data/builtin-mods').glob('*/README.md')}
-        want |= {m for f in rt.glob('catalog_feature_*.c') for m in re.findall(r'\.id = "([^"]+)"', f.read_text(encoding='utf-8'))}
+        want = {m for f in rt.glob('catalog_feature_*.c') for m in re.findall(r'\.id = "([^"]+)"', f.read_text(encoding='utf-8'))}
+        want |= {d.name for d in (ROOT / 'tools/data/builtin-mods').iterdir() if d.is_dir()}
         want |= set(re.findall(r'^    \{"([a-z.-]+)", "XCX_', (rt / 'mod_carry_rows.c').read_text(encoding='utf-8'), re.M))
         self.assertEqual(set(ids), want)
 
@@ -342,8 +343,6 @@ class Sources(unittest.TestCase):
                 # used whole or not at all (docs/mod-all-or-nothing.md): never half a part after a game update
                 self.assertIs(manifest.get('all_or_nothing'), True, 'mod.json lacks "all_or_nothing": true')
                 # the mod catalog's card (docs/mod-catalog-cards.md), within the limits the catalog reads
-                if not (d / 'README.md').is_file():
-                    continue   # the game installs this one
                 card = manifest.get('card', {})
                 for key in ('author', 'tagline', 'points', 'category'):
                     self.assertTrue(card.get(key), f'mod.json "card" has no {key}')

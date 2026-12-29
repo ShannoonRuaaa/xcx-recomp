@@ -1,0 +1,18 @@
+{
+  "id": "gold-chests",
+  "name": "Gold Chests",
+  "version": "1.0.0",
+  "requires": ["mod-rules", "chest-events"],
+  "logic": {
+    "values": {
+      "defeats": {"keep": "save"}
+    },
+    "texts": {
+      "gold": {"en": "A gold chest. Defeats it took: {n}", "fr": "Un coffre en or. Victoires qu'il a fallu : {n}"}
+    },
+    "rules": [
+      {"on": "enemy.defeated", "if": ["event.own == 1"], "do": ["add defeats 1"]},
+      {"on": "chest.dropped", "if": ["event.rank == 1", "defeats > 0"], "do": ["toast gold defeats", "set defeats 0"]}
+    ]
+  }
+}

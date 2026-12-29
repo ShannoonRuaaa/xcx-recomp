@@ -1,0 +1,21 @@
+{
+  "id": "field-goals",
+  "name": "Field Goals",
+  "version": "1.0.0",
+  "card": {
+    "author": "TechnoOerba"
+  },
+  "scope": "save",
+  "coop": "local",
+  "requires": [
+    "game-events",
+    "wasm-mods",
+    "mod-screens"
+  ],
+  "script": "main.wasm",
+  "menu": {
+    "list": "intel",
+    "label": "{title}",
+    "screen": "main.wasm"
+  }
+}

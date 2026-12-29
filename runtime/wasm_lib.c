@@ -9,7 +9,7 @@
 #include <string.h>
 
 enum { LIB_MAX = 16 << 20 };   // as the builder's (wasm_build.c)
-#define NOT_YET "the game had not made it ready for this PC yet when it started: its row in the Mods tab says how that went"
+#define NOT_YET "the game has not made it ready for this PC yet: its row in the Mods tab says how that goes"
 
 static int is_hex64(const char *s, size_t n) {
     for (size_t i = 0; i < n; i++)
@@ -77,4 +77,23 @@ void *wasm_lib_open(const char *sha, const WasmModApi **api, const char **why) {
     *why = "its library was built for another version of the game";
     plat_lib_close(lib);
     return NULL;
+}
+
+const char *wasm_stop_text(int code, char *buf, size_t cap) {
+    static const char *const traps[] = {[1] = "read or wrote outside its memory", [2] = "divided to a number that does not fit", [3] = "divided by zero",
+                                        [4] = "turned a number into one that does not fit", [5] = "stopped itself (unreachable)",
+                                        [6] = "called a function that is not there", [10] = "called itself too deep"};
+    switch (code) {
+    case WASM_MOD_OUT_OF_STEPS: return "used more steps than it may";
+    case WASM_MOD_REFUSED: return "refused";
+    case WASM_MOD_BAD_POINTER: return "gave the game an address outside its memory";
+    case WASM_MOD_WRONG_PLACE: return "made a call that another part of the mod may make, not this one";
+    case WASM_MOD_TOO_MANY_SHAPES: return "drew more than 64 shapes";
+    case WASM_MOD_SHOWS_TOO_MUCH: return "gave show more than 256 bytes";
+    case WASM_MOD_NO_MEMORY: return "had no memory left on this PC";
+    case WASM_MOD_NO_STACK: return "was called with too little stack left";
+    }
+    if (code > 0 && code < (int)(sizeof traps / sizeof *traps) && traps[code]) return traps[code];
+    snprintf(buf, cap, "stopped (%d)", code);
+    return buf;
 }

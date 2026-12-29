@@ -1,5 +1,5 @@
 // What mods need of each other (runtime/mod_catalog_deps.h), for tests/mod_catalog_deps_test.py: version ranges,
-// dependency states, health and reasons, on made rows. The reasons are the texts of runtime/ui_text.c (the .py writes
+// dependency states, health and reasons, and what else a switch changes, on made rows. The reasons are the texts of runtime/ui_text.c (the .py writes
 // them into mod_catalog_deps_texts.h). Prints "ok" and returns 0, or names the checks that failed and returns 1.
 #include <string.h>
 
@@ -58,6 +58,36 @@ static CatRow *row(const char *id) {
     exit(2);
 }
 static void apply(void) { cat_deps_apply(g_rows, g_count); }
+
+// ---- the model over them (mod_catalog.c's), for the plans
+int cat_count(void) { return g_count; }
+const CatRow *cat_row(int i) { return i >= 0 && i < g_count ? &g_rows[i] : NULL; }
+int cat_find(const char *id) {
+    for (int i = 0; i < g_count; i++)
+        if (!strcmp(g_rows[i].id, id)) return i;
+    return -1;
+}
+static CatSetting g_settings[2];
+static int g_setting_count, switched = -1;
+int cat_setting_count(void) { return g_setting_count; }
+const CatSetting *cat_setting(int i) { return i >= 0 && i < g_setting_count ? &g_settings[i] : NULL; }
+int cat_set_on_part(int part, int on) { return switched = 1000 + part, on ? 0 : -1; }
+int cat_set_on(int row, int on) { return switched = row, on ? 0 : -1; }
+
+// The plan's list as ids joined by spaces.
+static const char *ids(const int *rows, int n) {
+    static char out[1024];
+    size_t len = 0;
+    out[0] = 0;
+    for (int i = 0; i < n && len < sizeof out - CAT_ID - 1; i++)
+        len += (size_t)snprintf(out + len, sizeof out - len, "%s%s", i ? " " : "", cat_row(rows[i])->id);
+    return out;
+}
+static CatPlan plan;
+static int toggle(const char *id, int on) { return cat_plan_toggle(cat_find(id), on, &plan); }
+#define ON_IS(want) CHECK(!strcmp(ids(plan.turn_on, plan.turn_on_count), want), ids(plan.turn_on, plan.turn_on_count))
+#define OFF_IS(want) CHECK(!strcmp(ids(plan.turn_off, plan.turn_off_count), want), ids(plan.turn_off, plan.turn_off_count))
+#define BLOCKED_IS(want) CHECK(!strcmp(plan.blocked, want), plan.blocked)
 
 static void versions(void) {
     static const struct { const char *version, *range; int want; } t[] = {
@@ -221,6 +251,12 @@ static void conflicts(void) {
     CHECK(row("new-weather")->health == CAT_HEALTH_OK && row("new-weather")->conflicts[0].state == CAT_DEP_MET,
           "out of the range: no conflict");
 
+    // the version that comes at the next start is the one that counts
+    snprintf(row("old-weather")->wait_version, CAT_VERSION, "1.0.0");
+    apply();
+    CHECK(row("new-weather")->conflicts[0].state == CAT_DEP_CONFLICT_ON, "a version that waits is judged in place of the one that runs");
+    row("old-weather")->wait_version[0] = 0;
+
     // a version or a range that can't be read is a conflict
     static const char *const unreadable[] = {"1.4-beta", ""};
     for (int i = 0; i < 2; i++) {
@@ -355,7 +391,108 @@ static void listed_and_parts(void) {
     CHECK(!own.entry[0] && !strcmp(cat_dep_row_id(&own), "pack"), "a row's own id is no part");
 }
 
+// What else a switch changes, and what stops it.
+static void plans(void) {
+    clear();
+    add("c", "1.0.0", 0);
+    needs(add("b", "1.0.0", 0), "c", ">=1");
+    needs(add("a", "1.0.0", 0), "b", "");
+    apply();
+    CHECK(toggle("a", 1) == 1, "confirm");
+    ON_IS("c b");   // what is needed first
+    OFF_IS("");
+    BLOCKED_IS("");
+    CHECK(cat_plan_switch(&plan, 0, 1) == 0 && switched == cat_find("c"), "the plan's first is switched");
+    CHECK(toggle("c", 1) == 0 && !plan.turn_on_count, "nothing to confirm");
+    row("a")->on = row("b")->on = row("c")->on = 1;
+    apply();
+    CHECK(toggle("c", 0) == 1, "confirm");
+    OFF_IS("a b");   // what needs the others first
+    CHECK(toggle("a", 0) == 0, "nothing needs a");
+
+    clear();
+    add("core", "1.1.0", 1);
+    needs(add("gone", "1.0.0", 0), "weather-core", ">=1.2");
+    needs(add("old", "1.0.0", 1), "core", ">=1.2");
+    needs(add("odd", "1.0.0", 0), "core", "latest");
+    needs(add("top", "1.0.0", 0), "gone", "");
+    CatRow *broken = add("broken", "1.0.0", 0);
+    broken->health = CAT_HEALTH_BLOCKED, snprintf(broken->health_why, sizeof broken->health_why, "Made for another game version");
+    needs(add("user", "1.0.0", 0), "broken", "");
+    apply();
+    CHECK(toggle("gone", 1) == 1, "blocked asks");
+    BLOCKED_IS("Needs weather-core 1.2 or later: not installed");
+    toggle("old", 1);
+    BLOCKED_IS("Needs core 1.2 or later: has 1.1.0");
+    toggle("odd", 1);
+    BLOCKED_IS("Needs core latest: unreadable version range");
+    toggle("top", 1);
+    CHECK(strstr(plan.blocked, "weather-core") && !plan.turn_on_count, "the chain reports the missing mod");
+    CHECK(toggle("old", 0) == 0, "turning a blocked mod off needs no confirm");
+    toggle("broken", 1);
+    BLOCKED_IS("Made for another game version");
+    toggle("user", 1);
+    BLOCKED_IS("Needs broken, which can't run");
+
+    clear();
+    needs(add("a", "1.0.0", 0), "b", "");
+    needs(add("b", "1.0.0", 0), "c", "");
+    needs(add("c", "1.0.0", 0), "a", "");
+    apply();
+    CHECK(toggle("a", 1) == 1 && !plan.blocked[0], "a cycle turns on together");
+    ON_IS("c b");
+    row("a")->on = row("b")->on = row("c")->on = 1;
+    toggle("a", 0);
+    OFF_IS("b c");
+
+    // conflicts: the other one goes, with what needs it, whichever side declares it
+    clear();
+    add("old-weather", "1.5.0", 1);
+    needs(add("on-top", "1.0.0", 1), "old-weather", "");
+    clashes(add("new-weather", "1.0.0", 0), "old-weather", "<2");
+    apply();
+    CHECK(toggle("new-weather", 1) == 1 && !plan.blocked[0], "confirm");
+    OFF_IS("on-top old-weather");
+    row("new-weather")->on = 1, row("old-weather")->on = row("on-top")->on = 0;
+    toggle("old-weather", 1);
+    OFF_IS("new-weather");
+
+    // needs two mods that conflict, with the longest names there are: the reason is whole
+    clear();
+    CatRow *x = add("x", "1.0.0", 0), *y = add("y", "1.0.0", 0), *both = add("both", "1.0.0", 0);
+    clashes(y, "x", "");
+    needs(both, "x", ""), needs(both, "y", "");
+    apply();
+    CHECK(toggle("both", 1) == 1 && !plan.turn_on_count, "blocked");
+    BLOCKED_IS("x and y conflict");
+    for (int i = 0; i < 96; i += 2) memcpy(x->name + i, "\xd0\x96", 2), memcpy(y->name + i, "\xd0\x96", 2);
+    apply();
+    toggle("both", 1);
+    const size_t len = strlen(plan.blocked);
+    CHECK(len > CAT_LINE && !strcmp(plan.blocked + len - 9, " conflict"), "both names whole");
+
+    // a mod the library only lists is never planned on
+    clear();
+    CatRow *listed = add("lib-core", "2.0.0", 0);
+    listed->flags = CAT_F_AVAILABLE, snprintf(listed->name, sizeof listed->name, "Core Library");
+    needs(add("user", "1.0.0", 0), "lib-core", "");
+    apply();
+    CHECK(toggle("user", 1) == 1 && !plan.turn_on_count, "asks");
+    BLOCKED_IS("Needs Core Library: not installed");
+
+    clear();
+    add("lib", "1.0.0", 1);
+    for (int i = 0; i < 40; i++) {
+        char id[16];
+        snprintf(id, sizeof id, "u%d", i);
+        needs(add(id, "1.0.0", 1), "lib", "");
+    }
+    apply();
+    CHECK(toggle("lib", 0) == 1 && plan.turn_off_count == 40, "more dependents than a row may list");
+}
+
 int main(void) {
+    plans();
     versions();
     range_words();
     chains();

@@ -13,6 +13,8 @@ const char *cfg_get(const char *key) {
     if (!strcmp(key, "XCX_ONLINE_MODE")) return mode_setting;
     return NULL;
 }
+static int never_mod, asked;   // a mod that is not for co-op runs
+int cat_coop_kept_out(void) { return asked++, never_mod; }
 void plat_mutex_lock(PlatMutex *m) { (void)m; }
 void plat_mutex_unlock(PlatMutex *m) { (void)m; }
 const char *test_key(const char *key) { return !strcmp(key, "XCX_ONLINE_OWNERS") ? owners_setting : NULL; }
@@ -66,6 +68,22 @@ int main(void) {
     CHECK(online_route_apply() == 1);
     CHECK(online_mode() == ONLINE_SIMULATED);
     for (int o = 0; o < OPT_COUNT; o++) CHECK(online_owner(o) == SIMV(o));
+
+    // A mod that is not for co-op: kept out of Co-op and Hybrid, whose mode stays so the cards can say why; not of the others.
+    never_mod = 1;
+    CHECK(online_kept_out(ONLINE_COOP) && online_kept_out(ONLINE_HYBRID));
+    asked = 0;
+    CHECK(!online_kept_out(ONLINE_OFF) && !online_kept_out(ONLINE_SIMULATED) && !asked);
+    static const char *const modes[] = {"off", "simulated", "coop", "hybrid"};
+    for (int m = 0; m < 4; m++) {
+        reset(modes[m]);
+        OnlineAddon there = fake();
+        CHECK(online_addon_register(&there) == 1);
+        online_route_apply();
+        CHECK(online_mode() == m);
+    }
+    never_mod = 0;
+    CHECK(!online_kept_out(ONLINE_COOP) && !online_kept_out(ONLINE_HYBRID));
 
     // Accepted: the copy holds every field, the handlers work through online_addon().
     reset("coop");

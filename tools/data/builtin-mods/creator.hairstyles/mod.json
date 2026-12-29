@@ -1,0 +1,75 @@
+{
+  "id": "creator.hairstyles",
+  "version": "1.0.0",
+  "all_or_nothing": true,
+  "features": [
+    "creator-hairstyles"
+  ],
+  "requires": [
+    "creator-hairstyles"
+  ],
+  "scope": "all",
+  "coop": "local",
+  "applies": "live",
+  "card": {
+    "author": "WarpedEdge",
+    "tagline": "Every hairstyle, on every face.",
+    "points": [
+      "All 122 hairstyles on every face in the character creator",
+      "Hairstyles made for the other gender, fitted to your avatar's head",
+      "Each one with the game's own picture in the list",
+      "Change a hairstyle's size, position and tilt with Modify",
+      "Turn it off and your avatar keeps its hairstyle"
+    ],
+    "category": "visuals",
+    "tags": [
+      "hair",
+      "avatar",
+      "character-creator"
+    ],
+    "cover": "pictures/cover.jpg",
+    "gallery": [
+      {
+        "file": "pictures/short.jpg",
+        "caption": "Off: the game's own list for this face",
+        "text": {
+          "zh-Hans": "关闭：游戏为这张脸型提供的发型"
+        }
+      },
+      {
+        "file": "pictures/list.jpg",
+        "caption": "On: every hairstyle, on the same face",
+        "text": {
+          "zh-Hans": "开启：同一张脸型可选择全部发型"
+        }
+      },
+      {
+        "file": "pictures/fitted-m.jpg",
+        "caption": "A women's hairstyle on a male avatar",
+        "text": {
+          "zh-Hans": "男性角色使用女性发型"
+        }
+      },
+      {
+        "file": "pictures/fitted-f.jpg",
+        "caption": "A men's hairstyle on a female avatar",
+        "text": {
+          "zh-Hans": "女性角色使用男性发型"
+        }
+      }
+    ],
+    "text": {
+      "zh-Hans": {
+        "name": "更多发型",
+        "tagline": "每张脸型，都能选择所有发型。",
+        "points": [
+          "角色创建时，每张脸型都可以选择全部122种发型",
+          "为另一性别制作的发型会贴合角色的头部",
+          "列表中显示游戏自带的发型图片",
+          "用“调整”更改发型的大小、位置和倾斜",
+          "关闭后，角色保留当前的发型"
+        ]
+      }
+    }
+  }
+}

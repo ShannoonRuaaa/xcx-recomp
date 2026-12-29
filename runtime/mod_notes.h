@@ -85,6 +85,9 @@ typedef enum {
     MOD_NOTE_WASM_REQUIRES,     // "requires" doesn't have the "wasm-mods" a .wasm script needs
     MOD_NOTE_WASM_API,          // a .wasm script with "api": 1
     MOD_NOTE_WASM_FILE,         // the check the game makes before it uses a .wasm refused it; a: its reason (English), cut
+    MOD_NOTE_DRAW_NAME,         // "draw" is no .wasm file's name; a: as written, "" when it is no text
+    MOD_NOTE_DRAW_REQUIRES,     // "requires" doesn't have the "wasm-draw" a mod with "draw" needs
+    MOD_NOTE_MENU,              // the reader of "menu" refused it; a: its reason (English), cut
     MOD_NOTE_INI_LINE,          // a line of mod.ini without "="
     MOD_NOTE_CODES
 } ModNoteCode;

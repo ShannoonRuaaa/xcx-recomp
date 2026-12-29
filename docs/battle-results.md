@@ -32,7 +32,7 @@ in the menu, grayed out with "Needs game version 2.0.0.". Also with Streamlined:
 - A fight that leaves no spoils is the game's own throughout. Spoils still waiting from an earlier fight don't count:
   the chapter 5 boss leaves its spoils uncollected through the story scene that follows it.
 
-With [Battle spoils](battle-spoils.md) at Streamlined there is no window, so a fight that leaves spoils does not wait
+With [Battle Spoils](battle-spoils.md) at Streamlined there is no window, so a fight that leaves spoils does not wait
 for the notices with either value: they play over the field as the fight ends. A fight without spoils stays as this
 setting has it.
 
@@ -53,6 +53,6 @@ answer the game's own question at the battle's end ("is a notice still up?") wit
 it. Two skip the updates of the menu pieces that show those notices (the Rank Up banner, the Acquired notices) from the
 last kill until the window is closed. The second is counted in game time.
 
-At Original each hook reads one flag and returns (two, the second Battle spoils', when this one is at Original). With
+At Original each hook reads one flag and returns (two, the second Battle Spoils', when this one is at Original). With
 either value the setting is read again only when the settings change. No game memory is written, so there is nothing to
 undo when the setting goes back.

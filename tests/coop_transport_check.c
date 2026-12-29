@@ -1368,7 +1368,8 @@ static void test_every_network(void) {
     // and at the address other computers of the network reach it at, when there is a network
     uint32_t own = plat_udp_own_ip4();
     if (own) {
-        coop_tp_close(games[1].tp), games[1].n = 0;
+        coop_tp_close(games[1].tp);
+        games[1].tp = NULL, games[1].n = 0;                 // quiet() polls every game that has one
         quiet(500);
         games[1].tp = coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_DTLS, .secret = secret, .secret_size = 8,
                                                    .ip4 = own, .port = (uint16_t)port, .alive_ms = 100,

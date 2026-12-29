@@ -75,6 +75,9 @@ class RulesTableTest(unittest.TestCase):
                 ('l-actions', 'mod_rules.h', 'MOD_RULE_ACTS', 0), ('l-values', 'mod_rules.h', 'MOD_RULES_VALUES', 0),
                 ('l-tables', 'mod_rules.h', 'MOD_RULES_TABLES', 0), ('l-table', 'mod_rules.h', 'MOD_RULES_TABLE_ROWS', 0),
                 ('l-texts', 'mod_rules.h', 'MOD_RULES_TEXTS', 0),
+                ('l-records', 'mod_feats.h', 'MOD_FEATS_PER_MOD', 0), ('l-feat-id', 'mod_feats.h', 'MOD_FEAT_ID_MAX', 0),
+                ('l-feat-name', 'mod_feats.h', 'MOD_FEAT_NAME_MAX', 0), ('l-feat-desc', 'mod_feats.h', 'MOD_FEAT_DESC_MAX', 0),
+                ('l-feat-name-langs', 'mod_feats.h', 'MOD_FEAT_LANGS', 0),
                 ('was-names', 'mod_was.h', 'MOD_WAS_NAMES', 0), ('was-values', 'mod_was.h', 'MOD_WAS_VALUES', 0)):
             with self.subTest(type_):
                 self.assertEqual(TYPES[type_]['max'], number(file, name) - less)

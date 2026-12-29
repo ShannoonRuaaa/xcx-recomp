@@ -33,10 +33,8 @@ static int setup_at(const char *path, const char *old, WasmSetup *t) {
     if ((size_t)snprintf(t->from, sizeof t->from, "%s", path) >= sizeof t->from) return WASM_SETUP_NONE;
     t->packed = 0;
 #ifndef _WIN32
-    const size_t n = strlen(path);
-    if (n > 9 && !strcmp(path + n - 9, ".AppImage")) {   // what is in it shows once it is unpacked
-        int64_t size = 0, date = 0;
-        if (!plat_file_stat(path, &size, &date)) size = 0;
+    int64_t size = 0, date = 0;
+    if (!plat_dir_exists(path) && plat_file_stat(path, &size, &date)) {   // an AppImage, whatever its name; what is in it shows once it is unpacked
         t->packed = 1;
         snprintf(t->tools.id, sizeof t->tools.id, "appimage %lld %lld", (long long)size, (long long)(date / 1000000000));
         char line[sizeof t->tools.id + 1];

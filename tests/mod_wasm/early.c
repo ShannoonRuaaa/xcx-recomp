@@ -1,7 +1,7 @@
 // Asks the game for things before it has started, and says at the first enemy what it finds then (tests/mod_wasm_test.py).
 #include "mod_api.h"
 static uint32_t got;
-static uint32_t ask(void) { return flag("badge") + value("kills") + action_flag("early", 1) + action_give(1, 1, 1) + action_toast("early"); }
+static uint32_t ask(void) { return flag("badge") + value("kills") + action_flag("early", 1) + action_give(1, 1, 1) + action_toast("early") + action_tutorial(); }
 void MOD_EXPORT(init)(void) { got = ask(); }
 void MOD_EXPORT(on_started)(void) { got += ask(); }
 void MOD_EXPORT(on_enemy_defeated)(void) {

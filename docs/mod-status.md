@@ -2,10 +2,7 @@
 
 A part of the game that a mod changes often has something to tell the player about the save they have loaded: how
 far a restored system has come in this save, or what turning the mod on would do to it. A status line is the place for
-that: one short greyed line under the mod's row in the F1 menu's Mods tab, and again at the top of the mod's pane when
-the row is picked.
-
-![A status line under a mod's row](images/mod-status-line.webp)
+that: one short line on the mod's page in the [mod catalog](mod-catalog.md), under **Compatibility**.
 
 The line is about the save the game holds. When another save loads, a New Game starts or the mods are switched, the
 line goes away until the feature behind it sets a new one, so a line about one save never shows beside another. It is
@@ -34,7 +31,7 @@ mod_status_clear("classic-blade");   // nothing to say any more
   sign. Anything else after a `%` is shown as it is.
 - **`mod_status_clear(mod_id)`** takes the line away.
 - Both may be called from any thread, but not while holding `mod_state.c`'s lock. Setting a line costs a lock and a
-  copy; the menu formats it only while the Mods tab is open.
+  copy; the menu formats it only while the mod's page is open.
 
 ### When to set it
 
