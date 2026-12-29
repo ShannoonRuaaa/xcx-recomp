@@ -1020,7 +1020,7 @@ static float ui_shift(uint64_t node, float lo, float hi, float k) {
 // column of them landing on a side edge while the map scrolls was smeared out to the screen edge for that frame (#90).
 // Returns the side to move an element to.
 #define UI_PANE_STRETCH 2
-#define UI_PANE_PENDING 64   // elements of the recording not in a pane yet, kept for a shade that comes later in it
+#define UI_PANE_PENDING 64   // the newest elements of the recording in no pane yet, kept for a shade that comes later in it
 
 // The parents of the element being drawn (ui_pane.h): the saved register in each frame of the child loop (ui_node).
 static ui_groups_t ui_groups(const Cpu *c) {
@@ -1045,21 +1045,24 @@ typedef struct { int kind; float *f, *done; size_t off; float step; } ui_late_t;
 // by, and which frame a box counts in depends on where the present lands in the recording (ui_frames is counted at the
 // present, on another thread). Either left the pane's first frame at its 16:9 place on some openings (#166). So an
 // element of the recording that is in no pane yet is kept, and a shade later in the same recording moves the ones inside
-// it, as it would have moved them had it come first. The shade of the frame before is only a stand-in for an element
-// there is no room to keep: while the pane slides it is not where the pane is now (#166).
+// it, as it would have moved them had it come first. The shade of the frame before is no stand-in: while the pane slides
+// it is not where the pane is now. World labels of the field HUD have no node either and wait in the same list, 7 to 16
+// elements each, drawn before the pause menu. So a full list drops its oldest elements: a pane's own come right before
+// its shade, up to 30 of them for the character pane. With four enemy labels on screen 68 elements waited, and as the
+// newest were the ones dropped, the pane's level text stayed at its 16:9 place for the opening's first frame (#166).
 static int ui_edge_pane(const Cpu *c, float lo, float hi, float ylo, float yhi, int shade, int exact, ui_late_t late) {
-    static _Thread_local ui_panes_t cur, last;
+    static _Thread_local ui_offscreen_t cur, last;
     static _Thread_local uint32_t frame;
     static _Thread_local struct {
         cmd_t *o;
         uint64_t start;   // the recording: its command buffer and rec_start
         ui_panes_t panes;
-        int n;
+        unsigned n;   // elements kept so far, the ones dropped since included
         struct { ui_late_t at; ui_groups_t groups; float lo, hi, ylo, yhi; } el[UI_PANE_PENDING];
     } rec;
     uint32_t now = __atomic_load_n(&ui_frames, __ATOMIC_RELAXED);
     if (now != frame) {
-        last = now - frame == 1 ? cur : (ui_panes_t){0};
+        last = now - frame == 1 ? cur : (ui_offscreen_t){0};
         memset(&cur, 0, sizeof cur);
         frame = now;
     }
@@ -1069,23 +1072,18 @@ static int ui_edge_pane(const Cpu *c, float lo, float hi, float ylo, float yhi, 
         memset(&rec.panes, 0, sizeof rec.panes);
     }
     ui_groups_t groups = ui_groups(c);
-    if (hi < -1 || lo > 1) ui_note_offscreen(&cur.off, groups, lo, hi, ylo, yhi);
+    if (hi < -1 || lo > 1) ui_note_offscreen(&cur, groups, lo, hi, ylo, yhi);
     if (shade && fabsf(yhi - 1) >= UI_EDGE_EXACT && fabsf(ylo + 1) >= UI_EDGE_EXACT) shade = 0;   // not in a corner
     if (shade) {
         uint64_t layout = ui_list_item && !groups.of[2] ? groups.of[1] : 0;   // the item the pane sits in, or 0
-        if (ui_scrolls(&cur.off, groups.of[0], lo, hi, ylo, yhi) ||
-            ui_scrolls(&last.off, groups.of[0], lo, hi, ylo, yhi)) return exact ? UI_PANE_STRETCH : 0;
-        if (cur.n < UI_PANE_MAX) {
-            int i = cur.n++;
-            cur.lo[i] = lo, cur.hi[i] = hi, cur.ylo[i] = ylo, cur.yhi[i] = yhi, cur.side[i] = shade;
-            cur.group[i] = groups.of[0], cur.layout[i] = layout;
-        }
+        if (ui_scrolls(&cur, groups.of[0], lo, hi, ylo, yhi) ||
+            ui_scrolls(&last, groups.of[0], lo, hi, ylo, yhi)) return exact ? UI_PANE_STRETCH : 0;
         if (rec.panes.n < UI_PANE_MAX) {
             int i = rec.panes.n++;
             rec.panes.lo[i] = lo, rec.panes.hi[i] = hi, rec.panes.ylo[i] = ylo, rec.panes.yhi[i] = yhi;
             rec.panes.side[i] = shade, rec.panes.group[i] = groups.of[0], rec.panes.layout[i] = layout;
             size_t used = (size_t)(o->cur - o->seg);
-            for (int j = 0; j < rec.n; j++) {
+            for (unsigned j = 0; j < rec.n && j < UI_PANE_PENDING; j++) {
                 if (!rec.el[j].at.kind || !ui_in_pane(&rec.panes, i, &rec.el[j].groups, rec.el[j].lo, rec.el[j].hi, rec.el[j].ylo,
                                                        rec.el[j].yhi))
                     continue;
@@ -1108,15 +1106,9 @@ static int ui_edge_pane(const Cpu *c, float lo, float hi, float ylo, float yhi, 
     }
     for (int i = 0; i < rec.panes.n; i++)
         if (ui_in_pane(&rec.panes, i, &groups, lo, hi, ylo, yhi)) return rec.panes.side[i];
-    if (rec.n < UI_PANE_PENDING) {
-        int j = rec.n++;
-        rec.el[j].at = late, rec.el[j].groups = groups;
-        rec.el[j].lo = lo, rec.el[j].hi = hi, rec.el[j].ylo = ylo, rec.el[j].yhi = yhi;
-        return 0;
-    }
-    if (last.off.any) return 0;
-    for (int i = 0; i < last.n; i++)
-        if (ui_in_pane(&last, i, &groups, lo, hi, ylo, yhi)) return last.side[i];
+    unsigned j = rec.n++ % UI_PANE_PENDING;
+    rec.el[j].at = late, rec.el[j].groups = groups;
+    rec.el[j].lo = lo, rec.el[j].hi = hi, rec.el[j].ylo = ylo, rec.el[j].yhi = yhi;
     return 0;
 }
 

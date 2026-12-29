@@ -12,7 +12,7 @@
 typedef struct { uint64_t of[UI_GROUPS]; } ui_groups_t;
 typedef struct { int any; float lo, hi, ylo, yhi; ui_groups_t common; } ui_offscreen_t;
 typedef struct { int n; float lo[UI_PANE_MAX], hi[UI_PANE_MAX], ylo[UI_PANE_MAX], yhi[UI_PANE_MAX];
-                 int side[UI_PANE_MAX]; uint64_t group[UI_PANE_MAX], layout[UI_PANE_MAX]; ui_offscreen_t off; } ui_panes_t;
+                 int side[UI_PANE_MAX]; uint64_t group[UI_PANE_MAX], layout[UI_PANE_MAX]; } ui_panes_t;
 
 static int ui_has_group(const ui_groups_t *g, uint64_t group) {
     for (int i = 0; i < UI_GROUPS; i++) if (g->of[i] == group) return 1;
