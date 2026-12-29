@@ -1,5 +1,7 @@
 // Diagnostics: logs, the flight recorder, dumps, profiles, probes, test hooks.
 // Rows: runtime/cfg_rows/README.md.
+CFG_ROW("ADDR_REPORT", "diagnostics", "0", "0|1", RESTART)   // GPU address-binding ring for device faults (vk_device.c)
+CFG_CREDIT("ADDR_REPORT", NULL, "ShannoonRuaaa", "TotK Recomp")
 CFG_ROW("WB_FENCE_LIMIT", "diagnostics", "-1", "-1..1073741824", RESTART)
 CFG_CREDIT("WB_FENCE_LIMIT", NULL, "ShannoonRuaaa", "TotK Recomp")
 CFG_ROW("TRACE", "diagnostics", "", NULL, RESTART)

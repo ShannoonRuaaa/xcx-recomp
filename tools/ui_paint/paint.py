@@ -2,7 +2,8 @@
 
 Each piece is described in a TOML file under tools/ui_paint/pieces/ (format: tools/ui_paint/README.md). The painter
 draws every shape large (supersampled), shrinks it by exact area averaging and writes straight-alpha RGBA PNGs to
-assets/ui/, plus assets/ui/pieces.json. A three-part piece (left end, stretched middle, right end) is painted as one
+assets/ui/, plus assets/ui/pieces.json. A piece with mod = "<id>" is that mod's artwork: its PNGs go to the mod's
+folder instead (tools/data/builtin-mods/<id>/art/). A three-part piece (left end, stretched middle, right end) is painted as one
 design and cut into three files.
 
 Deterministic: the same spec gives the same bytes (PNGs carry no time stamps).
@@ -24,6 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..', '..'))
 PIECES = os.path.join(HERE, 'pieces')
 OUT = os.path.join(REPO, 'assets', 'ui')
+MODS = os.path.join(REPO, 'tools', 'data', 'builtin-mods')
 
 # Spec coordinates are game texels: the game's UI pictures are made for a 1920 x 1080 screen, so one texel is one
 # pixel at 1080p. Our overlay unit is H / 720, so one unit is 1.5 texels at density 1.
@@ -235,11 +237,18 @@ def main(argv=None):
         return 1
     for spec in specs:
         img = paint(spec, a.density)
+        to_mod = spec.get('mod') and os.path.abspath(a.out) == os.path.abspath(OUT)
+        to = os.path.join(MODS, spec['mod'], 'art') if to_mod else a.out
+        os.makedirs(to, exist_ok=True)
         files = {}
         for suf, part in cut(spec, img, a.density).items():
             fn = spec['name'] + suf + '.png'
-            save_png(part, os.path.join(a.out, fn))
+            save_png(part, os.path.join(to, fn))
             files[suf.strip('_') or 'whole'] = {'file': fn, 'size': [part.shape[1], part.shape[0]]}
+        print('%-24s %4d x %-4d %s' % (spec['name'], img.shape[1], img.shape[0], ' '.join(f['file'] for f in files.values())))
+        if to_mod:
+            manifest.pop(spec['name'], None)
+            continue
         manifest[spec['name']] = {
             'what': spec.get('what', ''),
             'blend': spec.get('blend', 'add'),
@@ -249,7 +258,6 @@ def main(argv=None):
             'units': [round(img.shape[1] / (TEXELS_PER_UNIT * a.density), 2),
                       round(img.shape[0] / (TEXELS_PER_UNIT * a.density), 2)],
         }
-        print('%-24s %4d x %-4d %s' % (spec['name'], img.shape[1], img.shape[0], ' '.join(f['file'] for f in files.values())))
     with open(man_path, 'w', newline='\n') as f:
         json.dump({'density': a.density, 'texels_per_unit': TEXELS_PER_UNIT * a.density,
                    'note': 'painted by tools/ui_paint/paint.py from tools/ui_paint/pieces/*.toml; do not edit by hand',

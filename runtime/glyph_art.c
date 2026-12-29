@@ -18,6 +18,12 @@ int glyph_art_variant(int art, int appearance) {
     return art;
 }
 const char *glyph_art_name(unsigned art) { return art < glyph_art_count() ? glyph_arts[art].name : "original"; }
+int glyph_art_tile(unsigned art, uint32_t *tile) {
+    if (art >= glyph_art_count()) return 0;
+    const typeof(glyph_arts[0]) *a = &glyph_arts[art];
+    size_t n = ZSTD_decompress(tile, 64 * 64 * 4, glyph_art_bytes + a->offset, a->length);
+    return !ZSTD_isError(n) && n == 64 * 64 * 4;
+}
 int glyph_art_pixels(unsigned art, uint32_t *pixels) {
     if (art >= glyph_art_count()) return 0;
     uint32_t tile[64*64];

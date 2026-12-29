@@ -228,13 +228,16 @@ void plat_mem_fault_hook(int (*fn)(uint64_t addr));
 // Starts this program again with the same arguments and ends this process with the new one's exit code (Windows), or
 // replaces this process with it (Linux). Environment changes made before the call are passed on.
 _Noreturn void plat_reexec(void);
-// Starts another copy of this program (this executable's own path, the same arguments) and returns at once, this
-// process going on; 1 when it started. The copy gets this process's environment with set ("NAME=value" each,
-// NULL-terminated, or NULL) added and the names in drop (NULL-terminated, or NULL) removed, built for the copy
-// alone: this process's own environment isn't changed, so threads reading it meanwhile see nothing move. It inherits no
-// handles or descriptors.
-// For a restart: the copy waits for this process to end (plat_wait_process_exit) before it does anything.
-int plat_start_copy(const char *const *set, const char *const *drop);
+// Starts the program again (this executable's own path, the same arguments) for a restart, once this process ends.
+// The new run gets this process's environment with set ("NAME=value" each, NULL-terminated, or NULL) added and the names
+// in drop (NULL-terminated, or NULL) removed, built for it alone: this process's own environment isn't changed, so threads
+// reading it meanwhile see nothing move. It inherits no handles or descriptors.
+// Windows starts a copy now, which waits for this process to end (plat_wait_process_exit) before it does anything. Returns
+// 2 when it started under this process's parent (whoever started the game, a launcher, Steam or the test network, then
+// sees the copy as its own child), 1 when it started on its own, 0 when it did not start.
+// Linux arms plat_exit(0) to replace this process with the new run (execve: the same process id, so there is nothing to
+// wait for and set is not added; drop must stay valid until then). Returns 3.
+int plat_restart(const char *const *set, const char *const *drop);
 // Waits up to ms for process pid to end; 1 when it has (or there is no such process), 0 when it still runs.
 int plat_wait_process_exit(uint32_t pid, uint32_t ms);
 // When process pid was started, in seconds since 1970 (UTC); -1 when no such process runs. A process id is reused soon

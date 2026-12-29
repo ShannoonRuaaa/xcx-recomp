@@ -47,7 +47,7 @@ typedef struct {
                                           // it has none or is not installed
     uint64_t size;            // bytes of the download (its zip, or a hosted mod's files together)
     int in_library, installed, enabled;
-    int update;               // the library's version is newer than the installed copy's (mod_library.c, "versions")
+    int update;               // the library's version is newer than the installed copy's (mod_library.c, "versions"), and than one that waits
     // A part of a library entry that comes in parts (installer/mods.py, install_part): the entry's id and its name,
     // from library.ini. The Mods tab lists an entry's parts together under one row that opens.
     char group[65];
@@ -80,7 +80,13 @@ typedef struct {
     // What the entry needs that this game doesn't have (index-4.json, "needs": a capability, mod_state.h; "install": a way
     // to install it this build doesn't know). Empty when it can be installed; listed either way, never installed.
     char unmet[64];
+    // Mods that change places at the next start, and the version before (mod_journal.h).
+    int waits;                             // MODLIB_WAITS_*: another version takes its place at the next start
+    char wait_version[MODLIB_VERSION];     // ... this one; may be empty
+    int kept;                              // the version before is here (modlib_back); not while it waits to come back
+    char kept_version[MODLIB_VERSION];     // ... this one; may be empty
 } ModLibRow;
+enum { MODLIB_WAITS_NOT, MODLIB_WAITS_UPDATE, MODLIB_WAITS_BACK };
 
 enum { MODLIB_IDLE, MODLIB_LOADING, MODLIB_WORKING };
 // The author the project's own example mods name (the library's `hello`): the Credits tab doesn't thank them.
@@ -104,6 +110,9 @@ typedef struct {
 // The current view, into a zeroed one or the one from the last call, which is left as it is when nothing changed since. The first
 // call starts reading the library.
 void modlib_snapshot(ModLibView *v);
+// The view's notes alone, for a window that shows them every frame: copied (up to MODLIB_NOTES) only when the view changed
+// since *generation, which is set. Returns whether they were.
+int modlib_notes(ModLibNote *out, int *n, uint64_t *generation);
 // The running job and the outcome of the last one, without copying the rows. last_id: the mod the last install, update or
 // removal was for, last_outcome a MODLIB_DONE_*, last_message the English reason (as ModLibView.message).
 enum { MODLIB_DONE_NONE, MODLIB_DONE_INSTALLED, MODLIB_DONE_UPDATED, MODLIB_DONE_REMOVED, MODLIB_DONE_FAILED,
@@ -131,7 +140,7 @@ enum {
     MODLIB_WHY_FILES_LIMIT     // modlib_refusal only: as many mods of game files as the game loads are on already
 };
 // What a job does. UPDATE: a copy of this mod was installed when the job started, whatever its version. INSTALL: none was, also when
-// another mod's folder has its id.
+// another mod's folder has its id. REMOVE: modlib_remove_group too.
 enum { MODLIB_JOB_NONE = 0, MODLIB_JOB_INSTALL, MODLIB_JOB_UPDATE, MODLIB_JOB_REMOVE };
 typedef struct {
     int state;                // MODLIB_*
@@ -167,12 +176,17 @@ void modlib_authors(ModLibAuthors *out);
 // The page of a library entry, a mod.json-shaped object (index-4.json, "about"), into out; 0 when it has none or it
 // does not fit in cap. 65537 bytes hold any.
 int modlib_page(const char *id, char *out, size_t cap);
+// One file of a mod the library hosts itself, by its name there ("CHANGELOG.md"); 0 when the entry has none. Where it is, and what it
+// has to be once fetched.
+typedef struct { char url[600], sha256[65]; uint64_t size; } ModLibFile;
+int modlib_file(const char *id, const char *name, ModLibFile *out);
 // The mods an entry needs by the list's "requires" (a hosted Lua mod's, from its mod.ini), as lines of a mod.ini
 // ("requires=<id>"); 0 when it names none.
 #define MODLIB_REQUIRES_CAP 1300
 int modlib_requires(const char *id, char out[MODLIB_REQUIRES_CAP]);
-// Installs or updates a library mod; a mod that was on stays on, a new one starts off. It stops at a question
-// (modlib_ask) when the folder in its place may be somebody's only copy.
+// Installs or updates a library mod; a mod that was on stays on, a new one starts off. The new version of one that runs in this start
+// takes its place at the next one (ModLibRow.waits), in modlib_install_set too. It stops at a question (modlib_ask)
+// when the folder in its place may be somebody's only copy.
 void modlib_install(const char *id);
 // A mod and what it needs in one install: ids, what is needed first, the mod that was asked for last. Every folder that may be
 // somebody's only copy is asked about before anything is downloaded, everything is downloaded before anything is placed, and all of
@@ -211,13 +225,26 @@ typedef struct {
 // mods/.previous, modlib_answer(0) leaves it. Another job drops the question. The Mods tab asks it.
 int modlib_ask(ModLibAsk *q);
 void modlib_answer(int replace);
+// The mod goes back to the version before (ModLibRow.kept), and the one it has now becomes that: again goes forward. At once when the mod
+// doesn't run in this start, else at the next one. Its settings and its switch stay. The outcome is an update's (modlib_status).
+void modlib_back(const char *id);
+// What the mod waits for (ModLibRow.waits) doesn't happen, nor for those that would change with it.
+void modlib_unwait(const char *id);
+// mods/<id> has become another version: the lists of what is on follow its form (ModJournalPlaced). main.c, before anything reads the mods.
+void modlib_placed(const char *id, int back);
+// Whether the version an install left in the folder dir is whole (mod_journal_whole): 1, 0, or -1 when a file can't be read now. Reads
+// all of it.
+int modlib_version_whole(const char *dir);
 // An install or a removal that was cut off: a copy it moved out of the way goes back to its place, and the lists of the mods that are
 // on fit what is there. What it left over is deleted when the library is first read. At start-up, before anything reads the mods; does
 // nothing in the second player's copy of the game.
 void modlib_put_back(void);
-// Turns the mod off and deletes its folder (not a built-in mod: those are only turned off).
+// Turns the mod off and deletes its folder, and the version before (not a built-in mod: those are only turned off).
 void modlib_remove(const char *id);
-// romfs mods switch while the game runs; Lua mods apply at the next start.
+// The same for every installed part of a library entry in parts (library.ini group), in one job: the catalog shows
+// such an entry as one mod.
+void modlib_remove_group(const char *group);
+// Mods switch while the game runs, but for those with parts that a start sets up (mod_in_play.h).
 // 1: the mod is now as asked (also when it already was). 0: refused or not written, and left as it was: no such mod, one
 // mod too many, or a list of mods that can't be written.
 int modlib_set_enabled(const char *id, int on);
@@ -227,3 +254,6 @@ int modlib_refusal(void);
 // Reads the lists again for which installed mods are on, after another part of the game rewrote one (the Mods tab's
 // Revert to the start-up list).
 void modlib_reread_enabled(void);
+// fn is called after a change of which mods are on, or of an installed one's files, is in the mods folder: on the
+// library's thread, or on the caller's of modlib_reread_enabled.
+void modlib_on_switch(void (*fn)(void));

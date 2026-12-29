@@ -1,4 +1,4 @@
-// Tutorials of our own features in the game's tip window (runtime/tutorials.h; XCX DE 2.0.0 only, recomp/tutorials.py
+// Tutorials of our own features and of mods in the game's tip window (runtime/tutorials.h; XCX DE 2.0.0 only, recomp/tutorials.py
 // checks the build before the hooks exist).
 //
 // A tip is a row of the game's tip table: its tab, its layout, its title, its first and last page, and the byte of the
@@ -10,7 +10,7 @@
 // "none", and the hooks answer for them from the mod state.
 //
 // Pictures: the window loads ui/stream/<language>/<name>.wilay, which is a 224-byte header and a JPEG of 704 x 400. The
-// header is written here around our own JPEG, into <profile>/tutorials/, at boot.
+// header is written here around our own JPEG, into <profile>/tutorials/, at boot or when a mod is turned on later.
 #include "tutorials.h"
 #include "cfg.h"
 #include "host.h"
@@ -86,7 +86,8 @@ void tutorials_add(const Tutorial *t) {
         rt_log("tutorials: %s left out: %s", t->id ? t->id : "(no id)", why);
         return;
     }
-    mod_state_owner(t->owner);   // its marks are kept under the owner (nothing new when the feature did it already)
+    // its marks are kept under the owner (nothing new when the feature did it already); a mod is one by itself while it is on
+    if (!t->folder) mod_state_owner(t->owner);
     memcpy(key[ntuts], k, (size_t)w + 1);
     tuts[ntuts++] = t;
 }
@@ -102,9 +103,10 @@ static int picture_name_ok(const char *s, size_t n) {
     return !(n == 4 && (!strncmp(s, "com", 3) || !strncmp(s, "lpt", 3)) && s[3] >= '1' && s[3] <= '9');
 }
 
+static int picture_write(int i);
 void tutorials_picture(const char *name, const unsigned char *jpeg, size_t n) {
     size_t len = name ? strlen(name) : 0;
-    const char *why = pics_written ? "after tutorials_init" : npics == (int)(sizeof pics / sizeof *pics) ? "no room"
+    const char *why = npics == (int)(sizeof pics / sizeof *pics) ? "no room"
                     : !picture_name_ok(name, len) ? "its name isn't [a-z0-9_], 1 to 40 bytes, or is a device name"
                     : !jpeg || !n ? "no bytes" : NULL;
     if (why) {
@@ -114,7 +116,9 @@ void tutorials_picture(const char *name, const unsigned char *jpeg, size_t n) {
     memcpy(pics[npics].name, name, len + 1);
     pics[npics].len = len;
     pics[npics].jpeg = jpeg;
-    pics[npics++].n = n;
+    pics[npics].n = n;
+    if (pics_written) pics[npics].ok = picture_write(npics);
+    __atomic_store_n(&npics, npics + 1, __ATOMIC_RELEASE);   // the game's file threads look for it (tutorials_file)
 }
 
 // A picture a page may name: registered and written. Any other name shows the game's "no image" frame.
@@ -281,14 +285,23 @@ void rt_tutorials_tables(void) {
 
 // ---- the marks: bit 0 shown, bit 1 read in Gameplay Tips
 
+// A mod that was turned off keeps its rows in the copies: to the game they are tips never shown, which it doesn't list.
+static int there(int i) { return !tuts[i]->folder || mod_state_owner_on(tuts[i]->owner); }
+int tutorial_there(const char *id) {
+    const int i = index_of(id);
+    return i >= 0 && there(i);
+}
+
 static uint32_t marks(int i) {
     uint32_t v = 0;
+    if (!there(i)) return 0;
     mod_state_value(tuts[i]->owner, key[i], &v);
     return v | (mod_state_on() ? 0 : here[i]);
 }
 
 // The marks after adding bits; the mod state is written only when they change.
 static uint32_t mark(int i, uint32_t bits) {
+    if (!there(i)) return 0;
     uint32_t was = marks(i), v = was | bits;
     here[i] |= (uint8_t)bits;
     if (v == was) return v;
@@ -346,7 +359,7 @@ static int open_tip(Cpu *c, int i) {
 // the window only when the player's settings want it.
 int tutorial_first(Cpu *c, const char *id) {
     int i = index_of(id);
-    if (i < 0 || !ready() || (marks(i) & 1)) return 0;
+    if (i < 0 || !ready() || !there(i) || (marks(i) & 1)) return 0;
     uint64_t gd = LD64(GAME_DATA);
     const char *off = !cfg_bool("XCX_TUTORIALS") ? "XCX_TUTORIALS=0"
                     : gd && !LD8(gd + OPT_TIP_WINDOW) ? "New Tips Screen is off" : NULL;
@@ -360,7 +373,7 @@ int tutorial_first(Cpu *c, const char *id) {
 // group number without a limit, so a group of ours would count outside it.
 int tutorial_list_open(Cpu *c, const char *id) {
     int i = index_of(id);
-    if (i < 0 || !ready()) return 0;
+    if (i < 0 || !ready() || !there(i)) return 0;
     rt_tutorials_tables();
     if (!tables_in() || !LD64(UI_MANAGER)) return 0;
     mark(i, 1);   // the screen lists only tips that were shown
@@ -371,7 +384,7 @@ int tutorial_list_open(Cpu *c, const char *id) {
 
 int tutorial_list_showing(Cpu *c) { return built_for() && LD64(UI_MANAGER) && (manager_call(c, F_LIST_UP, 0) & 1); }
 
-// ---- the pictures, written at boot (a file an earlier run wrote is kept when it is the same)
+// ---- the pictures (a file an earlier run wrote is kept when it is the same)
 
 static int picture_write(int i) {
     const RtConfig *cfg = rt_config();
@@ -420,7 +433,8 @@ static int path_is(const char *p, const char *lit, size_t n) {
 }
 
 int tutorials_file(const char *path, char *out, size_t cap) {
-    if (!npics || !path) return 0;
+    const int have = __atomic_load_n(&npics, __ATOMIC_ACQUIRE);
+    if (!have || !path) return 0;
     const char *p = strchr(path, ':'), *name;
     p = p ? p + 1 : path;
     while (*p == '/' || *p == '\\') p++;
@@ -429,7 +443,7 @@ int tutorials_file(const char *path, char *out, size_t cap) {
     for (const char *q = name; *q; q++)
         if (*q == '/' || *q == '\\') name = q + 1;
     size_t n = strlen(name);
-    for (int i = 0; i < npics; i++) {
+    for (int i = 0; i < have; i++) {
         if (!pics[i].ok || n != pics[i].len + 6 || !path_is(name, pics[i].name, pics[i].len) ||
             !path_is(name + pics[i].len, ".wilay", 6))
             continue;
@@ -445,5 +459,5 @@ static int claims(const char *key_) { return tutorials_file(key_, NULL, 0); }
 void tutorials_init(void) {
     for (int i = 0; i < npics; i++) pics[i].ok = picture_write(i);
     pics_written = 1;
-    if (npics) romfs_mods_claim_also(claims);
+    romfs_mods_claim_also(claims);
 }

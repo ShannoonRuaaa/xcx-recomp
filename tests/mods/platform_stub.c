@@ -22,6 +22,7 @@ void plat_mutex_unlock(PlatMutex *m) { (void)m; pthread_mutex_unlock(&mutex); }
 int plat_mutex_trylock(PlatMutex *m) { (void)m; return !pthread_mutex_trylock(&mutex); }
 void plat_cond_wait(PlatCond *c,PlatMutex *m) { (void)c; (void)m; pthread_cond_wait(&condition,&mutex); }
 void plat_cond_broadcast(PlatCond *c) { (void)c; pthread_cond_broadcast(&condition); }
+uint64_t plat_now_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC,&t); return (uint64_t)t.tv_sec*1000000000u+(uint64_t)t.tv_nsec; }
 void plat_sleep_ms(uint32_t ms) { struct timespec t={ms/1000,(long)(ms%1000)*1000000}; nanosleep(&t,NULL); }
 int plat_exe_path(char *out,size_t cap) { (void)out; (void)cap; return 0; }
 
@@ -33,3 +34,8 @@ const char rt_game_name[]="standalone";
 
 int rt_mod_menu_capable(void){return 0;}
 int rt_native_ui_capable(void){return 0;}
+// The library's switch and the look at a mod's folder (mods.c)
+static void (*switched)(void);
+void modlib_on_switch(void (*fn)(void)) { switched=fn; }
+void test_switched(void) { if(switched)switched(); }
+int mod_in_play(const char *dir) { (void)dir; return 1; }

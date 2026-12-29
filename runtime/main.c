@@ -52,8 +52,10 @@
 #include "plan_log.h"
 #include "state_log.h"
 #include "test_hooks.h"
+#include "mod_journal.h"
 #include "mod_library.h"
 #include "mod_whole.h"
+#include "romfs_mods.h"
 #include "update_check.h"
 
 #define MAX_MODULES 16
@@ -761,6 +763,7 @@ _Noreturn void rt_crash_fatal(const char *msg) {
 // window that stopped responding. The next start reports it when the OS recorded that end or the run had frozen, and
 // otherwise only logs it: an end by another program is on purpose, not a crash (run_marker_check).
 static int64_t g_run_start;
+static int g_second_copy;   // another copy ran in this folder when this one started (run_marker_check)
 static volatile int32_t g_exiting;   // the marker is gone for good: a report written meanwhile must not bring it back
 
 static void run_marker_clear(void) {
@@ -841,6 +844,7 @@ static void run_marker_check(void) {
             rt_log("crash: the game in this folder is running already (process %u); its run marker stays", pid);
             report_release();
             free(old);
+            g_second_copy = 1;
             g_marker_path[0] = 0;   // this copy neither writes nor removes the other's marker
             return;
         }
@@ -1297,8 +1301,11 @@ static int restart_game(const char *split, const char *at) {
     // a game that ran split (coop_couch_env) restarts as an ordinary one
     static const char *const drop[] = {"XCX_REEXEC", COUCH_ENV_NAMES, NULL};
     static const char *const drop_plain[] = {"XCX_REEXEC", NULL};
-    int ok = plat_start_copy(set, coop_couch_split() ? drop : drop_plain);
-    rt_log("restart: %s", ok ? "a new copy waits for this one to close" : "the new copy could not be started");
+    // Linux adds nothing of set (plat_restart): the same process has nothing to wait for, and a game splits on Windows only
+    int ok = plat_restart(set, coop_couch_split() ? drop : drop_plain);
+    rt_log("restart: %s", ok == 3 ? "the game starts again in this process once the window has closed"
+                          : ok == 2 ? "a new copy waits for this one to close (under this game's parent)"
+                          : ok ? "a new copy waits for this one to close" : "the new copy could not be started");
     if (ok) gfx_window_request_close();
     else atomic_store(&restart_started, 0);   // nothing started: the button may be tried again
     return ok;
@@ -1306,6 +1313,20 @@ static int restart_game(const char *split, const char *at) {
 
 int rt_restart_game(void) { return restart_game(NULL, NULL); }
 int rt_restart_split(const char *size, const char *at) { return restart_game(size, at); }
+
+// Before anything reads the mods folder: a change of versions or an install that a start or a close of the game cut off is finished, in
+// every start of the game itself (not --boot and the checks), and versions that waited for this start take their places (mod_journal.h). Those only in a player's own start: not
+// in a driven one (--seconds, --shot, a test key), and never under another copy of the game that runs in this folder.
+static void mods_change_places(int driven) {
+    const char *mods = romfs_mods_dir();
+    if (!mods) return;
+    if (!g_second_copy && !coop_couch_guest()) {
+        mod_journal_whole(modlib_version_whole);
+        mod_journal_start(mods, !driven && !TEST_HOOKS_ON(), modlib_placed);
+        modlib_put_back();
+    }
+    mod_journal_runs(mods);
+}
 
 int main(int argc, char **argv) {
     // The archive reader (mod_archive.h): the game started this copy to open one archive. Before everything else: it
@@ -1395,12 +1416,12 @@ int main(int argc, char **argv) {
     if (!mode) run_marker_check();   // after log_open: the logs have moved, xcx.1.log is the run before
     test_hooks_init();   // after the settings and the log: whether any test key is set (test_hooks.h)
     if (TEST_HOOKS_ON() && test_key_set("XCX_TEST_CREATOR_LAYOUT")) creator_layout_want(1);   // docs/creator-layout.md
-    wasm_make_init(!mode);   // makes mods with a .wasm ready for this PC; before anything looks at the mods
+    wasm_make_init(!mode, mode ? NULL : rt_mods_look_again);   // makes mods with a .wasm ready for this PC; before anything looks at the mods
     creator_modify_init();   // the creator's Modify row needs the 8-row list while the hairstyles mod is on
     if (!mode) {
         profile_fallback(&cfg);
         cfg.boot = cfg.seconds > 0;   // --seconds starts the game like --boot, with its checkpoints
-        modlib_put_back();   // an install that was cut off, before anything reads the mods
+        mods_change_places(cfg.seconds > 0 || cfg.shot);
         mod_data_pages_install();   // before the Lua mods: their register asks whether a mod.json has the page
         upd_init();   // the update check's state file (update_check.c); the check itself waits for the title screen
         // the installed version's notes and whether this is its first start (What's new); a driven start (--seconds, an

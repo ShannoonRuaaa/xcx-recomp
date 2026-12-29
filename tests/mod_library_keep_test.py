@@ -97,7 +97,11 @@ class Both:
         return [tree(p) for p in sorted(at.iterdir())] if at.is_dir() else []
 
     def leftovers(self):
-        return sorted(p.name for p in self.root.iterdir() if p.name.startswith('.') and p.name != '.previous')
+        got = [p.name for p in self.root.iterdir() if p.name.startswith('.') and p.name not in ('.previous', '.queue', '.versions')]
+        for at in ('.queue/ready', '.queue/back', '.queue/journal.txt', '.versions/.out'):   # runtime/mod_journal.h
+            p = self.root / at
+            got += [at] if p.is_file() else [f'{at}/{q.name}' for q in p.iterdir()] if p.is_dir() else []
+        return sorted(got)
 
     def everywhere(self, files):
         """Whether these files are whole somewhere the next start does not delete."""
@@ -122,6 +126,18 @@ class Both:
         self.assertEqual(self.updates(), ['shelf'])
         self.library(hosted('shelf', '0.9'))
         self.assertEqual(self.updates(), [])
+
+    def test_an_entry_that_is_not_for_co_op_says_so_in_library_ini(self):
+        # its own files don't say it (runtime/mod_catalog_known.h reads the line); any other word of the list writes nothing
+        for page, want in (({'coop': 'never'}, True), ({'card': {'coop': 'never'}, 'coop': 'local'}, False), ({}, False),
+                           ({'scope': 'all', 'depends': ['a'], 'coop': 'never', 'card': {}}, True)):
+            self.library(hosted('shelf', '1.0', about=page))
+            shutil.rmtree(self.root / 'shelf', ignore_errors=True)
+            self.assertEqual(self.install('shelf'), '')
+            ini = (self.root / 'shelf' / 'library.ini').read_text(encoding='utf-8').splitlines()
+            self.assertEqual('coop = never' in ini, want, page)
+            self.assertTrue(ini[-1].startswith('content = '))
+            self.assertEqual(self.install('shelf'), '')   # the line is no change of the player's
 
     # ---- the question
 
@@ -583,6 +599,8 @@ class Game(Both, unittest.TestCase):
         self.library(hosted('shelf', '1.0'))
         self.install('shelf')
         self.library(hosted('shelf', '1.1'))
+        self.install('shelf')   # 1.0 is the version before now, which the next update deletes
+        self.library(hosted('shelf', '1.2'))
         self.run_game('install shelf', XCX_TEST_BREAK='kept:README.md')
         self.assertEqual([p.split('-')[0] for p in self.leftovers()], ['.del'])
         mine = tree(self.root / 'shelf')
@@ -780,6 +798,24 @@ class Game(Both, unittest.TestCase):
         self.assertEqual(sorted(line[7:] for line in out if line.startswith('listed ')),   # newer on its page, update and manual
                          ['alone 1 00', 'not-here 0 01', 'pack.x 1 00', 'pack.z 0 00', 'same 0 00'], out)
 
+    def test_where_a_change_list_is(self):
+        text = b'## 1.1\n\n- New\n'
+        self.library(hosted('shelf', '1.1', {'mod.json': b'{"logic": {}, "version": "1.1"}', 'CHANGELOG.md': text}), hosted('desk', '1.0'))
+        got = [line.split() for line in self.run_game('changes shelf;changes desk;changes nobody') if line.startswith('changes ')]
+        self.assertTrue(got[0][1].endswith('mods/shelf/CHANGELOG.md'), got[0])
+        self.assertEqual(got[0][2:], [str(len(text)), hashlib.sha256(text).hexdigest()])
+        self.assertEqual(got[1:], [['changes', 'none']] * 2)
+
+    def test_an_entry_in_parts_goes_whole(self):
+        for id_, group in ('pack.x', 'pack'), ('pack.z', 'pack'), ('pack.other', ''), ('alone', 'packs'):
+            put(self.root / id_, {'library.ini': f'id = {id_}\nkind = romfs\nname = {id_}\nversion = 1.0\ngroup = {group}\n'.encode(),
+                                  f'romfs/{id_}.txt': b'x'})
+        put(self.root, {'romfs-enabled.txt': b'pack.z\nalone\npack.x\n'})
+        self.library(hosted('shelf', '1.0'))
+        self.run_game('start-group pack')
+        self.assertEqual([(self.root / id_).is_dir() for id_ in ('pack.x', 'pack.z', 'pack.other', 'alone')], [False, False, True, True])
+        self.assertEqual((self.root / 'romfs-enabled.txt').read_text().split(), ['alone'])
+
     def test_the_kind_of_job(self):
         # MODLIB_JOB_*: 0 none, 1 install, 2 update, 3 remove. A step's (running, last) while its file downloads, and after it
         def kinds(steps):
@@ -791,7 +827,7 @@ class Game(Both, unittest.TestCase):
         self.assertEqual(kinds('start shelf'), ([('2', '0')], ['02']))   # the same version again
         self.library(hosted('shelf', '1.1'))
         self.assertEqual(kinds('start shelf;start-remove shelf;start shelf'), ([('1', '0'), ('2', '0')], ['02', '03', '01']))
-        self.assertEqual(kinds('start-remove desk'), ([], ['03']))   # not there
+        self.assertEqual(kinds('start-remove desk;start-group shelf'), ([], ['03', '03']))   # not there; a group
         # a file that is not the listed one: failed, still an update
         entry, files = hosted('shelf', '1.2')
         self.library((entry, {k: b'x' * len(v) for k, v in files.items()}))

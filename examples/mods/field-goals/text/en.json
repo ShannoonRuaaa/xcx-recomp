@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "texts": {
+    "title": "Field Goals",
+    "crumb": "Intel  >  Field Goals",
+    "defeats": "Enemies defeated",
+    "defeats.about": "Every enemy your party defeats counts, whatever its level.",
+    "zones": "Areas entered",
+    "zones.about": "Each time you come into another area.",
+    "travels": "Fast travels",
+    "travels.about": "Each trip you take from the map.",
+    "city": "Visits to New LA",
+    "city.about": "Each time you come home.",
+    "of": "%d of %d",
+    "all-done": "All reached",
+    "step": "Goal %d",
+    "steps": "All goals",
+    "back": "Back"
+  }
+}

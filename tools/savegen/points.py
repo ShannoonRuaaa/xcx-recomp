@@ -105,10 +105,12 @@ def read_script(ms, name, read=lambda data: functions(sbv2dis.listing(data))):
         fail('%s in the game files is damaged: %s' % (path, e))
 
 
-@functools.cache
 def script(ms, name):
-    """`functions` of a script; nothing when the game has no such script."""
-    return read_script(ms, name) or ({}, {})
+    """`functions` of a script; nothing when the game has no such script. Read once for each Missions, which keeps it:
+    a functools.cache here would keep every Missions, and the game tables with it, until the program ends."""
+    if name not in ms.scripts:
+        ms.scripts[name] = read_script(ms, name) or ({}, {})
+    return ms.scripts[name]
 
 
 class Chapter:

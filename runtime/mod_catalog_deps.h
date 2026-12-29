@@ -43,6 +43,12 @@ static inline int cat_dep_clashes(const CatDep *c, const char *version) {
 // freshly built row must have dep_applied = 0 (memset does it). At most CAT_MODS_MAX rows, one caller at a time.
 void cat_deps_apply(CatRow *rows, int n);
 
+// The installed mods that need row, itself or through another mod, on or off: each once, the ones that are on first, then by
+// name. Their rows go into out (at most cap); returns how many there are. cat_plan_toggle lists only those that are on.
+int cat_needed_by(int row, int *out, int cap);
+// The same for one part of a folded row (part: its setting's key): those that would lack it, or what only it holds. NULL: the row.
+int cat_part_needed_by(int row, const char *part, int *out, int cap);
+
 // The id of the row a depends entry is about: the entry's for a part.
 static inline const char *cat_dep_row_id(const CatDep *d) { return d->entry[0] ? d->entry : d->id; }
 // Before cat_deps_apply: fills entry, part and the rest of a depends entry that names a part of a library entry in parts.

@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "texts": {
+    "tutorial.1": "Éliminez à la suite des ennemis d'une même famille pour créer une chaîne.\nÀ partir de cinq, sa longueur s'affiche sous la mini-carte.",
+    "tutorial.2": "Plus la chaîne est longue, plus un ennemi a de chances de laisser un\nmeilleur coffre. Elles augmentent à 5, 10, 20 et 35 de suite.",
+    "tutorial.3": "Le compteur s'illumine quand votre cible prolongerait la chaîne.\nÉliminer un ennemi d'une autre famille en commence une nouvelle.",
+    "tutorial.4": "Ceci met fin à la chaîne : {TRAVEL}, l'arrivée à {NLA}, une porte\nvers une autre zone, ou toute l'équipe à terre.\nPasser soi-même dans une autre région ne l'arrête pas.",
+    "tutorial.title": "Kill Chain"
+  }
+}

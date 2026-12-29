@@ -1,4 +1,5 @@
-"""plat_start_copy through tests/start_copy_check.c: the environment a restarted game gets. No game files.
+"""plat_restart through tests/start_copy_check.c: the environment a restarted game gets, and on Linux
+the same process running the program again. No game files.
 
     python tests/start_copy_test.py       (needs clang: MSYS2 UCRT64, or XCX_CLANG=<path to clang>; it skips without
                                             one, unless XCX_REQUIRE_CLANG=1, as on CI, makes that a failure)
@@ -42,20 +43,21 @@ class StartCopy(unittest.TestCase):
         env.update(SC_CHANGED='before', SC_DROPPED='1', SC_KEPT='kept', SC_KEPT_LONGER='too')
         out = work / 'copy.txt'
         for opt in ('-O0', '-O2'):
-            out.unlink(missing_ok=True)
             subprocess.run([cc, opt, '-std=gnu11', '-Wall', '-Wno-unused-function', '-I', str(ROOT / 'runtime'),
                             str(ROOT / 'tests' / 'start_copy_check.c'), str(ROOT / 'runtime' / 'platform' / plat),
                             '-o', str(exe), *libs], check=True, env=env, cwd=ROOT)
+            kept = ['SC_DROPPED=(none)', 'SC_KEPT=kept', 'SC_KEPT_LONGER=too']
+            want = ['SC_NEW=a b', 'SC_CHANGED=after', *kept, 'SC_LAST=x=y', 'new process'] if os.name == 'nt' else \
+                ['SC_NEW=(none)', 'SC_CHANGED=before', *kept, 'SC_LAST=(none)', 'same process']
+            out.unlink(missing_ok=True)
             r = subprocess.run([str(exe), str(out)], capture_output=True, text=True, env=env, timeout=60)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             end = time.monotonic() + 30
             while not out.exists() and time.monotonic() < end:
                 time.sleep(0.02)
-            self.assertTrue(out.exists(), 'the copy wrote nothing')
-            self.assertEqual(out.read_text(encoding='utf-8').splitlines(),
-                             ['SC_NEW=a b', 'SC_CHANGED=after', 'SC_DROPPED=(none)', 'SC_KEPT=kept',
-                              'SC_KEPT_LONGER=too', 'SC_LAST=x=y'])
-            print(opt, 'the copy got its environment')
+            self.assertTrue(out.exists(), 'the new run wrote nothing')
+            self.assertEqual(out.read_text(encoding='utf-8').splitlines(), want)
+            print(opt, 'the new run got its environment')
 
 
 if __name__ == '__main__':

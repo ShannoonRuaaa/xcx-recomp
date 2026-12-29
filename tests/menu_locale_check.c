@@ -33,6 +33,7 @@ int main(void) {
     static const char *const codes[] = {"en", "zh-Hans", "zh-Hant", "ja", "ko", "fr", "de", "it", "es", "nl", "pt"};
     for (size_t i = 0; i < sizeof codes / sizeof *codes; i++) {
         check_lang(codes[i], codes[i]);
+        for (int id = 0; id < UI_TEXT_COUNT; id++) assert(ui_text_in(codes[i], id));   // never NULL, not even for a text without English
         for (int id = 0; id < UI_TEXT_COUNT; id++)
             if (ui_text_defined("en", id) && !ui_text_defined(codes[i], id))
                 assert(ui_text_in(codes[i], id) == ui_text_in("en", id));

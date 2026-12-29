@@ -37,12 +37,30 @@ class PrioritySectionTest(unittest.TestCase):
             subprocess.run([clangxx(), '-x', 'c', '-std=gnu11', '-O0', '-w', f'-I{rt}', '-c', str(rt / 'ui_text.c'),
                             '-o', str(text)], check=True)
             subprocess.run([clangxx(), '-std=gnu++17', '-O0', '-w', f'-I{rt}', f'-I{im}',
-                            str(ROOT / 'tests/mods_priority_check.cpp'), str(im / 'imgui.cpp'),
+                            str(ROOT / 'tests/mods_priority_check.cpp'), str(im / 'imgui.cpp'), str(rt / 'ui' / 'menu_look.cpp'),
                             str(im / 'imgui_draw.cpp'), str(im / 'imgui_tables.cpp'), str(im / 'imgui_widgets.cpp'),
                             str(text), '-o', str(exe)] + (['-static'] if os.name == 'nt' else []), check=True)
             r = subprocess.run([str(exe)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertTrue(r.stdout.startswith("ok "), r.stdout)
+
+    def test_the_merges_still_write_what_the_page_reads(self):
+        """mods_page.cpp plain_line and plain_tag know the merges' lines by their words: a reworded one must be changed there too."""
+        rt = ROOT / 'runtime'
+        c = ''.join((rt / f).read_text(encoding='utf-8') for f in ('bdat_merge_serve.c', 'bdat_merge.c'))
+        c = c.replace('"\n', '').replace('"', '')   # a text split over lines
+        c = ' '.join(c.split())
+        for words in ("'s tables put in, %d left out (no other mod changes this file)",
+                      "'s tables put in (no other mod changes this file)",
+                      "only %s's copy is used (the other mods' copies can't be)",
+                      "%s's whole copy is used (it has another list of tables)",
+                      '%d mods merged: ', '%d settled by priority, ', 'left out, %d caveat%s', '%d mod%s adding nothing',
+                      '%d more in the report', '(as before)', 'combined from %d mod%s', "%d mod%s painted on the game's raster",
+                      "not merged (%s); %s's whole file is used", "not merged (%s); the game's own copy is used",
+                      'left out: ', 'caveat: ', 'adds nothing: ', 'partly alike: ', 'raster: ',
+                      'every table it changes is the same in %s', '%d of the %d tables it changes %s the same in %s',
+                      '%d/%d tables alike', '%u cell%s painted'):
+            self.assertIn(words, c)
 
 
 if __name__ == '__main__':

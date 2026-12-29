@@ -18,6 +18,8 @@
 #include "../runtime/mod_page.c"
 #include "../runtime/mod_data_pages.c"
 #include "../runtime/mod_settings.c"
+#define id_ok was_id_ok   // mod_page.c has one too
+#include "../runtime/mod_was.c"
 #include <stdarg.h>
 
 void rt_log(const char *fmt, ...) {
@@ -36,6 +38,8 @@ void rt_fatal(const char *fmt, ...) {
     exit(2);
 }
 void rt_mods_shutdown(void) {}
+static const char *mods;
+const char *romfs_mods_dir(void) { return mods; }   // where mod_was.c reads the old names of settings
 
 static const char *other_language(int note) { return note == MOD_NOTE_UNFIT ? "other %d" : "other"; }
 
@@ -79,6 +83,8 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc >= 4 && !strcmp(argv[1], "pages")) {
+        mods = argv[2];
+        mod_was_install();
         mod_data_pages_root(argv[2]);
         mod_settings_directory(argv[3]);
         for (int i = 4; i < argc; i++) {

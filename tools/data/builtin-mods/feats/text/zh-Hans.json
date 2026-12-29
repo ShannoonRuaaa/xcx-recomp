@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "texts": {
+    "menu.row": "功绩",
+    "screen.parent": "列表",
+    "screen.back": "返回",
+    "screen.tips": "相关提示",
+    "screen.new": "新",
+    "screen.total": "已达成阶段",
+    "group.general": "壮举",
+    "detail.kind": "功绩",
+    "detail.tier": "阶段 %u",
+    "detail.record": "纪录",
+    "detail.next-tier": "下一阶段",
+    "detail.every-tier": "所有阶段均已达成",
+    "detail.tier-of": "阶段 %u / %u",
+    "unit.km": "公里",
+    "part.foot": "步行",
+    "part.skell": "驾驶机偶",
+    "part.flight": "飞行",
+    "feat.tyrants": "击败的超规体",
+    "feat.tyrants.desc": "击败的超规体。",
+    "feat.distance": "移动距离",
+    "feat.distance.desc": "队长的移动距离：步行、驾驶机偶或飞行。穿越旅行不计入。",
+    "feat.overdrive": "超频齿轮",
+    "feat.overdrive.desc": "你自己的角色发动超频齿轮的次数。",
+    "tutorial.title": "功绩",
+    "tutorial.1": "功绩是游戏本身（{AWARDS}）不记录的纪录，\n例如击败的超规体、移动的距离等。\n各存档分别统计，关闭功绩时也会继续。",
+    "tutorial.2": "每项功绩有四个阶段。\n达成阶段时，屏幕左上方会出现卡片。",
+    "tutorial.3": "将光标移到功绩上，可查看纪录、下一阶段的目标\n以及达成各阶段的日期。\n“新”表示尚未查看的阶段。"
+  }
+}

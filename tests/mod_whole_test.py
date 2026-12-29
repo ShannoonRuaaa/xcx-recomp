@@ -99,6 +99,11 @@ class ModWhole(unittest.TestCase):
             self.assertIn('log mods: capability %s off' % name,
                           self.run_check('check-all', XCX_TEST_NO_CREATOR_HOOKS='1'))
 
+    def test_check_mods_registers_the_pages_of_mods_as_the_build_has_them(self):
+        """on in a build with the menu's hooks, off in one without (docs/mod-screens.md)"""
+        self.assertIn('log mods: capability mod-screens on', self.run_check('check-all'))
+        self.assertIn('log mods: capability mod-screens off', self.run_check('check-all', XCX_TEST_NO_MENU_HOOKS='1'))
+
     # ---- game_versions
 
     def test_game_versions(self):

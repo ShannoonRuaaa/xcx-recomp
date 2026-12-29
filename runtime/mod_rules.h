@@ -64,7 +64,7 @@ int mod_question(const char *name);   // its number, -1 when the game asks no su
 enum { MOD_RULES_SCRIPT_ANSWERS = 128 };
 int mod_rules_script_answer(const char *owner, const char *name, uint32_t value);
 void mod_rules_script_drop(const char *owner);
-// 1 when owner was on as a game-file mod since the start and is switched off now; its script runs on until the next start.
+// 1 when owner was on as a game-file mod since the start and is switched off now; its script may run on until the next start.
 int mod_rules_mod_off(const char *owner);
 // Counts the changes of the enabled mods this file has read; mod_rules_mod_off answers for the last one.
 uint32_t mod_rules_mods_generation(void);
@@ -78,8 +78,23 @@ void mod_rules_update(void);
 // MOD_RULES_AT bytes). Reads the folder's mod.json. Any thread with 256 KB of stack.
 enum { MOD_RULES_AT = 96 };
 int mod_rules_check(const char *folder, char *why, size_t cap, char *at);
+int mod_rules_read(uint32_t generation);   // 1 when they were read at this romfs_mods_generation, and since mod_state.c read the mods
+// mod_state_forget for owner, whose rules then start over as after a load: the values they hold would otherwise go back
+// into the save with the next event. How many entries went.
+int mod_rules_forget(const char *owner);
 // A value of an owner's rules now; 0 when not found (found tells). Any thread (host.value, runtime/mod_game.c).
 uint32_t mod_rules_value(const char *owner, const char *name, int *found);
+// What a mod's drawing reads of its rules (runtime/mod_draw.c). mod_rules_version moves whenever a value may have changed (one atomic
+// load), so who has seen it need not ask again. mod_rules_values copies all of an owner's values as they were at one moment, in the file's
+// order, with their names: how many, -1 while they are not yet the save's or it has no rules.
+typedef struct {
+    char name[MOD_RULES_VALUES][48];
+    uint32_t v[MOD_RULES_VALUES];
+} ModRulesValues;
+uint32_t mod_rules_version(void);
+int mod_rules_values(const char *owner, ModRulesValues *out);
+// A text of the owner's "texts" in the game's language, as a toast shows it (its {n} left as written). 0 when there is none.
+int mod_rules_text(const char *owner, const char *name, char *out, size_t cap);
 
 #ifdef __cplusplus
 }

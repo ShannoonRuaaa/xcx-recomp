@@ -24,9 +24,12 @@ extern "C" {
 #endif
 
 // ---- state, any thread
+int menu_left_stick(float *x, float *y);  // the left stick (up +y); 1 while it holds a D-pad direction, as it does for the whole menu
 int menu_is_open(void);
 void menu_toggle(void);                   // F1 / Esc on the keyboard, Minus+Plus on the pad
+void menu_escape(void);                   // Esc: closes the Feats screen when it is up, else menu_toggle
 int menu_keys_off(void);                  // 1 while the menu's keys (F1, Esc, F10, F2, F3, F5, F6, the screenshot's) do nothing: XCX_FAKE_PAD runs
+int menu_pad_last(void);                  // 1 when the caps show a pad's buttons, 0 the keyboard's keys (the present path)
 void menu_perf_cycle(void);               // F10: the performance overlay off, fps, full
 // F3, F5 and F6: the Cheats tab (again closes the menu; with cheats off, their switch on the Game tab), the next display
 // mode, the next presentation. They act at the next present, and not over a text entry, a prompt or a key being bound.
@@ -45,6 +48,7 @@ void menu_event_mouse_button(int button, int down);   // 0 left, 1 right, 2 midd
 void menu_event_wheel(float dx, float dy);
 void menu_event_focus(int focused);
 void menu_event_text(const char *utf8);   // typed text (SDL_EVENT_TEXT_INPUT)
+void menu_event_char16(unsigned c);       // one typed UTF-16 unit (Windows WM_CHAR)
 
 // ---- the text entry (swkbd_sdl.c), any thread: while one is up the overlay shows a text field over the game instead of
 // the menu, the events above go to it and menu_toggle does nothing. Someone must keep presenting meanwhile: for the

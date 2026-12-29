@@ -30,7 +30,8 @@ static uint64_t fake_now=1000;uint64_t kern_now_ns(void){return fake_now;} // th
 uint32_t mem_query(uint64_t p,RtMemoryInfo *i){i->base=p&~0xfffull;i->size=0x1000;i->perm=3;return 0;}
 extern uint64_t (*rt_native_ui_read64)(uint64_t);
 static int no_holder; // 1: the dialog holder word reads 0, so no busy window can open
-static uint64_t fake_guest_word(uint64_t a){return a==0x7001dfb000ull+0x608?0x7777:a==0x7001dc1410ull?(no_holder?0:0x1234):a==0x7001d54000ull+0xe40?0x5000:a==0x5000?0x9999:0;} // the dialog holder, and the message manager behind two pointers
+static uint64_t load_squad_now;uint64_t sim_online_load_squad(void){return load_squad_now;} // the squad screen the load's prompt opened (sim_online.c is not linked)
+static uint64_t fake_guest_word(uint64_t a){return a==0x7001d55a10ull?0x6000:a==0x6000?0x6100:a==0x7001dfb000ull+0x608?0x7777:a==0x7001dc1410ull?(no_holder?0:0x1234):a==0x7001d54000ull+0xe40?0x5000:a==0x5000?0x9999:0;} // the dialog holder, and the message manager behind two pointers
 static unsigned wakes;static void wake(void){wakes++;}
 // A fake guest heap holding the message table's spare rows (the adapter searches it instead of the address space).
 extern int (*rt_native_ui_next_region)(uint64_t,uint64_t *,uint64_t *);
@@ -91,10 +92,12 @@ void input_block(int on){if(on)blocks_on++;else blocks_off++;}
 // The prompt is the menu language's text for UI_NATIVE_JOIN_CODE_PROMPT: the fixture's menu language answers a non-ASCII text, to see it cross as UTF-16.
 static const char *menu_prompt="Join \xc3\xa9\xe5\x8a\xa0";static uint16_t entry_prompt[0x101];
 static const char *menu_label="In squad";const char *menu_text(UiTextId id){return id==UI_NATIVE_JOIN_CODE_PROMPT?menu_prompt:"";} // the label is the game's language (ui_text), not the menu's
-const char *ui_text(UiTextId id){return id==UI_NATIVE_IN_SQUAD_LABEL?menu_label:"";}
+static int kept_out;int online_kept_out(int mode){return kept_out&&mode==ONLINE_COOP;} // a mod that is not for co-op runs
+const char *ui_text(UiTextId id){return id==UI_NATIVE_IN_SQUAD_LABEL?menu_label:id==UI_COOP_KEPT_OUT?"Not with this mod.":id==UI_COOP_KEPT_OUT_TOAST?"Not now.":"";}
 size_t swkbd_utf8_to_utf16(const char *s,uint16_t *out,size_t cap){size_t k=0;for(const unsigned char *p=(const unsigned char *)s;*p&&k<cap;){if(*p<0x80){out[k++]=*p++;}else if(*p<0xe0){out[k++]=(uint16_t)(((p[0]&0x1f)<<6)|(p[1]&0x3f));p+=2;}else{out[k++]=(uint16_t)(((p[0]&0x0f)<<12)|((p[1]&0x3f)<<6)|(p[2]&0x3f));p+=3;}}return k;}
 int text_entry_run(const SwkbdRequest *req,uint16_t *out,size_t cap,size_t *n){memcpy(entry_prompt,req->prompt,sizeof entry_prompt);entry_max=req->max_len;entry_min=req->min_len;entry_game_presents=req->game_presents;size_t len=strlen(entry_text),k=len<cap?len:cap;for(size_t i=0;i<k;++i)out[i]=(uint8_t)entry_text[i];*n=k;return entry_confirmed;}
 static int player_answers(int confirmed,const char *text){if(!entry_fn)return 0;entry_confirmed=confirmed;entry_text=text;void (*f)(void *)=entry_fn;void *a=entry_arg;entry_fn=NULL;f(a);return 1;}
+static uint16_t start_row;static unsigned start_calls;
 static uint32_t pad;static unsigned pad_reads,animations,answer_polls,answer_consumed,reroutes,unselects;static uint64_t animated_component;static int32_t dialog_answer;
 uint64_t rt_call(Cpu *c,uint64_t fn,int n,...){
  (void)c;(void)n;
@@ -116,6 +119,9 @@ uint64_t rt_call(Cpu *c,uint64_t fn,int n,...){
  if(fn==0x7000000000ull+0x9262cc){va_list ap;va_start(ap,n);(void)va_arg(ap,uint64_t);snprintf(variant_text,sizeof variant_text,"%s",(const char *)(uintptr_t)va_arg(ap,uint64_t));va_end(ap);return 0;}
  if(fn==0x7000000000ull+0x55f16c){va_list ap;va_start(ap,n);(void)va_arg(ap,uint64_t);pane_name=va_arg(ap,uint64_t);va_end(ap);return 0x4242;}
  if(fn==0x7000000000ull+0x915110)return 0x4242;
+ if(fn==0x7000000000ull+0x342d24){va_list ap;va_start(ap,n);assert(va_arg(ap,uint64_t)==0x6100);va_end(ap);return 0x7100;} // the main message table, from the manager behind 0x7001d55a10
+ if(fn==0x7000000000ull+0x917160){va_list ap;va_start(ap,n);(void)va_arg(ap,uint64_t);const uint8_t *m=(const uint8_t *)(uintptr_t)va_arg(ap,uint64_t);va_end(ap); // the Start button's text: {table, row}
+  assert(pane_name==0x7000000000ull+0x17b9feb);uint64_t t;memcpy(&t,m,8);assert(t==0x7100);memcpy(&start_row,m+8,2);start_calls++;return 0;}
  if(fn==0x7000000000ull+0x9172a0){ // the countdown pane or the timer label's
   if(pane_name==0x7000000000ull+0x1784196){snprintf(status_text,sizeof status_text,"%s",variant_text);status_calls++;}
   else{assert(pane_name==0x7000000000ull+0x17ca38f);snprintf(label_text,sizeof label_text,"%s",variant_text);label_calls++;}
@@ -488,6 +494,8 @@ int main(void){
   // Open: the three hooks answer from their call site. The status text goes to the pane (when the add-on has one); the close hook runs the add-on's handlers.
   assert(hook(7,B+0x715c84,0,0,&r)&&r==1&&!hook(7,B+0x715c88,0,0,&r)&&!hook(8,B+0x715ca8,0,0,&r)&&!hook(9,B+0x715d7c,0,0,&r));
   { unsigned calls=status_calls;assert(hook(8,B+0x715ca4,(uint64_t)view_page,0,&r)&&status_calls==calls);
+    assert(start_calls==1&&start_row==0x1325); // opened in the field: the first timer call puts Return to Game on Start
+    assert(hook(8,B+0x715ca4,(uint64_t)view_page,0,&r)&&start_calls==1); // once per open
     assert(online_addon_details_status("2 / 4")&&hook(8,B+0x715ca4,(uint64_t)view_page,0,&r)&&status_calls==calls+1&&!strcmp(status_text,"2 / 4"));
     assert(!online_addon_details_status("")&&!online_addon_details_status("123456789")&&mod_native_ui_details_status("alpha","3 / 4")&&!mod_native_ui_details_status("beta","1 / 4")); }
   assert(input(2,4,B+0x716338)&&input(2,0,B+0x716338)); // the squad screen takes no input while the details screen is on top (swallowed)
@@ -598,6 +606,18 @@ int main(void){
     assert(rt_native_ui_test_card_call(MOD_NATIVE_PLAY_PRIVATE,NULL,mod_native_ui_begin(),0)==1);mod_native_ui_details(&nd);assert(nd.mode==ONLINE_ADDON_MODE_JOINED&&!nd.passcode[0]);
     assert(rt_native_ui_test_card_call(MOD_NATIVE_PLAY_PRIVATE,NULL,mod_native_ui_begin(),1)==1);mod_native_ui_details(&nd);assert(nd.mode==ONLINE_ADDON_MODE_IN_SQUAD&&!strcmp(nd.passcode,"31337")); // the decision: that session
     fake_ret[3]=2;ext_on_now=0; }
+  // While a mod that is not for co-op runs, no card reaches the add-on: Create and Join end as a failure with the reason and ask no passcode,
+  // Play with Friends shows it as the toast. A join for a session already up still shows that session.
+  { extern int rt_native_ui_test_card_call(unsigned,const char *,unsigned,int);unsigned calls=fake_calls[1]+fake_calls[2]+fake_calls[3],asked=spawns;char why[80];
+    kept_out=1;
+    for(int card=2;card<4;++card){
+     unsigned wait=mod_native_ui_begin();assert(rt_native_ui_test_card_call((unsigned)card,"ABC",wait,0)==2&&mod_native_ui_result()==MOD_NATIVE_FAILED);
+     mod_native_ui_message(why,sizeof why);assert(!strcmp(why,"Not with this mod."));mod_native_ui_end(); }
+    assert(confirm_option_fake(0xb)&&view_state()!=0&&state_hook(B+0x71631c)&&view_state()==0x17);ST8((uint64_t)view_page+0x94,0);
+    ST8((uint64_t)view_page+0x94,0xe);dialog_answer=1;assert(state_hook(B+0x71631c)&&spawns==asked&&view_state()==0xf&&state_hook(B+0x71631c)&&view_state()==0x17);ST8((uint64_t)view_page+0x94,0);
+    assert(rt_native_ui_test_card_call(MOD_NATIVE_PLAY_WITH_FRIENDS,NULL,0,0)==1);
+    assert(fake_calls[1]+fake_calls[2]+fake_calls[3]==calls);
+    kept_out=0; }
   // A long passcode does not fit the field: the field shows the add-on's short text (or nothing) and the whole code is on the clipboard.
   { const char *code="ABCDEFGH-12345";d=(OnlineAddonDetails){.passcode=code,.mode=ONLINE_ADDON_MODE_DEFAULT,.field="ABC-12"};unsigned clips=clip_calls;
     assert(confirm_option_fake(0xb)&&online_addon_report_details(OPEN_WAIT,&d)&&state_hook(B+0x71631c)&&!strcmp(open_text,"ABC-12")&&clip_calls==clips+1&&!strcmp(clip,code));hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0);
@@ -610,6 +630,10 @@ int main(void){
   // The timer label is a row of the message table: written while the screen is open, put back when it closes.
   { d=(OnlineAddonDetails){.passcode="1234",.mode=ONLINE_ADDON_MODE_DEFAULT,.label="Players:"};assert(confirm_option_fake(0xb)&&online_addon_report_details(OPEN_WAIT,&d)&&state_hook(B+0x71631c)&&row_says(MESSAGE_LABEL_ROW,"Players:"));
     Cpu c={0};ST32((uint64_t)close_page+0x70,1);c.x[19]=(uint64_t)close_page;c.x[30]=B+0x715d78;rt_native_ui_hook(9,&c);assert(row_says(MESSAGE_LABEL_ROW,NULL));hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0); }
+  // The squad screen the load's online prompt opened keeps the game's Start Game: no text call on Start.
+  { d=(OnlineAddonDetails){.passcode="1234",.mode=ONLINE_ADDON_MODE_DEFAULT};load_squad_now=(uint64_t)view_page;unsigned starts=start_calls;
+    assert(confirm_option_fake(0xb)&&online_addon_report_details(OPEN_WAIT,&d)&&state_hook(B+0x71631c)&&hook(8,B+0x715ca4,(uint64_t)view_page,0,&r)&&start_calls==starts);
+    load_squad_now=0;Cpu c={0};ST32((uint64_t)close_page+0x70,1);c.x[19]=(uint64_t)close_page;c.x[30]=B+0x715d78;rt_native_ui_hook(9,&c);hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0); }
   // The in-squad screen with no label and no status from the add-on: the menu's short label in the timer's label row and an empty countdown, put back when
   // it closes. A label or status of the add-on's own wins. Other modes keep the screen's own. A menu text longer than the row is not written.
   { Cpu c={0};ST32((uint64_t)close_page+0x70,1);c.x[19]=(uint64_t)close_page;c.x[30]=B+0x715d78;unsigned calls;

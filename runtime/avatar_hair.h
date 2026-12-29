@@ -46,13 +46,14 @@ void avatar_hair_tick(uint64_t ui);
 // bone = the skin bone's number): while the creator is up, a bone of a hair cut for the other gender gets the wearer's bind,
 // scaled and shifted to the head, and a bone of a hair with values of the player's (runtime/creator_fit.h) gets those; outside
 // it, a bone of the hair of the player's own avatar, while the hairstyle the player's record wears is the other gender's or
-// has such values.
+// has such values, and of any other avatar in the scene that wears a hairstyle of the other gender, known by the model files
+// of its parts, which gets the wearer's bind without the player's values.
 void avatar_hair_pose(uint64_t wrap, uint64_t chr);
 // A bone of the player's head goes to runtime/avatar_beard_fit.c while a mustache or beard on it has values.
 void avatar_hair_ibind(__uint128_t m[4], uint64_t skin, uint64_t elem, uint32_t bone);
 // Whether that hook has anything to do: the site runs for every bone of every skinned model, so it asks here, inline, and
-// neither calls the hook nor takes the matrix out of its registers while no hairstyle that needs a fit, the other gender's or
-// one with values of the player's, is worn or shown, and no facial hair with such values. Two loads, so what is not in the
+// neither calls the hook nor takes the matrix out of its registers while no hairstyle that needs a fit, the other gender's on
+// any avatar or one with values of the player's, is worn or shown, and no facial hair with such values. Two loads, so what is not in the
 // creator's word has a bit in avatar_hair_needs.
 extern uint64_t avatar_hair_fit_word;    // the creator's hairstyle on show (runtime/avatar_hair.c)
 #define AVATAR_HAIR_FIT_CROSS (1u << 16)  // in it: a hairstyle of the other gender was on show for this face
@@ -60,6 +61,7 @@ extern uint64_t avatar_hair_fit_word;    // the creator's hairstyle on show (run
 extern uint32_t avatar_hair_needs;       // atomic, AVATAR_HAIR_NEED_* bits
 #define AVATAR_HAIR_NEED_FIELD 1u    // the hairstyle of the player's record needs a fit
 #define AVATAR_HAIR_NEED_FACIAL 2u   // a mustache or beard on show has values of the player's (avatar_beard_fit_heads is not 0)
+#define AVATAR_HAIR_NEED_OTHERS 4u   // another avatar around wears a hairstyle of the other gender
 static inline void avatar_hair_need(uint32_t bit, int on) {
     if (on) __atomic_fetch_or(&avatar_hair_needs, bit, __ATOMIC_RELEASE);
     else __atomic_fetch_and(&avatar_hair_needs, ~bit, __ATOMIC_RELEASE);
@@ -71,11 +73,13 @@ static inline int avatar_hair_binds(void) {
 // The model controller's facial-hair loop (main+0x32c8a4, the game's thread; runtime/avatar_beard.c passes it on): while
 // the hairstyle of the player's record is the other gender's or has values of the player's, an avatar controller that may be
 // the record's wearer is asked about (runtime/player_model.c) and kept when it is the player's model or a copy of it, for
-// avatar_hair_ibind.
+// avatar_hair_ibind. Every avatar's controller is listed for avatar_hair_present, whatever the record wears.
 void avatar_hair_field_ctl(uint64_t ctl);
-// Each present (runtime/boot.c rt_frame_presented): while a copy is kept, asks again about it every 30 ticks, and a yes makes
-// it the player's model; and after a change of the player's values, asks about the models already built. Two loads while no
-// copy is kept and nothing changed. With XCX_HAIR_TRACE it also logs the counts.
+// Each present (runtime/boot.c rt_frame_presented): while a copy is kept, asks again about it, less and less often: a yes makes
+// it the player's model, a no lets it go; after a change of the player's values, asks about the models already built; and reads the listed
+// avatars' parts, at once and then less and less often, or every 30 ticks for one in a hairstyle of the other gender, and
+// hands their hair skins to avatar_hair_ibind. Three loads while no copy is kept, nothing changed and no avatar is listed.
+// With XCX_HAIR_TRACE it also logs the counts.
 void avatar_hair_present(void);
 
 // 1 when the creator that is up opened with AVATAR_HAIR_FEATURE on. The creator's own thread.

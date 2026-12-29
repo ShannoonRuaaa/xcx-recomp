@@ -179,9 +179,11 @@ def main(argv=None):
         return update.main(args, layout, dest)
     given = args.game or args.verify
     if args.play and not given and plays.playable(dest, layout.release):
+        statefile.note_setup(dest, plays.setup_place(layout))
         return plays.run(dest, game_args)
     result, _ = build(args, layout, dest)
     if result == 'ok' and args.play:
+        statefile.note_setup(dest, plays.setup_place(layout))
         return plays.run(dest, game_args)
     return EXIT[result]
 
@@ -228,6 +230,8 @@ def build(args, layout, dest, also=None, env=None):
             return 'cancelled', rep
     ctx = Context(layout, dest, temp, rep, args, state=state, verify=args.verify)
     ctx.state['paths'] = paths   # saved with the first finished step
+    if plays.setup_place(layout):
+        ctx.state['setup'] = str(plays.setup_place(layout))
     steps = all_steps()
     rep.emit('start', release=layout.release, mode=ctx.mode, dev=layout.dev, dest=str(dest), log=str(log),
              steps=[s.id for s in steps])

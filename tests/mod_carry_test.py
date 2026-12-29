@@ -1,7 +1,7 @@
 """The one-time copy of our features' old xcx.ini settings to their mods (runtime/mod_carry.h, docs/mod-folders.md).
 
-runtime/mod_carry.c through tests/mod_carry_check.c, with the real xcx.ini reader, settings pages and settings files, and a
-second mod in the list (a switch without choices, on a real setting): every row with every value, a missing line, an unknown value, the environment, a start cut short, a folder deleted and put back, a mod that
+runtime/mod_carry.c through tests/mod_carry_check.c, with the real xcx.ini reader, settings pages and settings files: every row
+with every value, a missing line, an unknown value, the environment, a start cut short, a folder deleted and put back, a mod that
 is on already, a settings file that is there, only some folders there, a feature that is not moved yet.
 
     python tests/mod_carry_test.py -v      (needs clang: MSYS2 UCRT64, or XCX_CLANG=<path to clang>)
@@ -32,7 +32,7 @@ def page(mod, field, options, default):
 
 
 PAGES = {'target-lines': page('target-lines', 'arcs', ['on_you', 'enemies', 'all'], 'all')}
-MODS = ['target-lines', 'second-mod']
+MODS = ['target-lines', 'battle-spoils']
 
 
 @unittest.skipUnless(clang(), 'needs clang (MSYS2 UCRT64, or XCX_CLANG)')
@@ -42,16 +42,13 @@ class Carry(unittest.TestCase):
         cls.build = tempfile.TemporaryDirectory()
         d, rt = Path(cls.build.name), ROOT / 'runtime'
         subprocess.run([sys.executable, str(ROOT / 'tools/cfg_rows.py'), str(d)], check=True, capture_output=True)
-        rows, end = (rt / 'mod_carry_rows.c').read_text(encoding='utf-8'), '    {NULL, NULL, NULL, NULL},'
-        assert rows.count(end) == 1
-        (d / 'rows.c').write_text(rows.replace(end, '    {"second-mod", "XCX_BATTLE_SPOILS", "streamlined", NULL},\n' + end), encoding='utf-8')
         cls.exe = d / ('carry.exe' if os.name == 'nt' else 'carry')
         libs = ['-lwinmm', '-lbcrypt'] if os.name == 'nt' else ['-lpthread', '-lm', '-ldl']
         plat = 'win32' if os.name == 'nt' else 'linux'
         subprocess.run([clang(), '-O1', '-std=gnu17', '-w', '-Werror=implicit-function-declaration', f'-I{d}', f'-I{rt}',
                         f'-I{rt / "platform"}', str(ROOT / 'tests/mod_carry_check.c'),
-                        *[str(rt / f) for f in ('cfg.c', 'mod_page.c', 'mod_settings.c', f'platform/{plat}.c',
-                                                'platform/common.c')], str(d / 'rows.c'), *libs, '-o', str(cls.exe)], check=True)
+                        *[str(rt / f) for f in ('cfg.c', 'mod_page.c', 'mod_settings.c', 'mod_carry_rows.c', f'platform/{plat}.c',
+                                                'platform/common.c')], *libs, '-o', str(cls.exe)], check=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -107,8 +104,8 @@ class Carry(unittest.TestCase):
             ('target-lines', 'target_lines = on_you', True, arcs('on_you')),
             ('target-lines', 'target_lines = enemies', True, arcs('enemies')),
             ('target-lines', 'target_lines = all', True, arcs('all')),
-            ('second-mod', 'battle_spoils = original', False, None),
-            ('second-mod', 'battle_spoils = streamlined', True, None),
+            ('battle-spoils', 'battle_spoils = original', False, None),
+            ('battle-spoils', 'battle_spoils = streamlined', True, None),
         ]
         for mod, ini, on, choices in cases:
             # an "off" the player wrote stays off whatever the mod's default is, and an "on" stays on
@@ -127,10 +124,10 @@ class Carry(unittest.TestCase):
             for default in ('off', 'on'):
                 with self.subTest(ini=ini, default=default):
                     self.fresh()
-                    self.folder('second-mod', default)
+                    self.folder('battle-spoils', default)
                     self.start(ini)
-                    self.assertEqual(self.on(), ['second-mod'] if default == 'on' else [])
-                    self.assertEqual(self.lines('carried.txt'), ['second-mod'])
+                    self.assertEqual(self.on(), ['battle-spoils'] if default == 'on' else [])
+                    self.assertEqual(self.lines('carried.txt'), ['battle-spoils'])
 
     def test_the_names_are_the_real_pages(self):
         """The choices go to fields and options our folders' own pages have (tools/data/builtin-mods)."""
@@ -146,7 +143,7 @@ class Carry(unittest.TestCase):
         """Every row whose folder is in tools/data/builtin-mods, on a copy of that folder: on with each value, and the choice kept."""
         rows = re.findall(r'^    \{"([^"]+)", "XCX_(\w+)", (?:"([^"]+)"|NULL), (?:"([^"]+)"|NULL)\},', (ROOT / 'runtime/mod_carry_rows.c').read_text(encoding='utf-8'), re.M)
         shipped = [r for r in rows if (ROOT / 'tools/data/builtin-mods' / r[0] / 'mod.json').is_file()]
-        self.assertIn('target-lines', [r[0] for r in shipped])
+        self.assertEqual({r[0] for r in rows}, {r[0] for r in shipped})
         for mod, key, words, field in shipped:
             for word in words.split('|') if words else []:
                 with self.subTest(mod=mod, word=word):
@@ -170,7 +167,7 @@ class Carry(unittest.TestCase):
         self.assertIsNone(self.choices('target-lines'))
 
     def test_environment_is_never_copied(self):
-        for m in ('second-mod', 'target-lines'):
+        for m in ('battle-spoils', 'target-lines'):
             self.folder(m)
         # --set puts its value into the environment too (cfg.c, cmdline_set)
         self.start('target_lines = on_you', XCX_BATTLE_SPOILS='streamlined', XCX_TARGET_LINES='all')
@@ -274,21 +271,21 @@ class Carry(unittest.TestCase):
         self.assertEqual((self.on(), self.choices('target-lines')), (['target-lines'], ['version=1', 'arcs=e:enemies']))
 
     def test_deleted_and_put_back(self):
-        self.folder('second-mod')
+        self.folder('battle-spoils')
         self.start('battle_spoils = streamlined')
         (self.mods / 'romfs-enabled.txt').write_text('', encoding='utf-8')   # the player turned it off
-        shutil.rmtree(self.mods / 'second-mod')
+        shutil.rmtree(self.mods / 'battle-spoils')
         self.start('battle_spoils = streamlined')
-        self.folder('second-mod')
+        self.folder('battle-spoils')
         self.assertEqual(self.start('battle_spoils = streamlined'), ['copied 0'])
         self.assertEqual(self.on(), [])
 
     def test_already_on(self):
-        self.folder('second-mod')
-        (self.mods / 'romfs-enabled.txt').write_text('second-mod\nother\n', encoding='utf-8')
+        self.folder('battle-spoils')
+        (self.mods / 'romfs-enabled.txt').write_text('battle-spoils\nother\n', encoding='utf-8')
         self.start('battle_spoils = original')
-        self.assertEqual(self.on(), ['second-mod', 'other'])   # never turned off, never moved
-        self.assertEqual(self.lines('carried.txt'), ['second-mod'])
+        self.assertEqual(self.on(), ['battle-spoils', 'other'])   # never turned off, never moved
+        self.assertEqual(self.lines('carried.txt'), ['battle-spoils'])
 
     def test_settings_file_wins(self):
         self.folder('target-lines')
@@ -303,30 +300,30 @@ class Carry(unittest.TestCase):
         self.assertEqual(self.start(ini), ['copied 0'])   # none: not even the record is made
         self.assertEqual(list(self.mods.iterdir()), [])
         self.folder('target-lines')
-        (self.mods / 'second-mod').mkdir()   # a folder without its mod.json is not there yet
+        (self.mods / 'battle-spoils').mkdir()   # a folder without its mod.json is not there yet
         self.assertEqual(self.start(ini)[-1], 'copied 1')
         self.assertEqual((self.on(), self.lines('carried.txt')), (['target-lines'], ['target-lines']))
-        (self.mods / 'second-mod').rmdir()
-        self.folder('second-mod')
+        (self.mods / 'battle-spoils').rmdir()
+        self.folder('battle-spoils')
         self.assertEqual(self.start(ini)[-1], 'copied 1')
         self.assertEqual(self.on(), MODS)
         self.assertEqual(self.lines('carried.txt'), MODS)
 
     def test_not_moved_yet(self):
-        self.folder('second-mod', 'on')
+        self.folder('battle-spoils', 'on')
         self.folder('target-lines')
-        self.start('battle_spoils = streamlined\ntarget_lines = all', CARRY_WAITS='second-mod')
+        self.start('battle_spoils = streamlined\ntarget_lines = all', CARRY_WAITS='battle-spoils')
         self.assertEqual((self.on(), self.lines('carried.txt')), (['target-lines'], ['target-lines']))
         self.start('battle_spoils = streamlined\ntarget_lines = all')   # the build that moves it
-        self.assertEqual(self.on(), ['target-lines', 'second-mod'])
+        self.assertEqual(self.on(), ['target-lines', 'battle-spoils'])
 
     def test_record_only_grows(self):
         (self.mods / 'carried.txt').write_bytes(b'# mine\r\nold-mod\r\ntarget-lines')   # edited by hand, no line end
         self.folder('target-lines')
-        self.folder('second-mod')
+        self.folder('battle-spoils')
         self.start('target_lines = all\nbattle_spoils = streamlined')
-        self.assertEqual(self.on(), ['second-mod'])
-        self.assertEqual(self.lines('carried.txt'), ['old-mod', 'target-lines', 'second-mod'])
+        self.assertEqual(self.on(), ['battle-spoils'])
+        self.assertEqual(self.lines('carried.txt'), ['old-mod', 'target-lines', 'battle-spoils'])
         self.assertFalse((self.mods / 'builtin-mods.txt').exists())
 
 

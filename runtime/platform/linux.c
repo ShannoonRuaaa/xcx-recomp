@@ -1168,43 +1168,60 @@ static int env_named(const char *e, const char *name) {
     return !strncmp(e, name, n) && e[n] == '=';
 }
 
-int plat_start_copy(const char *const *set, const char *const *drop) {
+// plat_restart: armed, the next plat_exit(0) replaces this process with a fresh start of the program (restart_exec).
+static volatile int32_t restart_armed;
+static const char *const *restart_drop;
+
+int plat_restart(const char *const *set, const char *const *drop) {
+    (void)set;   // the same process id: nothing to wait for
+    restart_drop = drop;
+    __atomic_store_n(&restart_armed, 1, __ATOMIC_SEQ_CST);
+    return 3;
+}
+
+// The end of plat_exit(0) after plat_restart: the program again in this process (execve keeps the process id, so the
+// launcher, Steam's reaper and the test network go on seeing the same game), with the same arguments and this
+// environment less restart_drop. Every descriptor past stderr is marked close-on-exec first, whether or not it was
+// opened with O_CLOEXEC: a lock file still held would make the new start see another game, and the window system's and
+// the GPU's connections belong to the old start. Marked, not closed: the old start's other threads (the Vulkan submit
+// thread among them) still run until execve ends them, and closing the GPU's descriptor under them loses the device and
+// ends the program in the crash handler before execve is reached. Returns only when execve failed.
+static void restart_exec(void) {
     static char args[16384];
     char *argv[256];
     int argc = 0;
-    FILE *f = fopen("/proc/self/cmdline", "rbe");
-    size_t n = f ? fread(args, 1, sizeof args - 1, f) : 0;
-    if (f) fclose(f);
+    int fd = open("/proc/self/cmdline", O_RDONLY | O_CLOEXEC);
+    ssize_t n = fd >= 0 ? read(fd, args, sizeof args - 1) : -1;
+    if (fd >= 0) close(fd);
+    if (n <= 0) return;
     args[n] = 0;
-    for (size_t i = 0; i < n && argc < 255; i += strlen(args + i) + 1) argv[argc++] = args + i;
+    for (ssize_t i = 0; i < n && argc < 255; i += (ssize_t)strlen(args + i) + 1) argv[argc++] = args + i;
     argv[argc] = NULL;
-    if (!argc) return 0;
-    // the copy's environment: this process's, less drop and set's names, plus set; this process's own isn't touched
     size_t count = 0;
-    for (const char *const *s = set; s && *s; s++) count++;
     for (char **e = environ; e && *e; e++) count++;
-    char **envp = malloc((count + 2) * sizeof *envp);
-    if (!envp) return 0;
+    char **envp = malloc((count + 1) * sizeof *envp);
+    if (!envp) return;
     size_t k = 0;
     for (char **e = environ; e && *e; e++) {
         int skip = 0;
-        for (const char *const *s = set; s && *s && !skip; s++) skip = env_named(*e, *s);
-        for (const char *const *d = drop; d && *d && !skip; d++) skip = env_named(*e, *d);
+        for (const char *const *d = restart_drop; d && *d && !skip; d++) skip = env_named(*e, *d);
         if (!skip) envp[k++] = *e;
     }
-    for (const char *const *s = set; s && *s; s++) envp[k++] = (char *)*s;
     envp[k] = NULL;
-    // no descriptor of this process goes to the copy, whether or not it was opened with O_CLOEXEC
-    posix_spawn_file_actions_t fa;
-    int have_fa = posix_spawn_file_actions_init(&fa) == 0;
-#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 34))
-    if (have_fa) posix_spawn_file_actions_addclosefrom_np(&fa, 3);
+#ifdef SYS_close_range
+    if (syscall(SYS_close_range, 3u, ~0u, 4u /* CLOSE_RANGE_CLOEXEC, Linux 5.11 */) != 0)
 #endif
-    pid_t pid;
-    int ok = posix_spawn(&pid, "/proc/self/exe", have_fa ? &fa : NULL, NULL, argv, envp) == 0;
-    if (have_fa) posix_spawn_file_actions_destroy(&fa);
+    {
+        struct rlimit rl;
+        long top = getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur < 1048576 ? (long)rl.rlim_cur : 65536;
+        for (long f = 3; f < top; f++) {
+            int fl = fcntl((int)f, F_GETFD);
+            if (fl >= 0 && !(fl & FD_CLOEXEC)) fcntl((int)f, F_SETFD, fl | FD_CLOEXEC);
+        }
+    }
+    execve("/proc/self/exe", argv, envp);
+    fprintf(stderr, "restart: starting the game again failed (%s)\n", strerror(errno));
     free(envp);
-    return ok;
 }
 
 // Ended: no /proc entry, or a zombie its parent hasn't reaped yet (the launcher may not wait for it).
@@ -1657,6 +1674,7 @@ void plat_exit(int code) {
     plat_exit_hook_run();   // after the mods' shutdown: a hang in it that the player ends still counts
     fflush(stdout);
     fflush(stderr);
+    if (!code && __atomic_load_n(&restart_armed, __ATOMIC_SEQ_CST)) restart_exec();   // returns only when that failed
     _exit(code);
 }
 

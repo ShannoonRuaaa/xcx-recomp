@@ -7,6 +7,7 @@
   ],
   "scope": "all",
   "coop": "local",
+  "saves_need": {"which": "none"},
   "applies": "live",
   "card": {
     "author": "TechnoOerba",
@@ -42,9 +43,11 @@
           "可显示全部弧线、仅敌人的，或仅指向你的",
           "指向敌人的每条弧线，终点都落在该战斗者瞄准的部位",
           "位于游戏界面之下，过场动画中隐藏"
-        ]
+        ],
+        "perf_deck": "对帧率没有明显影响（每帧约 0.11 毫秒）"
       }
-    }
+    },
+    "perf_deck": "No noticeable effect on the frame rate (about 0.11 ms a frame)"
   },
   "settings": {
     "version": 2,

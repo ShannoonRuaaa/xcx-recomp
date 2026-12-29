@@ -24,6 +24,7 @@
 #include "fs.h"
 #include "gfx.h"
 #include "gfx_wsys.h"
+#include "mod_catalog_source.h"   // cat_at_quit
 #include "nvn_api.h"
 #include "ui/menu.h"
 #include "screenshot.h"
@@ -81,6 +82,7 @@ void gfx_window_closed(void) {
     creator_fit_flush();    // nor the player's own hairstyle values
     vk_pipeline_save();
     prof_write();   // plat_exit runs no atexit handlers
+    cat_at_quit();  // a mod switched just now is not NEW at the next start
     upg_at_quit();  // an update made ready in the game: Setup's update mode starts now and waits for this process
     plat_exit(0);
 }

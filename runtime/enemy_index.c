@@ -13,6 +13,11 @@
 //
 // Materials have no column: they ask for the row's highest number, so they come with the last of the other fields.
 //
+// The mod's options "enemies" and "tyrants" (Classic: Enemy Index feeds them from its settings page) pick the defeats an
+// ordinary enemy and a Tyrant take. The choice that is the original's leaves the numbers to the game's table, so a mod that
+// changes the table still counts; the others have numbers of their own. Bosses and the other special entries always go by
+// the table, one defeat: most of them can't be fought again, so a higher number would leave them unfinished for good.
+//
 // Cost: nothing until an entry is picked in the Enemy Index; then a look at the mods for each of the two pages, and with
 // the feature on up to about 90 calls into the game (table reads and text), once per pick.
 #include "enemy_index.h"
@@ -40,19 +45,24 @@
 
 enum { ROW_ENEMY = 1, ROW_TYRANT = 2, ROW_BOSS = 3 };
 
-// A field: its page and column, the node that gets "???" and the nodes of a range ("1 - 10") that are emptied.
-typedef struct { int page; const char *column, *unknown, *empty[2]; } Field;
-#define STAT(column, row) {2, column, "mc_PramRow" row "/rect_TextParam01b", \
-                           {"mc_PramRow" row "/rect_TextParam01a", "mc_PramRow" row "/rect_TextParam01Hyphen"}}
-#define RESIST(row) {2, "oResist", "mc_ElementRow" row "/mc_Row/rect_TextValue", {NULL, NULL}}
+// What the options pick, by the order of the settings page's choices: the defeats of a field's step 1, 2 and 3.
+static const uint8_t choices[][3] = {{1, 1, 1}, {1, 2, 3}, {1, 3, 10}};
+enum { CHOICE_ENEMY = 1, CHOICE_TYRANT = 0 };   // the original's own: the game's table says the same
+
+// A field: its page, its step in choices (0: only the table's number) and column, the node that gets "???" and the nodes
+// of a range ("1 - 10") that are emptied.
+typedef struct { int page, step; const char *column, *unknown, *empty[2]; } Field;
+#define STAT(column, row, step) {2, step, column, "mc_PramRow" row "/rect_TextParam01b", \
+                                 {"mc_PramRow" row "/rect_TextParam01a", "mc_PramRow" row "/rect_TextParam01Hyphen"}}
+#define RESIST(row) {2, 2, "oResist", "mc_ElementRow" row "/mc_Row/rect_TextValue", {NULL, NULL}}
 static const Field fields[] = {
-    {1, "oLv", "rect_TextParamLv01", {"rect_TextParamLv02", "rect_TextParamLvHyphen"}},   // as for an unmet entry
-    {1, "oPlace", "rect_TextParamLocation", {NULL, NULL}},
-    {1, "oTime", "rect_TextParamTime02", {"rect_TextParamTime01", "rect_TextParamTimeHyphen"}},
-    {1, "oWeather", "rect_TextParamWeather", {NULL, NULL}},
-    {1, "oExp", "rect_TextParamExp02", {"rect_TextParamExp01", "rect_TextParamExpHyphen"}},
-    STAT("oKMei", "01"), STAT("oKakuto", "02"), STAT("oSMei", "03"), STAT("oSyageki", "04"),
-    STAT("oHp", "05"), STAT("oSen", "06"), STAT("oEva", "07"),
+    {1, 0, "oLv", "rect_TextParamLv01", {"rect_TextParamLv02", "rect_TextParamLvHyphen"}},   // as for an unmet entry
+    {1, 0, "oPlace", "rect_TextParamLocation", {NULL, NULL}},
+    {1, 3, "oTime", "rect_TextParamTime02", {"rect_TextParamTime01", "rect_TextParamTimeHyphen"}},
+    {1, 3, "oWeather", "rect_TextParamWeather", {NULL, NULL}},
+    {1, 1, "oExp", "rect_TextParamExp02", {"rect_TextParamExp01", "rect_TextParamExpHyphen"}},
+    STAT("oKMei", "01", 2), STAT("oKakuto", "02", 2), STAT("oSMei", "03", 2), STAT("oSyageki", "04", 2),
+    STAT("oHp", "05", 1), STAT("oSen", "06", 2), STAT("oEva", "07", 2),
     RESIST("01"), RESIST("02"), RESIST("03"), RESIST("04"), RESIST("05"), RESIST("06"),
 };
 
@@ -77,6 +87,20 @@ static uint32_t cell(Cpu *c, uint64_t sp, uint64_t table, const char *column, ui
     return (uint32_t)inside(c, sp, F_CELL, table, column, row) & 0xff;
 }
 
+// The numbers the mod's option key picks, or NULL for the table's: no such option, one out of range, or the original's choice.
+static const uint8_t *chosen(const char *key, int original) {
+    double v = 0;
+    if (mod_state_option(ENEMY_INDEX_FEATURE, key, &v, 1) != 1) return NULL;
+    for (int i = 0; i < (int)(sizeof choices / sizeof *choices); i++)
+        if (v == i) return i == original ? NULL : choices[i];
+    return NULL;
+}
+
+// The defeats a field asks for.
+static uint32_t asks(Cpu *c, uint64_t sp, uint64_t stages, const Field *f, uint32_t row, const uint8_t *own) {
+    return own && f->step ? own[f->step - 1] : cell(c, sp, stages, f->column, row);
+}
+
 static uint32_t defeats_of(uint32_t entry) {
     uint64_t data = LD64(ENEMY_INDEX_GAME_DATA);
     return data && entry <= RECORD_LAST ? LD32(data + RECORDS + entry * RECORD_SIZE + RECORD_DEFEATS) : 0;
@@ -90,13 +114,17 @@ void enemy_index_page(Cpu *c, uint64_t sp, int page, uint64_t layout, uint64_t p
     if (!enemies || !stages) return;
     enemy &= 0xffff;
     uint32_t defeats = defeats_of(entry & 0xffff), row = ROW_ENEMY, last = 0;
+    const int special = cell(c, sp, enemies, "Flag(mBoss)", enemy) || cell(c, sp, enemies, "Flag(enBook)", enemy);
     if (cell(c, sp, enemies, "Flag(Named)", enemy)) row = ROW_TYRANT;
-    else if (cell(c, sp, enemies, "Flag(mBoss)", enemy) || cell(c, sp, enemies, "Flag(enBook)", enemy)) row = ROW_BOSS;
+    else if (special) row = ROW_BOSS;
+    // one Tyrant is a special entry too, met only in a mission: it keeps the table's number
+    const uint8_t *own = !on || special ? NULL
+                       : row == ROW_TYRANT ? chosen("tyrants", CHOICE_TYRANT) : chosen("enemies", CHOICE_ENEMY);
 
     const uint64_t empty = (uint64_t)(uintptr_t)"", unknown = pane + PANE_UNKNOWN;
     for (size_t i = 0; on && i < sizeof fields / sizeof *fields; i++) {
         const Field *f = &fields[i];
-        if (f->page != page || cell(c, sp, stages, f->column, row) <= defeats) continue;
+        if (f->page != page || asks(c, sp, stages, f, row, own) <= defeats) continue;
         for (int k = 0; k < 2; k++)
             if (f->empty[k]) inside(c, sp, F_SET_STRING, layout, f->empty[k], empty);
         inside(c, sp, F_SET_TEXT, layout, f->unknown, unknown);
@@ -105,7 +133,7 @@ void enemy_index_page(Cpu *c, uint64_t sp, int page, uint64_t layout, uint64_t p
     if (page != 1) return;
 
     for (size_t i = 0; on && i < sizeof fields / sizeof *fields; i++) {   // the highest number of both pages' fields
-        uint32_t n = cell(c, sp, stages, fields[i].column, row);
+        uint32_t n = asks(c, sp, stages, &fields[i], row, own);
         if (n > last) last = n;
     }
     int hide = on && defeats < last;

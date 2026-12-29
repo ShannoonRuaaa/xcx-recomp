@@ -20,7 +20,7 @@ the game's threads).
 | `native` with `id`, `earlier` | The loaded save already had it (sent once a session, 10 s after the load) |
 | `event` `ach_<ID>` | With each `native` that is not `earlier`, for an `events` list naming the same achievements |
 | `save_loaded` | At each load after the game data first appears |
-| `casual` `cheats` | While a cheat is switched on (F1 > Cheats), so those unlocks are kept as Casual |
+| `casual` `cheats` | Once a cheat is switched on (F1 > Cheats), or a mod in the Cheats category runs ([mod-catalog-cards.md](mod-catalog-cards.md)), so the unlocks from then on are kept as Casual |
 
 The spec lists `native` lists for the `ps3` and `x360` consoles only, so RecompLauncher has to take them for `switch`
 too; until it does, the `ach_<ID>` events let an `events` list do the same. The launcher's `peek` (its dev tools'

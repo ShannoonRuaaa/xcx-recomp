@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "texts": {
+    "menu.row": "Feats",
+    "tutorial.title": "Feats",
+    "tutorial.1": "Los Feats son récords que el juego no guarda ({AWARDS}):\nlos magnos derrotados, la distancia recorrida y más.\nCada partida tiene los suyos y se cuentan aunque Feats esté desactivado.",
+    "tutorial.2": "Cada uno tiene cuatro niveles.\nAl alcanzar uno, aparece una tarjeta arriba a la izquierda.",
+    "tutorial.3": "Colócate sobre uno para ver tu récord, la meta del siguiente nivel\ny el día en que alcanzaste cada nivel.\nNEW marca un nivel que aún no has mirado."
+  }
+}

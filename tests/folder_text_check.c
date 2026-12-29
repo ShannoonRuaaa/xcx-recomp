@@ -1,7 +1,10 @@
 // runtime/folder_text.c, folder_json.c and tutorials_mod.c for tests/folder_text_test.py, on real files and with the text
 // tables of the game made up at the address the game keeps them.
-//   folder_text_check rest <empty dir>   everything, on files written there
-// ui_text.c and the platform files are linked. Prints "ok" last and exits 0.
+//   folder_text_check ours <mods dir> <Switch language code> <id>   one of our folders: prints what its tutorial says, before
+//                                                                  and after the game's words can be read, and its texts in
+//                                                                  three menu languages, for the test to compare
+//   folder_text_check rest <empty dir>                              everything else, on files written there
+// The features' text lists, ui_text.c and the platform files are linked. Prints "ok" last and exits 0.
 #include <stdarg.h>
 #include <stdio.h>
 #ifdef _WIN32
@@ -9,9 +12,31 @@
 #else   // (_GNU_SOURCE: folder_text_test.py gives it to every file it builds)
 #include <sys/mman.h>
 #endif
+#include <malloc.h>
+#include <stdlib.h>
+#include <string.h>
+// What is freed is wiped at once, so reading it afterwards fails here, whatever the C library leaves in it.
+static void wiped_free(void *p) {
+#ifdef _WIN32
+    if (p) memset(p, 0xdd, _msize(p));
+#else
+    if (p) memset(p, 0xdd, malloc_usable_size(p));
+#endif
+    __asm__ volatile("" : : "r"(p) : "memory");   // or the compiler drops the wipe, as nothing reads it before the free
+    free(p);
+}
+#define free wiped_free
 #include "../runtime/folder_json.c"
 #include "../runtime/folder_text.c"
 #include "../runtime/tutorials_mod.c"
+#include "feats.h"
+#define Set ModSet   // one file with folder_text.c
+#define sets mod_sets
+#define lock mod_lock
+#include "../runtime/mod_texts.c"
+#undef Set
+#undef sets
+#undef lock
 
 const char rt_game_name[] = "2.0.0";
 static const char *root = "", *game_code = "en-US", *menu = "en";
@@ -109,6 +134,43 @@ static void game_words_at(const TableWord *w, int n) {
 }
 static void game_tables(const char *nla, const char *travel) {
     game_words_at((TableWord[]){{0x4801B5D9, 205, nla}, {0xA72ADBD0, 254, travel}}, 2);
+}
+
+// ---- our folders: printed as <what>\x1f<text>\x1e, for the test, which reads the same files itself
+static FolderTexts *const ours_texts[] = {&feats_texts, &feats_row_text};
+static void say(const char *what, const char *k, const char *text) { printf("%s%s\x1f%s\x1e", what, k, text ? text : "(none)"); }
+
+static void ours(const char *id) {
+    WANT(tutorials_from_mod(id, 0) == 1 && !nadded && npics > 0, "%s", logged);
+    const int pics = npics;
+    WANT(tutorials_from_mod(id, 1) == 1 && tutorials_from_mod(id, 1) == 1 && nadded == 1 && npics == pics);
+    if (!added) return;
+    WANT(!strcmp(added->owner, id) && added->npages == pics);
+    say("tutorial", "", added->id);
+    for (int with_tables = 0; with_tables < 2; with_tables++) {   // before the game has loaded its text, and after
+        // markup and an outer space, as the game's rows have them
+        static const TableWord words[] = {{0x4801B5D9, 205, "Word of NLA"}, {0xA72ADBD0, 254, "[ST:space ]Word of travel "}, {0xA72ADBD0, 147, "Word of awards"}};
+        if (with_tables) game_words_at(words, 3);
+        for (int i = 0; i <= added->npages; i++) {
+            char k[8];
+            snprintf(k, sizeof k, " %d", i);
+            say(with_tables ? "words" : "english", k, added->tr(i ? added->page[i - 1].text : added->title));
+        }
+    }
+    static const char *const menus[] = {"en", "zh-Hans", "de"};
+    for (size_t t = 0; t < sizeof ours_texts / sizeof *ours_texts; t++)
+        for (int k = 0; k < 3 && !strcmp(ours_texts[t]->mod, id); k++) {
+            menu = menus[k], cfg_v++;
+            WANT(!folder_texts_load(ours_texts[t]), "%s", logged);
+            folder_texts_poll();
+            for (int i = 0; i < ours_texts[t]->n; i++) {
+                char name[80];
+                const int row = ours_texts[t]->language == FOLDER_TEXT_GAME;
+                snprintf(name, sizeof name, " %s %s", row ? "game" : menu, ours_texts[t]->use[i].name);
+                say("text", name, folder_text(ours_texts[t], i));
+            }
+        }
+    WANT(!strstr(logged, "left out") && !strstr(logged, "not used") && !strstr(logged, "can't"), "%s", logged);
 }
 
 // ---- made-up folders
@@ -237,17 +299,17 @@ static void broken_files(void) {
 }
 
 // ---- tutorials
-static void jpeg(const char *rel, int w, int h, int marker) {
-    const uint8_t d[] = {0xff, 0xd8, 0xff, 0xe0, 0, 4, 1, 1, 0xff, (uint8_t)marker, 0, 11, 8, (uint8_t)(h >> 8), (uint8_t)h, (uint8_t)(w >> 8), (uint8_t)w, 1, 1, 0x11, 1};
+static void jpeg(const char *rel, int w, int h, int marker) {   // marker + 0x100: cut off before its end
+    const uint8_t d[] = {0xff, 0xd8, 0xff, 0xe0, 0, 4, 1, 1, 0xff, (uint8_t)marker, 0, 11, 8, (uint8_t)(h >> 8), (uint8_t)h, (uint8_t)(w >> 8), (uint8_t)w, 1, 1, 0x11, 1, 0xff, 0xd9};
     char path[1024];
     file(rel, "x");
     snprintf(path, sizeof path, "%s/%s", root, rel);
-    WANT(plat_file_write(path, d, sizeof d));
+    WANT(plat_file_write(path, d, sizeof d - (marker > 0xff)));
 }
 static void manifest(const char *mod, const char *tutorial) {
     char rel[64], s[4096];
     snprintf(rel, sizeof rel, "%s/mod.json", mod);
-    snprintf(s, sizeof s, "{\"id\": \"%s\", \"card\": {\"points\": [\"a\", 1.5, true]}%s%s}", mod, tutorial ? ", \"tutorial\": " : "", tutorial ? tutorial : "");
+    snprintf(s, sizeof s, "{\"id\": \"%s\", \"card\": {\"points\": [\"a\", 1.5, true]}%s%s}\n", mod, tutorial ? ", \"tutorial\": " : "", tutorial ? tutorial : "");
     file(rel, s);
 }
 static void tutorials(void) {
@@ -258,14 +320,14 @@ static void tutorials(void) {
     texts_file("tut", "en", text);
     texts_file("tut", "fr", "\"title\": \"Tf\"");
     jpeg("tut/tutorial/1.jpg", 704, 400, 0xc0), jpeg("tut/tutorial/small.jpg", 700, 400, 0xc0), jpeg("tut/tutorial/prog.jpg", 704, 400, 0xc2);
-    jpeg("tut/outside.jpg", 704, 400, 0xc0);
+    jpeg("tut/outside.jpg", 704, 400, 0xc0), jpeg("tut/tutorial/half.jpg", 704, 400, 0x1c0);
 #define P(pic, text) "{\"picture\": \"" pic "\", \"text\": \"" text "\"}"
     manifest("tut", "{\"id\": \"tut\", \"tab\": \"menu\", \"title\": \"title\", \"more\": [1, {}], \"pages\": [" P("tutorial/1.jpg", "one") ","
-             P("tutorial/1.jpg", "gone") "," P("tutorial/none.jpg", "cut") "," P("tutorial/small.jpg", "one") "," P("tutorial/prog.jpg", "one") ","
+             P("tutorial/1.jpg", "gone") "," P("tutorial/none.jpg", "cut") "," P("tutorial/small.jpg", "one") "," P("tutorial/prog.jpg", "one") "," P("tutorial/half.jpg", "one") ","
              P("outside.jpg", "one") "," P("tutorial/../outside.jpg", "one") ", 5]}");
-    WANT(tutorials_from_mod("tut", 1) == 1 && nadded == 1 && added->npages == 6 && added->category == TUTORIAL_MENU, "%s", logged);
+    WANT(tutorials_from_mod("tut", 1) == 1 && nadded == 1 && added->npages == 7 && added->category == TUTORIAL_MENU, "%s", logged);
     WANT(npics == 1 && added->page[0].picture && !strcmp(added->page[0].picture, pic_name[0]));
-    for (int i = 1; i < 6; i++) WANT(!added->page[i].picture);
+    for (int i = 1; i < 7; i++) WANT(!added->page[i].picture);
     WANT(!strcmp(added->tr(added->page[0].text), "50% [ST:icon p1=a ] [ST:icon p1=y ] [ST:icon p1=pls ] [ST:icon p1=mns ]"));
     const char *cut = added->tr(added->page[1].text);
     WANT(strlen(cut) == 511 && !memcmp(cut + 505, "\xc3\xa9\xc3\xa9\xc3\xa9", 6));   // a character whole
@@ -291,6 +353,43 @@ static void tutorials(void) {
 #define P1 P("", "one")
     manifest("nine", "{\"id\": \"nine\", \"tab\": \"field\", \"title\": \"title\", \"pages\": [" P1 "," P1 "," P1 "," P1 "," P1 "," P1 "," P1 "," P1 "," P1 "]}");
     WANT(tutorials_from_mod("nine", 1) == 1 && added->npages == 8);
+
+    // a player's mod: its id is its own whatever it says, its texts and pictures come from its folder
+    int at_start = -1;
+    texts_file("Theirs", "en", "\"title\": \"The\\u202Eirs\", \"one\": \"1\"");   // the mark that turns text around is taken out
+    manifest("Theirs", "{\"id\": \"kill_chain\", \"opens\": \"start\", \"tab\": \"fields\", \"title\": \"title\", \"pages\": [" P1 "]}");
+    const int before = nadded, loaded = nmods;
+    for (int i = 0; i < 3; i++) WANT(!tutorials_from_folder("Theirs", "their.mod", &at_start));
+    WANT(times("Theirs: no tutorial: no such \"tab\"") == 1 && nadded == before, "said once: %s", logged);
+    manifest("Theirs", "{\"id\": \"kill_chain\", \"opens\": \"start\", \"tab\": \"field\", \"title\": \"title\", \"pages\": [" P1 "]}");
+    for (int i = 0; i < 2; i++) WANT(tutorials_from_folder("Theirs", "their.mod", &at_start) && at_start == 1, "mended: %s", logged);
+    WANT(nadded == before + 1 && nmods == loaded + 1 && !strcmp(added->id, "mod.their.mod") && !strcmp(added->owner, "their.mod") &&
+         !strcmp(added->folder, "Theirs") && !strcmp(added->tr(added->title), "Theirs"));
+    manifest("Later", "{\"opens\": \"soon\", \"tab\": \"field\", \"title\": \"title\", \"pages\": [" P1 "]}");
+    texts_file("Later", "en", "\"title\": \"T\", \"one\": \"1\"");
+    WANT(tutorials_from_folder("Later", "later", &at_start) && !at_start && times("not \"soon\"") == 1, "%s", logged);
+}
+
+// The pages for the mod catalog's own viewer: nothing registered, the menu's language, the same names refused.
+static void views(void) {
+    const int adds = nadded, pics = npics;
+    TutorialView v;
+    menu = "en", cfg_v++, folder_texts_poll();
+    WANT(tutorial_view("tut", &v) == 7 && !strcmp(tutorial_view_text(&v, -1), "T"));
+    WANT(!strcmp(tutorial_view_text(&v, 0), "50% \001 \002 \003 \004") && !strcmp(v.picture[0], "tutorial/1.jpg"));
+    WANT(strlen(tutorial_view_text(&v, 1)) > 511 && !strcmp(v.picture[1], "tutorial/none.jpg"));   // gone: left out; the viewer sees that the file is
+    WANT(!v.picture[5][0] && !v.picture[6][0] && !strcmp(tutorial_view_text(&v, 6), tutorial_view_text(&v, 0)));   // outside the folder
+    TutorialView again;
+    WANT(tutorial_view("tut", &again) == 7 && again.texts == v.texts);   // its texts are kept
+    menu = "fr", cfg_v++, folder_texts_poll();
+    WANT(!strcmp(tutorial_view_text(&v, -1), "Tf") && !strncmp(tutorial_view_text(&v, 0), "50%", 3));
+    menu = "en", cfg_v++, folder_texts_poll();
+    WANT(tutorial_view("nine", &v) == 8 && !v.picture[0][0]);
+    static const char *const none[] = {"none0", "none1", "none2", "none5", "none6", "none7", "no-such-folder", "", NULL};
+    for (size_t i = 0; i < sizeof none / sizeof *none; i++) WANT(!tutorial_view(none[i], &v) && !v.npages, "%d", (int)i);
+    manifest("tut", "{\"id\": \"tut\", \"tab\": \"menu\", \"title\": \"gone\", \"pages\": [" P("tutorial/1.jpg", "title") "]}");   // an update
+    WANT(tutorial_view("tut", &v) == 1 && !strcmp(tutorial_view_text(&v, 0), "T") && !tutorial_view_text(&v, -1));
+    WANT(nadded == adds && npics == pics);
 }
 
 // ---- readers while the language changes
@@ -319,19 +418,62 @@ static void two_readers(void) {
     // (taken here: a reader may start only after the first changes below)
     void *held = (void *)(uintptr_t)folder_text(&race, 0);
     PlatThread *t[2] = {plat_thread_new(reader, held, "reader 1"), plat_thread_new(reader, held, "reader 2")};
-    const uint64_t end = plat_now_ms() + 1000;
+    // a second, and on until both counts are over 1000: the lock is not fair, and this loop takes it right back
+    const uint64_t end = plat_now_ms() + 1000, last = end + 29000;
     int changes = 0;
-    while (plat_now_ms() < end) __atomic_store_n(&menu, langs[++changes % 3], __ATOMIC_RELAXED), cfg_v++, folder_texts_poll();
+    while (plat_now_ms() < end || ((__atomic_load_n(&reads, __ATOMIC_RELAXED) <= 1000 || changes <= 1000) && plat_now_ms() < last))
+        __atomic_store_n(&menu, langs[++changes % 3], __ATOMIC_RELAXED), cfg_v++, folder_texts_poll();
     __atomic_store_n(&stop, 1, __ATOMIC_RELEASE);
     plat_thread_join(t[0]), plat_thread_join(t[1]);
     WANT(!wrong && reads > 1000 && changes > 1000, "%d wrong of %d reads, %d changes", wrong, reads, changes);
 }
 
+// Any mod's texts by their names, read from its file (runtime/mod_texts.c)
+static void by_their_names(void) {
+    const char *was = game_code;
+    char mod[16];
+    game_code = "en-US", cfg_v++, folder_texts_poll();
+    WANT(mod_texts_load("no-texts") == 0 && !mod_texts_get("no-texts", "a") && !mod_texts_get("never", "a"));
+    texts_file("named", "en", "\"b\": \"Bee\", \"a\": \"%d of %d\", \"bad\": 3");
+    texts_file("named", "de", "\"b\": \"Biene\"");
+    const uint32_t before = mod_texts_version();
+    WANT(mod_texts_load("named") == 3 && mod_texts_version() != before);
+    const char *bee = mod_texts_get("named", "b");
+    WANT(bee && !strcmp(bee, "Bee") && !strcmp(mod_texts_get("named", "a"), "%d of %d"));
+    WANT(!mod_texts_get("named", "c") && !mod_texts_get("named", "bad"), "a name without a text that can be used");
+    game_code = "de", cfg_v++, folder_texts_poll();
+    WANT(!strcmp(mod_texts_get("named", "b"), "Biene") && !strcmp(mod_texts_get("named", "a"), "%d of %d"), "what German lacks is English");
+    game_code = "en-US", cfg_v++, folder_texts_poll();
+    // read again only when the files are others; what was given out stays good
+    const uint32_t same = mod_texts_version();
+    WANT(mod_texts_load("named") == 3 && mod_texts_version() == same);
+    texts_file("named", "en", "\"b\": \"Wasp\", \"new\": \"New\"");
+    WANT(mod_texts_load("named") == 2 && mod_texts_version() != same && !strcmp(mod_texts_get("named", "b"), "Wasp") && !strcmp(mod_texts_get("named", "new"), "New"));
+    WANT(!mod_texts_get("named", "a") && !strcmp(bee, "Bee"));
+    // every text of every folder, once
+    int all = 0;
+    while (mod_texts_each(all)) all++;
+    WANT(all == 2, "%d", all);
+    // more names than a folder may have, and more folders
+    char *many = calloc(1, 40000);
+    for (int i = 0, at = 0; i < MOD_TEXTS_NAMES + 5; i++) at += sprintf(many + at, "%s\"n%d\": \"%d\"", i ? ", " : "", i, i);
+    texts_file("many", "en", many), free(many), logged[0] = 0;
+    WANT(mod_texts_load("many") == MOD_TEXTS_NAMES && times("5 names left out") == 1 && mod_texts_get("many", "n1023") && !mod_texts_get("many", "n1024"));
+    for (int i = 0; i < MOD_TEXTS_MODS; i++) {
+        snprintf(mod, sizeof mod, "m%d", i);
+        texts_file(mod, "en", "\"a\": \"A\"");
+        WANT(mod_texts_load(mod) == (i < MOD_TEXTS_MODS - 3), "%s", mod);   // three were there
+    }
+    WANT(times("16 folders at most") == 3 && !mod_texts_get("m15", "a") && mod_texts_get("m12", "a"));
+    game_code = was, cfg_v++, folder_texts_poll();
+}
+
 int main(int argc, char **argv) {
-    if (argc < 3 || strcmp(argv[1], "rest")) return 2;
+    if (argc < 3 || (strcmp(argv[1], "rest") && argc < 5)) return 2;
     root = argv[2];
     map_game();
-    words_of_the_start(), every_fallback(), word_names(), broken_files(), tutorials(), two_readers();
+    if (!strcmp(argv[1], "ours")) game_code = argv[3], ours(argv[4]);
+    else words_of_the_start(), every_fallback(), word_names(), broken_files(), tutorials(), views(), by_their_names(), two_readers();
     puts(fails ? "FAIL" : "ok");
     return fails != 0;
 }

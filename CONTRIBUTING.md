@@ -95,7 +95,7 @@ game files, so run the ones near your change before you push:
 - `python tools/ci_tests.py` runs the PR checks workflow's tests for your system (`.github/workflows/pr-checks.yml` has
   the packages they need). `--list` shows them, and the tests it leaves out with the reason: most need game files or are
   run by another workflow.
-- The tests another workflow runs are started one at a time, for example `python tests/mods_library_test.py -v`. The
+- The tests another workflow runs are started one at a time, for example `python tests/mods_manager_test.py -v`. The
   workflows in `.github/workflows/` (`mod-tests.yml`, `bdat-merge-tests.yml`, `content-guard.yml`,
   `shader-census.yml`) show the commands and the packages they install.
 

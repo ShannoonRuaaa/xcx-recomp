@@ -96,6 +96,8 @@ static const uint8_t DEXTRA[30] = {0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 
                                    12, 13, 13};
 
 void (*mod_inflate_alive)(void);
+_Thread_local const volatile int *mod_zip_stop;
+static int stopped(void) { return mod_zip_stop && *mod_zip_stop; }
 
 static int codes(Inflate *s, const Huffman *lit, const Huffman *dist) {
     size_t look = s->out;   // one block can hold a whole file, however large (zlib-ng's level 1 writes that)
@@ -103,6 +105,7 @@ static int codes(Inflate *s, const Huffman *lit, const Huffman *dist) {
         if (s->out >= look) {
             look = s->out + (1u << 20);
             if (mod_inflate_alive) mod_inflate_alive();
+            if (stopped()) return 0;
         }
         int sym = decode(s, lit);
         if (sym < 0) return 0;
@@ -284,6 +287,7 @@ int mod_inflate(const uint8_t *src, size_t n, uint8_t *dst, size_t want) {
     unsigned last, type;
     do {
         if (mod_inflate_alive) mod_inflate_alive();
+        if (stopped()) return 0;
         if (!getbits(&s, 1, &last) || !getbits(&s, 2, &type)) return 0;
         if (type == 0) {   // stored: to a byte boundary, then LEN and its complement
             s.bits = 0;
@@ -550,6 +554,7 @@ static const char *zip_data(const uint8_t *zip, size_t eocd, const ZipEntry *e, 
     for (size_t i = 0, n; ok && i < e->usize; i += n) {   // a large file on a slow disk: read here for the first time when it is stored
         n = e->usize - i < 1u << 20 ? e->usize - i : 1u << 20;
         if (mod_inflate_alive) mod_inflate_alive();
+        ok = !stopped();
         crc = crc_more(crc, *data + i, n);
     }
     if (ok && (crc ^ 0xffffffffu) == e->crc) return NULL;
