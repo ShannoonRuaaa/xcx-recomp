@@ -40,7 +40,7 @@ static void hold_player(Cpu *c, int hold) {
 static void hold_groups(Cpu *c, int hold) { rt_call(c, MAIN + PAUSE_GROUPS, 2, (uint64_t)GROUPS, (uint64_t)hold); }
 #endif
 
-enum { CALM_MS = 1500, RELEASE_MS = 250 };   // RELEASE: the press that closed the window is over before the field gets it
+enum { CALM_MS = 1500, RELEASE_MS = 250, ATTACK_MS = 200 };   // RELEASE: the press that closed the window is over before the field gets it
 
 static PlatMutex lock = PLAT_MUTEX_INIT;
 static struct { char owner[64]; int done; } asked[TUTORIALS_MAX];   // under the lock, as are the next two
@@ -90,12 +90,14 @@ static void done(const char *owner) {
 static struct { char owner[64]; } at_start[TUTORIALS_MAX];   // the game thread's, as is all below
 static int nat_start;
 
+// Whether the folder has a tutorial that is read here. A mod of ours with code in the game names that code in "features", and the
+// code opens its tutorial; one without is like any player's mod.
 static int declares(const char *folder) {
     char path[1300];
     uint64_t n = 0;
     if (snprintf(path, sizeof path, "%s/%s/mod.json", romfs_mods_dir(), folder) >= (int)sizeof path) return 0;
     char *text = plat_file_size(path) <= TUTORIAL_MANIFEST_MAX ? (char *)plat_file_read(path, &n) : NULL;
-    const int has = text && json_has(text, n, "tutorial");
+    const int has = text && json_has(text, n, "tutorial") && !(builtin_mods_ours(folder) && json_has(text, n, "features"));
     free(text);
     return has;
 }
@@ -116,7 +118,7 @@ static void look(void) {
         for (int i = 0; i < n; i++) {
             char owner[64];
             int starts = 0;
-            if (builtin_mods_ours(folders[i]) || !declares(folders[i])) continue;   // ours have code that opens theirs
+            if (!declares(folders[i])) continue;
             mod_ids_id_of(folders[i], owner);
             if (owner[0] && tutorials_from_folder(folders[i], owner, &starts) && starts && nat_start < TUTORIALS_MAX)
                 snprintf(at_start[nat_start++].owner, sizeof at_start[0].owner, "%s", owner);
@@ -126,10 +128,37 @@ static void look(void) {
     for (int i = 0; i < nat_start; i++) mod_tutorials_ask(at_start[i].owner);
 }
 
+// In a fight: by the player's own flag, which stays 0 while they are attacked with their weapon not drawn, or because an enemy that
+// is in a fight itself has them as its target: them, or while they sit in their Skell (me is the Skell then) the pilot inside. One that
+// has only seen them is in none. A look at the loaded characters takes many reads, so it is done every ATTACK_MS, and only while a
+// tutorial waits or holds the player.
+static int in_fight(uint64_t me) {
+    static uint64_t next;
+    static int attacked;
+    if (!me) return 0;   // no leader to read; an enemy without a target has 0 too
+    if (battle_actor_fights(me)) return 1;
+    const uint64_t now = kern_now_ns() / 1000000;
+    if (now < next) return attacked;
+    next = now + ATTACK_MS, attacked = 0;
+    BattlePilot p[BATTLE_PARTY];
+    BattleActor skell;
+    uint32_t inside = 0;
+    for (int i = battle_actor_pilots(p); i-- > 0;)
+        if (p[i].seated && battle_actor_read(p[i].used, ACTOR_SKELL, &skell) && skell.act == me) inside = p[i].idle;
+    static BattleActor a[96];   // those in a fight; one past them would only not count
+    const int n = battle_actors(a, 96, 1);
+    for (int i = 0; i < n && !attacked; i++) {
+        uint64_t target = 0;
+        if (a[i].side != ACTOR_ENEMY) continue;
+        attacked = (inside && a[i].target == inside) || (battle_actor_target(a[i].act, &target) && target == me);
+    }
+    return attacked;
+}
+
 static int field_is_free(Cpu *c) {
     const uint64_t me = battle_actor_leader();
-    return me && !battle_actor_fights(me) && !player_held() && !field_hud_away() && !field_busy() && !menu_is_open() &&
-           !field_notice_up() && !game_watch_jumping() && !rt_spoils_list_live() && !tutorial_showing(c);
+    return me && !player_held() && !field_hud_away() && !field_busy() && !menu_is_open() &&
+           !field_notice_up() && !game_watch_jumping() && !rt_spoils_list_live() && !tutorial_showing(c) && !in_fight(me);
 }
 
 static int up;   // our window is open, or closed for less than RELEASE_MS
@@ -152,8 +181,9 @@ static void frame(Cpu *c) {
     if (up) {
         if (session_answers_on()) groups(c, 0);
         // in a session the enemies are free, so a fight can take in the reader: let go for good, nobody stands held in one
-        if (reader_held && rt_world_loaded() && battle_actor_fights(battle_actor_leader()))
-            reader(c, 0), rt_log("mod tutorials: a fight began: the reader is let go");
+        if (reader_held && !groups_held && rt_world_loaded() && in_fight(battle_actor_leader()))
+            reader(c, 0), rt_log("mod tutorials: a fight began%s: the reader is let go",
+                                 battle_actor_fights(battle_actor_leader()) ? "" : ", an enemy attacks");
         if (rt_world_loaded() && tutorial_showing(c)) {
             since = 0;
             return;

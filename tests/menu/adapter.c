@@ -75,6 +75,19 @@ int main(void){page(0x7002762000,8192);page(0x7001d57000,4096);uint8_t flag=1;ST
   // the hook stands before the handler: a page's row never reaches it, another row does
   Cpu r;cpu(&r,o+3,stack);r.x[1]=0;f_7000838fc0(&r);assert(r.x[0]==42);cpu(&r,o,stack);r.x[1]=3;f_7000838fc0(&r);assert(r.x[0]==0);cpu(&r,o,stack);r.x[1]=1;f_7000838fc0(&r);assert(r.x[0]==1);
   pages=0;}
+ // Feats' row stands ahead of the pages, with its own mark; with both pages the list has the nine rows it shows.
+ {extern int feats,pages;extern int answered[3];uint64_t o=(uint64_t)other,v=o+0x98;feats=1;pages=0;
+  rt_mod_menu_install(o);uint64_t lone=block,list=LD64(lone+4*0x30+0x18);assert(LD32(lone+4*0x30+0x20)==7&&LD64(list+6*0x30)==0x7000838fc0&&LD64(list+6*0x30+8)==2<<1);
+  ST32(o+0x1108,4);ST32(o+0x1188,7);ST32(o+0x1160+6*4,6);const char *cap=(const char*)rt_mod_menu_label(v,1,6,0);assert(cap&&!strcmp(cap,"Feats"));
+  pages=2;rt_mod_menu_install(o);uint64_t full=block;list=LD64(full+4*0x30+0x18);assert(full!=lone&&LD32(full+4*0x30+0x20)==9);
+  for(int k=0;k<3;++k)assert(LD64(list+(6+k)*0x30)==0x7000838fc0&&LD64(list+(6+k)*0x30+8)==(uint64_t)(2+k)<<1);
+  ST32(o+0x1188,9);for(int k=6;k<9;++k)ST32(o+0x1160+k*4,(uint32_t)k);
+  assert(!strcmp((const char*)rt_mod_menu_label(v,1,6,0),"Feats")&&!strcmp((const char*)rt_mod_menu_label(v,1,7,0),"Page 0")&&!strncmp((const char*)rt_mod_menu_label(v,1,8,0),"Page 1 ",7));
+  assert(rt_mod_menu_message(v,1,full+4*0x30+0x18,8*0x30,0x77)!=0x77&&rt_mod_menu_message(v,1,full+4*0x30+0x18,9*0x30,0x77)==0x77);
+  {Cpu r={0};r.x[0]=o+3;r.x[1]=6;assert(rt_mod_screen_row(&r)&&answered[1]==0);r.x[0]=o+2;assert(!rt_mod_screen_row(&r)&&r.x[0]==o+2);}   // the first page is page 0 still; Feats' press is rt_feats_row's
+  for(uint64_t t=2;t<4;++t){Cpu r;cpu(&r,o+t,stack);r.x[1]=6;f_7000838fc0(&r);assert(r.x[0]==(t==2?43:42));}   // both hooks stand there, each for its own rows
+  feats=0;rt_mod_menu_install(o);assert(block!=full&&LD32(block+4*0x30+0x20)==8);   // Feats was turned off, the pages stay
+  pages=0;}
  mod_menu_runtime_row(NULL);
  puts("menu adapter: mods' pages beside the Online rows and alone, runtime row alone and beside the mod row, its handler answers and press; disabled five rows, immutable six, originals intact, selection guards, owner fault, labels/refresh, cancellation, X19-X30/SP passed");
 }

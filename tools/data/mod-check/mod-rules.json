@@ -14,7 +14,7 @@
     "categories": ["other", "battle", "exploration", "story", "characters", "gear", "visuals", "audio", "interface", "quality-of-life", "cheats", "online", "classic", "progress", "content"],
     "languages": ["en", "ja", "fr", "de", "it", "es", "ko", "nl", "pt", "zh-Hans", "zh-Hant"],
     "events": ["enemy.defeated", "save.loaded", "zone.entered", "fast.traveled", "party.wiped", "zone.moved", "city.entered", "chest.dropped"],
-    "actions": ["set", "add", "sub", "flag", "give", "toast", "tutorial"]
+    "actions": ["set", "add", "sub", "flag", "give", "toast", "tutorial", "feat-add", "feat-raise"]
   },
   "types": {
     "any": {"x-note": "Not looked at here.", "kind": "any"},
@@ -65,8 +65,20 @@
       "links": {"takes": "links"},
       "text": {"takes": "card-langs"}
     }},
+    "credit-names": {"kind": "list", "wrong": "value", "over": "cut", "max": 16, "item": "t64"},
+    "credit": {"kind": "object", "wrong": "entry", "keys": {
+      "group": {"takes": "t96", "need": true},
+      "names": {"takes": "credit-names"},
+      "line": {"takes": "t160"},
+      "text": {"takes": "lang160"}
+    }},
+    "credits": {"kind": "list", "wrong": "value", "over": "cut", "max": 8, "item": "credit"},
+    "saves-which": {"kind": "word", "wrong": "value", "words": ["none"]},
+    "saves-need": {"kind": "object", "wrong": "value", "keys": {
+      "which": {"takes": "saves-which", "need": true}
+    }},
     "scope": {"kind": "word", "wrong": "default", "words": ["all", "save"]},
-    "coop": {"kind": "word", "wrong": "default", "words": ["shared", "local"]},
+    "coop": {"kind": "word", "wrong": "default", "words": ["shared", "local", "never"]},
     "applies": {"kind": "word", "wrong": "default", "words": ["live", "area", "load", "restart"]},
     "mod-id": {"kind": "id", "wrong": "entry", "max": 64},
     "mod-range": {"x-note": "A mod with a range that can't be used stays in the list, and counts as not met.", "kind": "text", "wrong": "value", "over": "value", "max": 31},
@@ -144,6 +156,7 @@
     "page-type": {"kind": "word", "wrong": "settings", "words": ["bool", "integer", "enum"]},
     "page-applies": {"kind": "word", "wrong": "settings", "words": ["live", "next-start"]},
     "page-aliases": {"kind": "list", "wrong": "settings", "over": "settings", "max": 8, "item": "p32"},
+    "page-needs": {"kind": "text", "wrong": "settings", "over": "settings", "min": 1, "max": 96},
     "page-form": {"kind": "text", "wrong": "settings", "over": "settings"},
     "page-option": {"kind": "object", "wrong": "settings", "unknown": "settings", "x-keys": true, "keys": {
       "id": {"takes": "page-id", "need": true, "once": true},
@@ -162,7 +175,8 @@
       "description": {"takes": "p400", "once": true},
       "applies": {"takes": "page-applies", "once": true},
       "shown_when": {"takes": "page-form", "once": true},
-      "aliases": {"takes": "page-aliases", "once": true}
+      "aliases": {"takes": "page-aliases", "once": true},
+      "needs": {"takes": "page-needs", "once": true}
     }},
     "fields": {"kind": "list", "wrong": "settings", "over": "settings", "min": 1, "max": 8, "item": "field"},
     "section": {"kind": "object", "wrong": "settings", "unknown": "settings", "x-keys": true, "keys": {
@@ -221,6 +235,27 @@
       "through": {"takes": "l-text"}
     }},
     "l-answers": {"x-note": "One for each question the game asks (runtime/mod_rules.c: questions).", "kind": "map", "wrong": "rules", "over": "rules", "max": 1, "item": "l-answer"},
+    "l-feat-name": {"kind": "text", "wrong": "rules", "over": "rules", "min": 1, "max": 63, "object": "l-feat-name-langs"},
+    "l-feat-name-langs": {"kind": "map", "wrong": "rules", "over": "rules", "max": 10, "item": "l-feat-name-text"},
+    "l-feat-name-text": {"kind": "text", "wrong": "rules", "over": "rules", "min": 1, "max": 63},
+    "l-feat-desc": {"kind": "text", "wrong": "rules", "over": "rules", "min": 1, "max": 191, "object": "l-feat-desc-langs"},
+    "l-feat-desc-langs": {"kind": "map", "wrong": "rules", "over": "rules", "max": 10, "item": "l-feat-desc-text"},
+    "l-feat-desc-text": {"kind": "text", "wrong": "rules", "over": "rules", "min": 1, "max": 191},
+    "l-feat-id": {"kind": "id", "wrong": "rules", "over": "rules", "max": 24},
+    "l-goals": {"kind": "list", "wrong": "rules", "over": "rules", "min": 4, "max": 4, "item": "l-max"},
+    "l-record": {"kind": "object", "wrong": "rules", "over": "rules", "unknown": "rules", "keys": {
+      "id": {"takes": "l-feat-id", "need": true},
+      "name": {"takes": "l-feat-name", "need": true},
+      "desc": {"takes": "l-feat-desc", "need": true},
+      "goals": {"takes": "l-goals", "need": true}
+    }},
+    "l-records": {"kind": "list", "wrong": "rules", "over": "rules", "min": 1, "max": 8, "item": "l-record"},
+    "l-bool": {"kind": "bool", "wrong": "rules", "over": "rules"},
+    "l-feats": {"kind": "object", "wrong": "rules", "over": "rules", "unknown": "rules", "keys": {
+      "title": {"takes": "l-feat-name", "need": true},
+      "compact": {"takes": "l-bool"},
+      "records": {"takes": "l-records", "need": true}
+    }},
     "l-event": {"kind": "word", "wrong": "rules", "min": 1, "words": "events"},
     "l-events": {"kind": "list", "wrong": "rules", "over": "rules", "min": 1, "max": 0, "item": "l-event", "text": "l-event"},
     "l-lines": {"kind": "list", "wrong": "rules", "over": "rules", "max": 8, "item": "l-text"},
@@ -237,6 +272,7 @@
       "values": {"takes": "l-values"},
       "tables": {"takes": "l-tables"},
       "texts": {"takes": "l-texts"},
+      "feats": {"takes": "l-feats", "once": true},
       "answers": {"takes": "l-answers"},
       "rules": {"takes": "l-rules"}
     }},
@@ -254,6 +290,9 @@
     "top-id": {"kind": "id", "wrong": "names", "max": 63},
     "top-version": {"kind": "name", "wrong": "names", "over": "names", "max": 31},
     "script": {"kind": "script", "wrong": "script"},
+    "art": {"x-note": "Arts done from a foe's back or side: runtime/squad_position.c.", "kind": "whole", "wrong": "entry", "over": "entry", "min": 1, "max": 2047},
+    "arts": {"kind": "list", "wrong": "value", "item": "art"},
+    "positions": {"kind": "object", "wrong": "value", "keys": {"back": {"takes": "arts"}, "side": {"takes": "arts"}}},
     "api": {"kind": "whole", "wrong": "script", "min": 1, "max": 2},
     "top": {"x-note": "mod.json itself.", "kind": "object", "wrong": "file", "keys": {
       "id": {"takes": "top-id"},
@@ -275,6 +314,7 @@
       "tutorial": {"takes": "any"},
       "draw": {"takes": "any"},
       "menu": {"takes": "any"},
+      "positions": {"takes": "positions"},
       "api": {"takes": "api"},
       "features": {"takes": "features"},
       "options": {"takes": "options"},
@@ -283,7 +323,9 @@
       "regions": {"takes": "regions"},
       "rewards": {"takes": "rewards"},
       "rows": {"takes": "rows"},
-      "sites": {"takes": "places"}
+      "sites": {"takes": "places"},
+      "credits": {"takes": "credits"},
+      "saves_need": {"takes": "saves-need"}
     }},
     "ini": {"x-note": "mod.ini: runtime/mod_package.c (manifest). Any mistake and the script doesn't run.", "kind": "object", "wrong": "script", "unknown": "script", "keys": {
       "id": {"takes": "any", "need": true},

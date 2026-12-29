@@ -478,8 +478,9 @@ static void plate_open(const char *why) {
 
 void upd_ui_keys(bool typing) {
     if (g_window || g_status || g_wn || coop_couch_guest()) return;   // the split screen's first game has the windows
-    if (!ImGui::IsKeyPressed(ImGuiKey_GamepadFaceLeft, false) && (typing || !ImGui::IsKeyPressed(ImGuiKey_U, false))) return;
-    plate_open(ImGui::IsKeyPressed(ImGuiKey_U, false) ? "U" : "Y");
+    const bool u = !typing && !ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_U, false);
+    if (!u && !ImGui::IsKeyPressed(ImGuiKey_GamepadFaceLeft, false)) return;
+    plate_open(u ? "U" : "Y");
 }
 
 // The plate's texts: the installed version, then what is new. Under RecompLauncher the full version text (menu.cpp

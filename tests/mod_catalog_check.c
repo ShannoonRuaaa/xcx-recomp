@@ -71,9 +71,24 @@ int main(void) {
               "no list: the primary one");
     }
     f.category = -1;
-    {   // one author however it is spelled (case and spaces)
+    {   // one author however it is spelled (case and spaces), and the byline's initials
         CHECK(cat_same_author("Vela Ferrante", "vela ferrante ") && cat_same_author(" A  B", "ab"), "same author: case and spaces");
         CHECK(!cat_same_author("Vela", "Velas") && !cat_same_author("", "x") && cat_same_author("", " "), "same author: different names");
+        char in[16];
+        cat_author_initials("Vela Ferrante", in, sizeof in);
+        CHECK(!strcmp(in, "VF"), "initials: two words");
+        cat_author_initials("TechnoOerba", in, sizeof in);
+        CHECK(!strcmp(in, "TO"), "initials: one word and its capital");
+        cat_author_initials("threethan", in, sizeof in);
+        CHECK(!strcmp(in, "T"), "initials: one lower-case word");
+        cat_author_initials("  xcx_recomp", in, sizeof in);
+        CHECK(!strcmp(in, "XR"), "initials: _ splits words, leading spaces skipped");
+        cat_author_initials("\xd0\x98\xd0\xb2\xd0\xb0\xd0\xbd \xd0\x9f\xd0\xb5\xd1\x82\xd1\x80\xd0\xbe\xd0\xb2", in, sizeof in);
+        CHECK(!strcmp(in, "\xd0\x98\xd0\x9f"), "initials: whole UTF-8 letters");
+        cat_author_initials("Ab Cd", in, 2);
+        CHECK(!strcmp(in, "A"), "initials: a letter that doesn't fit is left out");
+        cat_author_initials("", in, sizeof in);
+        CHECK(!in[0], "initials: empty name");
         strcpy(f.author, "A TEXTURE modder");
         CHECK(cat_query(&f, CAT_SORT_NAME, rows, CAT_MODS_MAX) == 1, "author filter ignores case and spaces");
     }
@@ -172,6 +187,12 @@ int main(void) {
     CHECK(cat_plan_toggle(weather, 1, &plan) == 1 && plan.blocked[0], "a missing need blocks");
     const uint64_t gen = cat_generation();
     CHECK(cat_set_on(photo, 1) == 0 && cat_row(photo)->on && cat_generation() != gen, "a switch changes the row");
+    CatRow *r = (CatRow *)cat_row(photo);   // a mod whose switch waits for the next start
+    r->applies = CAT_APPLIES_RESTART, r->flags = 0, r->waits = 0;
+    CHECK(cat_set_on(photo, 0) == 0 && r->waits == CAT_WAITS_SWITCH, "turned off: waits");
+    CHECK(cat_set_on(photo, 1) == 0 && !r->waits, "turned back: nothing waits");
+    r->flags = CAT_F_PARTS, r->waits = CAT_WAITS_SWITCH;   // in parts, one of them turned off before and waiting
+    CHECK(cat_set_on(photo, 0) == 0 && r->waits == CAT_WAITS_SWITCH, "a mod in parts goes on waiting when the rest is turned off");
     CHECK(cat_set_on(-1, 1) == -1 && cat_set_on(cat_count(), 1) == -1, "no such row");
 
     // a mod in parts: off is every part off, so one of them can go on again alone

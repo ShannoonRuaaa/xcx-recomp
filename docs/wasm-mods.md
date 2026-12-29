@@ -148,7 +148,7 @@ library's own hash and what made it.
 
 ## On the player's PC
 
-To try a mod, put `mod.json` and `main.wasm` in `mods/<id>/` in the game's folder, and turn the mod on in the Mods tab.
+To try a mod, put `mod.json` and `main.wasm` in `mods/<id>/` in the game's folder, and turn the mod on in the mod catalog.
 
 **When.** The game looks at a mod's `.wasm` when it decides whether the mod is let in: at the start and when it is turned on. One without a library that
 fits is made ready on a thread of low priority, one mod after another, in a few seconds. Until then the whole mod is left out, its data too, and its row on

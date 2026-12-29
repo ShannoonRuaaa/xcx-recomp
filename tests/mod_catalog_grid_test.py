@@ -32,13 +32,14 @@ class CatalogGridTest(unittest.TestCase):
             (tmp / 'vulkan/vulkan.h').write_text(
                 '#pragma once\ntypedef void *VkPhysicalDevice, *VkDevice, *VkQueue, *VkCommandBuffer;\n', encoding='utf-8')
             objs = []
-            for name in ('ui_text.c', 'mod_catalog_category.c', 'mod_catalog_query.c'):
+            for name in ('ui_text.c', 'mod_catalog_category.c', 'mod_catalog_query.c', 'mod_catalog_need.c', 'mod_catalog_queue.c', 'mod_catalog_many.c'):
                 objs.append(str(tmp / (name + '.o')))
                 subprocess.run([clangxx(), '-x', 'c', '-std=gnu11', '-O0', '-w', f'-I{rt}', '-c', str(rt / name),
                                 '-o', objs[-1]], check=True)
             exe = tmp / ('grid_check' + ('.exe' if os.name == 'nt' else ''))
             subprocess.run([clangxx(), '-std=gnu++17', '-O0', '-w', f'-I{rt}', f'-I{im}', f'-I{tmp}',
-                            str(ROOT / 'tests/mod_catalog_grid_check.cpp'), str(rt / 'ui/catalog_kit.cpp'),
+                            str(ROOT / 'tests/mod_catalog_grid_check.cpp'), str(rt / 'ui/catalog_kit.cpp'), str(rt / 'ui/catalog_folder.cpp'),
+                            str(rt / 'ui/catalog_queue.cpp'), str(rt / 'ui/catalog_updates.cpp'),
                             str(rt / 'ui/menu_look.cpp'), str(im / 'imgui.cpp'), str(tmp / 'draw_spy.cpp'),
                             str(im / 'imgui_tables.cpp'), str(im / 'imgui_widgets.cpp'), *objs, '-o', str(exe)] +
                            (['-static'] if os.name == 'nt' else []), check=True)

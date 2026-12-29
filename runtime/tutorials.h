@@ -46,11 +46,25 @@ void tutorials_picture(const char *name, const unsigned char *jpeg, size_t n);
 // be used (logged). Its owner in the mod state is the mod's id, so saves that have seen it don't show it again. Called by the
 // feature's own init and frame on the game thread, nobody else (runtime/tutorials_mod.c).
 int tutorials_from_mod(const char *mod, int add);
-// The same for a mod that is not ours, on the game thread while it is on (mod_tutorials.c): owner is its id in the mod state,
+// The same for a mod with no code in the game (a player's, or one of ours without "features"), on the game thread while it is on (mod_tutorials.c): owner is its id in the mod state,
 // and its tutorial's id is "mod.<owner>", whatever its mod.json says. Its files are read once in a run; one that couldn't be
 // used is tried again when its mod.json has changed. *at_start: it asks to open the first time the mod is on in a save.
 enum { TUTORIAL_MANIFEST_MAX = 1024 * 1024 };   // a mod.json up to this is read, as everywhere
 int tutorials_from_folder(const char *folder, const char *owner, int *at_start);
+
+// The pages of the same declaration by themselves, for the mod catalog's own viewer (ui/catalog_tutorial.cpp): on or off, at
+// the title or in play, with nothing registered. Reads the mod's folder: once when the viewer opens, never on a draw path.
+// Menu thread only. How many pages (those without a text are left out), 0 when the folder has none that can be read.
+typedef struct {
+    int npages;
+    char picture[TUTORIAL_PAGES][80];   // in the mod's folder, "tutorial/<name>.jpg"; "" none. Neither it nor its size was looked at
+    const void *texts;                  // tutorials_mod.c's
+    int text[TUTORIAL_PAGES];
+} TutorialView;
+int tutorial_view(const char *mod, TutorialView *v);
+// A page's text, or the title (page -1), in the menu's language now; NULL when there is none. As cheap as folder_text. Its
+// buttons are the bytes 1 to 4 (folder_text.h) or the game's own tags ("[ST:icon p1=a ]").
+const char *tutorial_view_text(const TutorialView *v, int page);
 
 // On the game thread, inside a hook (they call the game). On another build than 2.0.0, and while a save is loading or
 // before one is (the marks are the save's), they do nothing and answer 0.

@@ -67,6 +67,11 @@ class Switch(unittest.TestCase):
         _,off,on=self.run_host('a b','b;a b')
         self.assertIn('game: a answers no more',off); self.assertNotIn('game: b answers no more',off)
         self.assertIn('game: a answers chest-bonus = 3',on)   # the new state's own, not the one before
+    def test_a_stopped_mods_feats_leave(self):
+        self.mod('a',script('a',init="host.feats.register{title='T', records={{id='x', name='X', desc='D', goals={1,2,3,4}}}}")); self.mod('b')
+        _,off,on=self.run_host('a b','b;a b')
+        self.assertIn('game: a feats dropped',off); self.assertNotIn('game: b feats dropped',off)
+        self.assertIn('game: a feat x ',on); self.assertEqual(self.view(on,'a')[0],LOADED)   # declared again, not refused as a second time
     def test_many_times_over(self):
         self.mod('a',script('a',top="local t={} for i=1,500 do t[i]='x'..i end")); self.mod('b')
         out=self.run_host('b','*300 a b')[1]

@@ -126,7 +126,7 @@ Loading can take longer and some scenes may stutter. Total memory still depends 
 - [tuwary](https://github.com/tuwary): An alpha-to-coverage fix for older AMD GPUs
 - [h-a-forster](https://github.com/h-a-forster): A large CPU saving on Linux: each thread asks for its id once, not on every lock
 - [simonwjackson](https://github.com/simonwjackson): Linux builds from folders with special characters in their path
-- [ShannoonRuaaa](https://github.com/ShannoonRuaaa): Low memory mode, the frame queue, Vulkan memory diagnostics and screen-space ray ambient occlusion
+- [ShannoonRuaaa](https://github.com/ShannoonRuaaa): Low memory mode, the frame queue, Vulkan memory diagnostics, screen-space ray ambient occlusion and movie shape keeping
 - [HK47196](https://github.com/HK47196): Wayland HDR10 surface format fix, render targets above 1080p, and the squad and co-op room design
 - [ulvvi](https://github.com/ulvvi): Overdrive music: the idea, and where the game starts the Overdrive theme
 

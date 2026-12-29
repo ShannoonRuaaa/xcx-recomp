@@ -536,7 +536,7 @@ gives its land regions of its own with a chart ([region-paint.md](region-paint.m
 
 ## Combining
 
-- The mods are taken in priority order (the F1 Mods tab's Mod priority, `romfs-enabled.txt`, top line first).
+- The mods are taken in priority order (the Load order tab of F1 > Mods, `romfs-enabled.txt`, top line first).
 - An entry of the game's that two mods change belongs to the higher mod; the lower mod's lines for that entry are left
   out. Both the log and the Mods tab say so.
 - Added entries never clash: each table's added entries are numbered after the game's, the top mod's first. When a

@@ -47,15 +47,14 @@ That's it. You don't have to build the game again.
 ## Check it in the game
 
 Press **F1** on the keyboard, or **Minus and Plus together** on a controller (View and Menu on an Xbox
-controller or a Steam Deck), and open the **Mods** tab. Click your mod: the **On** box should be ticked.
+controller or a Steam Deck), and open the **Mods** tab. Your mod is
+listed under **On now**. Click it to open its page in the Mod Catalog.
 
-![The Mods tab of the F1 menu, with a mod selected and its On box ticked.](images/installing-a-mod-f1.webp)
-*"Example mod" is made up, for illustration.*
+[The Mod Catalog](mod-catalog.md) can turn mods on and off too, without leaving the game. It also installs, updates and removes
+the mods of the library: [Installing mods in the catalog](mod-catalog/installing.md). Files you downloaded yourself are added
+in XCX Setup.
 
-You can turn mods on and off here too, without leaving the game. This tab can also install some of the mods in the list.
-Files you downloaded yourself are added in XCX Setup.
-
-The tab asks before it replaces a mod you put in the `mods` folder yourself or changed after it was installed. If you
+The catalog asks before it replaces a mod you put in the `mods` folder yourself or changed after it was installed. If you
 click **Replace**, your old copy is kept in `mods/.previous` in your game's folder. Nothing deletes it, so you can
 empty that folder yourself. A mod that an older version of XCX Recomp installed is asked about too, since
 those didn't write down what they put there.
@@ -98,8 +97,8 @@ You lose what you played after making the copy. It's still in the folder you ren
 | The mod says **Off** | Click it, then **Turn on**. |
 | "On, not loaded" or "On, not applied" | The rest of the line says why. If it "needs" something, update XCX Recomp. If it was made for another version of the game, look for a newer one on the mod's page. |
 | The mod is on, but nothing changed | Close the game and start it again. Then check the mod's page: some mods only work in one game language. To change it, press F1, open the **Game** tab, set **Game language**, then restart the game. |
-| Two mods change the same thing and the wrong one wins | Press F1, open **Mods**, and find **Mod priority** further down. Click **Up** beside the mod you want to win, then restart the game. |
-| "On, not loaded: at most 256 mods of game files are on at once" | Turn off a mod you don't need, or move this one up in **Mod priority**. |
+| Two mods change the same thing and the wrong one wins | Press F1, open **Mods**, then the Mod Catalog and its **Load order** tab. Drag the mod you want to win above the other, then restart the game. |
+| "On, not loaded: at most 256 mods of game files are on at once" | Turn off a mod you don't need, or move this one up in the catalog's **Load order** tab. |
 | A cheat from the mod says "needs the setup again" | See [Mods with cheats](#mods-with-cheats). |
 | The game no longer starts, or crashes | Turn the mod off in XCX Setup and try again. If that fixes it, tell the mod's author. |
 

@@ -55,8 +55,22 @@ static const Key CARD_KEYS[] = {
     {"text", &CARD_LANGS, 0},
     {NULL, NULL, 0}};
 static const Spec CARD = {.kind = K_OBJECT, .effect = MOD_EFFECT_VALUE, .keys = CARD_KEYS};
+static const Spec CREDIT_NAMES = {.kind = K_LIST, .effect = MOD_EFFECT_VALUE, .over = MOD_EFFECT_CUT, .hi = 16, .item = &T64};
+static const Key CREDIT_KEYS[] = {
+    {"group", &T96, KEY_NEED},
+    {"names", &CREDIT_NAMES, 0},
+    {"line", &T160, 0},
+    {"text", &LANG160, 0},
+    {NULL, NULL, 0}};
+static const Spec CREDIT = {.kind = K_OBJECT, .effect = MOD_EFFECT_ENTRY, .keys = CREDIT_KEYS};
+static const Spec CREDITS = {.kind = K_LIST, .effect = MOD_EFFECT_VALUE, .over = MOD_EFFECT_CUT, .hi = 8, .item = &CREDIT};
+static const Spec SAVES_WHICH = {.kind = K_WORD, .effect = MOD_EFFECT_VALUE, .words = "|none|"};
+static const Key SAVES_NEED_KEYS[] = {
+    {"which", &SAVES_WHICH, KEY_NEED},
+    {NULL, NULL, 0}};
+static const Spec SAVES_NEED = {.kind = K_OBJECT, .effect = MOD_EFFECT_VALUE, .keys = SAVES_NEED_KEYS};
 static const Spec SCOPE = {.kind = K_WORD, .effect = MOD_EFFECT_DEFAULT, .words = "|all|save|"};
-static const Spec COOP = {.kind = K_WORD, .effect = MOD_EFFECT_DEFAULT, .words = "|shared|local|"};
+static const Spec COOP = {.kind = K_WORD, .effect = MOD_EFFECT_DEFAULT, .words = "|shared|local|never|"};
 static const Spec APPLIES = {.kind = K_WORD, .effect = MOD_EFFECT_DEFAULT, .words = "|live|area|load|restart|"};
 static const Spec MOD_ID = {.kind = K_ID, .effect = MOD_EFFECT_ENTRY, .hi = 64};
 static const Spec MOD_RANGE = {.kind = K_TEXT, .effect = MOD_EFFECT_VALUE, .over = MOD_EFFECT_VALUE, .hi = 31};
@@ -141,6 +155,7 @@ static const Spec PAGE_WHOLE = {.kind = K_WHOLE, .effect = MOD_EFFECT_PAGE, .lo 
 static const Spec PAGE_TYPE = {.kind = K_WORD, .effect = MOD_EFFECT_PAGE, .words = "|bool|integer|enum|"};
 static const Spec PAGE_APPLIES = {.kind = K_WORD, .effect = MOD_EFFECT_PAGE, .words = "|live|next-start|"};
 static const Spec PAGE_ALIASES = {.kind = K_LIST, .effect = MOD_EFFECT_PAGE, .over = MOD_EFFECT_PAGE, .hi = 8, .item = &P32};
+static const Spec PAGE_NEEDS = {.kind = K_TEXT, .effect = MOD_EFFECT_PAGE, .over = MOD_EFFECT_PAGE, .lo = 1, .hi = 96};
 static const Spec PAGE_FORM = {.kind = K_TEXT, .effect = MOD_EFFECT_PAGE, .over = MOD_EFFECT_PAGE};
 static const Key PAGE_OPTION_KEYS[] = {
     {"id", &PAGE_ID, KEY_NEED | KEY_ONCE},
@@ -161,6 +176,7 @@ static const Key FIELD_KEYS[] = {
     {"applies", &PAGE_APPLIES, KEY_ONCE},
     {"shown_when", &PAGE_FORM, KEY_ONCE},
     {"aliases", &PAGE_ALIASES, KEY_ONCE},
+    {"needs", &PAGE_NEEDS, KEY_ONCE},
     {NULL, NULL, 0}};
 static const Spec FIELD = {.kind = K_OBJECT, .effect = MOD_EFFECT_PAGE, .closed = MOD_EFFECT_PAGE, .notes = 1, .keys = FIELD_KEYS};
 static const Spec FIELDS = {.kind = K_LIST, .effect = MOD_EFFECT_PAGE, .over = MOD_EFFECT_PAGE, .lo = 1, .hi = 8, .item = &FIELD};
@@ -226,10 +242,33 @@ static const Key L_ANSWER_KEYS[] = {
     {NULL, NULL, 0}};
 static const Spec L_ANSWER = {.kind = K_OBJECT, .effect = MOD_EFFECT_RULES, .over = MOD_EFFECT_RULES, .closed = MOD_EFFECT_RULES, .keys = L_ANSWER_KEYS};
 static const Spec L_ANSWERS = {.kind = K_MAP, .effect = MOD_EFFECT_RULES, .over = MOD_EFFECT_RULES, .hi = 1, .item = &L_ANSWER};
+static const Spec L_FEAT_NAME_TEXT = {.kind = K_TEXT, .effect = MOD_EFFECT_RULES, .over = MOD_EFFECT_RULES, .lo = 1, .hi = 63};
+static const Spec L_FEAT_NAME_LANGS = {.kind = K_MAP, .effect = MOD_EFFECT_RULES, .over = MOD_EFFECT_RULES, .hi = 10, .item = &L_FEAT_NAME_TEXT};
+static const Spec L_FEAT_NAME = {.kind = K_TEXT, .effect = MOD_EFFECT_RULES, .over = MOD_EFFECT_RULES, .lo = 1, .hi = 63, .object = &L_FEAT_NAME_LANGS};
+static const Spec L_FEAT_DESC_TEXT = {.kind = K_TEXT, .effect = MOD_EFFECT_RULES, .over = MOD_EFFECT_RULES, .lo = 1, .hi = 191};
+static const Spec L_FEAT_DESC_LANGS = {.kind = K_MAP, .effect = MOD_EFFECT_RULES, .over = MOD_EFFECT_RULES, .hi = 10, .item = &L_FEAT_DESC_TEXT};
+static const Spec L_FEAT_DESC = {.kind = K_TEXT, .effect = MOD_EFFECT_RULES, .over = MOD_EFFECT_RULES, .lo = 1, .hi = 191, .object = &L_FEAT_DESC_LANGS};
+static const Spec L_FEAT_ID = {.kind = K_ID, .effect = MOD_EFFECT_RULES, .over = MOD_EFFECT_RULES, .hi = 24};
+static const Spec L_GOALS = {.kind = K_LIST, .effect = MOD_EFFECT_RULES, .over = MOD_EFFECT_RULES, .lo = 4, .hi = 4, .item = &L_MAX};
+static const Key L_RECORD_KEYS[] = {
+    {"id", &L_FEAT_ID, KEY_NEED},
+    {"name", &L_FEAT_NAME, KEY_NEED},
+    {"desc", &L_FEAT_DESC, KEY_NEED},
+    {"goals", &L_GOALS, KEY_NEED},
+    {NULL, NULL, 0}};
+static const Spec L_RECORD = {.kind = K_OBJECT, .effect = MOD_EFFECT_RULES, .over = MOD_EFFECT_RULES, .closed = MOD_EFFECT_RULES, .keys = L_RECORD_KEYS};
+static const Spec L_RECORDS = {.kind = K_LIST, .effect = MOD_EFFECT_RULES, .over = MOD_EFFECT_RULES, .lo = 1, .hi = 8, .item = &L_RECORD};
+static const Spec L_BOOL = {.kind = K_BOOL, .effect = MOD_EFFECT_RULES, .over = MOD_EFFECT_RULES};
+static const Key L_FEATS_KEYS[] = {
+    {"title", &L_FEAT_NAME, KEY_NEED},
+    {"compact", &L_BOOL, 0},
+    {"records", &L_RECORDS, KEY_NEED},
+    {NULL, NULL, 0}};
+static const Spec L_FEATS = {.kind = K_OBJECT, .effect = MOD_EFFECT_RULES, .over = MOD_EFFECT_RULES, .closed = MOD_EFFECT_RULES, .keys = L_FEATS_KEYS};
 static const Spec L_EVENT = {.kind = K_WORD, .effect = MOD_EFFECT_RULES, .lo = 1, .words = "|enemy.defeated|save.loaded|zone.entered|fast.traveled|party.wiped|zone.moved|city.entered|chest.dropped|"};
 static const Spec L_EVENTS = {.kind = K_LIST, .effect = MOD_EFFECT_RULES, .over = MOD_EFFECT_RULES, .lo = 1, .hi = 0, .item = &L_EVENT, .text = &L_EVENT};
 static const Spec L_LINES = {.kind = K_LIST, .effect = MOD_EFFECT_RULES, .over = MOD_EFFECT_RULES, .hi = 8, .item = &L_TEXT};
-static const Spec L_ACTION = {.kind = K_FIRST_WORD, .effect = MOD_EFFECT_RULES, .lo = 1, .words = "|set|add|sub|flag|give|toast|tutorial|"};
+static const Spec L_ACTION = {.kind = K_FIRST_WORD, .effect = MOD_EFFECT_RULES, .lo = 1, .words = "|set|add|sub|flag|give|toast|tutorial|feat-add|feat-raise|"};
 static const Spec L_ACTIONS = {.kind = K_LIST, .effect = MOD_EFFECT_RULES, .over = MOD_EFFECT_RULES, .hi = 8, .item = &L_ACTION};
 static const Key L_RULE_KEYS[] = {
     {"on", &L_EVENTS, KEY_NEED},
@@ -243,6 +282,7 @@ static const Key L_LOGIC_KEYS[] = {
     {"values", &L_VALUES, 0},
     {"tables", &L_TABLES, 0},
     {"texts", &L_TEXTS, 0},
+    {"feats", &L_FEATS, KEY_ONCE},
     {"answers", &L_ANSWERS, 0},
     {"rules", &L_RULES, 0},
     {NULL, NULL, 0}};
@@ -263,6 +303,13 @@ static const Spec WAS = {.kind = K_OBJECT, .effect = MOD_EFFECT_ENTRY, .keys = W
 static const Spec TOP_ID = {.kind = K_ID, .effect = MOD_EFFECT_STATE, .hi = 63};
 static const Spec TOP_VERSION = {.kind = K_NAME, .effect = MOD_EFFECT_STATE, .over = MOD_EFFECT_STATE, .hi = 31};
 static const Spec SCRIPT = {.kind = K_SCRIPT, .effect = MOD_EFFECT_SCRIPT};
+static const Spec ART = {.kind = K_WHOLE, .effect = MOD_EFFECT_ENTRY, .over = MOD_EFFECT_ENTRY, .lo = 1, .hi = 2047};
+static const Spec ARTS = {.kind = K_LIST, .effect = MOD_EFFECT_VALUE, .item = &ART};
+static const Key POSITIONS_KEYS[] = {
+    {"back", &ARTS, 0},
+    {"side", &ARTS, 0},
+    {NULL, NULL, 0}};
+static const Spec POSITIONS = {.kind = K_OBJECT, .effect = MOD_EFFECT_VALUE, .keys = POSITIONS_KEYS};
 static const Spec API = {.kind = K_WHOLE, .effect = MOD_EFFECT_SCRIPT, .lo = 1, .hi = 2};
 static const Key TOP_KEYS[] = {
     {"id", &TOP_ID, 0},
@@ -284,6 +331,7 @@ static const Key TOP_KEYS[] = {
     {"tutorial", &ANY, 0},
     {"draw", &ANY, 0},
     {"menu", &ANY, 0},
+    {"positions", &POSITIONS, 0},
     {"api", &API, 0},
     {"features", &FEATURES, 0},
     {"options", &OPTIONS, 0},
@@ -293,6 +341,8 @@ static const Key TOP_KEYS[] = {
     {"rewards", &REWARDS, 0},
     {"rows", &ROWS, 0},
     {"sites", &PLACES, 0},
+    {"credits", &CREDITS, 0},
+    {"saves_need", &SAVES_NEED, 0},
     {NULL, NULL, 0}};
 static const Spec TOP = {.kind = K_OBJECT, .effect = MOD_EFFECT_FILE, .keys = TOP_KEYS};
 static const Key INI_KEYS[] = {

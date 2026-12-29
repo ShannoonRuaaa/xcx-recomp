@@ -438,6 +438,7 @@ void ui_pieces_down(VkDevice dev) {
     g_smp = VK_NULL_HANDLE;
 }
 
+const char *ui_pic_name(int pic) { return pic >= 0 && pic < npics ? pics[pic].name : ""; }
 int ui_pic_pieces(int pic) { return pic >= 0 && pic < npics ? pics[pic].n : 0; }
 int ui_pic_size(int pic, int piece, int *w, int *h) {
     if (piece < 0 || piece >= ui_pic_pieces(pic)) return 0;

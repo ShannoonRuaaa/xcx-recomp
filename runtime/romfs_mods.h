@@ -119,9 +119,11 @@ void romfs_mods_check_files(void);
 // 1 when romfs-enabled.txt is no longer as it was when the game read its data tables (romfs_mods_tables_changed can
 // also be 1 for an updated mod with the list unchanged).
 int romfs_mods_list_changed(void);
+// A mod's place in the list the game started with, 0 the top; -1 when it wasn't on then (or no list was read yet).
+int romfs_mods_start_rank(const char *id);
 // 0 when the game is at the title screen (it loaded the title's scene, at boot or after Return to Title, and no world
 // since), else 1: in the world (a save, or a new game) or not known, from the files it asks the archive for
-// (romfs_mod_declines). Restart now in the Mods tab asks first unless the game is known to be at the title: if the
+// (romfs_mod_declines). Restart now asks first unless the game is known to be at the title: if the
 // guess from file names is ever wrong, it asks once too often rather than skipping the question in the world.
 int romfs_game_in_world(void);
 // How mod id's data tables differ from what the game read at start-up: 1 its files were updated since (sizes or
@@ -148,22 +150,35 @@ int romfs_mods_restore_list(void);
 // the game reads those tables only once, so it needs a restart.
 int romfs_mods_tables_changed(void);
 // Merges the data tables the game read at start-up from the mods as they are now, on a thread of its own, so the next
-// start finds them made (bdat_merge_prepare; the F1 Mods tab's Merge now). 1 when it started; 0 when one is running
+// start finds them made (bdat_merge_prepare); romfs_mods_next does it when it is time. 1 when it started; 0 when one is running
 // or the game has read no data table yet.
 int romfs_mods_premerge(void);
 // 0: no merge made ahead for the mods as they are now; 1: one running; 2: made for them (what it said:
 // bdat_merge_next_status, bdat_merge_next_mod_tag).
 int romfs_mods_premerge_state(void);
-// The Mods tab's "merge automatically" (xcx.ini bdat_merge_auto): with it on, a list that stays changed for
-// AUTO_MS (romfs_mods.c) is merged ahead as by romfs_mods_premerge, without Merge now. Set saves xcx.ini.
-int romfs_mods_auto_merge(void);
-void romfs_mods_set_auto_merge(int on);
+// For the mod catalog, what the next start's data tables will be: as this run's (SAME: bdat_merge_overlaps holds), made
+// ahead (MADE: bdat_merge_next_overlaps), or not known yet (CHECKING). A change of the list, a mod's files, a version that waits or a
+// next-start setting leads to one merge ahead once nothing has changed for a moment, on a thread of its own, below normal priority.
+// Asked over and over by a worker thread while the catalog is open (it may read the mods' settings), never by the menu's.
+enum { ROMFS_NEXT_SAME, ROMFS_NEXT_CHECKING, ROMFS_NEXT_MADE };
+int romfs_mods_next(void);
+// With MADE: 1 for a mod that merge says nothing of, as its version that waits, or its variants for the next start, can't be judged yet.
+int romfs_mods_next_unknown(const char *id);
+// Whether the loaded mod id has files of data tables. Any thread.
+int romfs_mods_in_tables(const char *id);
+// The versions that wait for the next start (runtime/mod_library.c, from mod_journal.h): each mod's id, the folder below
+// the mods folder it waits in and a number for which copy it is, up to cap into out (NULL: none); the count. *stamp (may
+// be NULL): another number whenever what waits changed, cheap to ask. Set once, before the catalog is used.
+#define ROMFS_MODS_WAITS 512
+typedef struct { char id[65], folder[96]; uint64_t mark; } RomfsModsWait;
+typedef int (*RomfsModsWaits)(RomfsModsWait *out, int cap, uint64_t *stamp);
+void romfs_mods_next_waits(RomfsModsWaits fn);
 // The ids of romfs-enabled.txt in order, the top (winning) mod first, into ids; the count. All of them, those left out
 // (romfs_mods_unmet) too (the Mods tab lists those, saying why): what is loaded is romfs_mods_enabled.
 int romfs_mods_priority(char (*ids)[65], int cap);
-// Swaps the mod with the one above it (up) or below it in romfs-enabled.txt; 1 when the list was written, 0 when it
-// could not be (the log says why), -1 when there was nothing to move (the mod is no longer listed, or no mod is on
-// beyond it). Files follow
-// the new order the next time the game loads them, as with romfs_mods_set; the game reads its data tables at
-// start-up, so a new order for those applies at the next start.
-int romfs_mods_move(const char *id, int up);
+// Moves the mod to place (0 = the top) of what romfs_mods_priority lists, past the end = the last, in one write: the others
+// keep their order between them, and comments their lines. 1 when the list was written, 0 when it could not be (the log says
+// why), -1 when there was nothing to move (the mod is no longer listed, or there already). Files follow the new order the next
+// time the game loads them, as with romfs_mods_set; the game reads its data tables at start-up, so a new order for those applies
+// at the next start.
+int romfs_mods_move_to(const char *id, int place);

@@ -1,7 +1,10 @@
 // Our own mods. The list of them is our_mods below; XCX Setup installs the folders of those marked moved
 // (docs/mod-folders.md), and nothing here writes or deletes in one.
 //
-// The other built-in mods (docs/builtin-mods.md) are shipped inside xcx.exe and put in the mods folder at every start, before
+// No mod is shipped inside xcx.exe any more, so what follows has an empty list to install; it still turns off and deletes a
+// part an earlier build installed that is no mod of ours now.
+//
+// Built-in mods (docs/builtin-mods.md) shipped inside xcx.exe are put in the mods folder at every start, before
 // any game-file mod is read (Lua mods are read earlier, and a built-in is never one). Each is a game-file mod like any
 // other (mod.json, library.ini, romfs/), managed in the F1 Mods tab and XCX Setup, with three differences:
 // - it is built in because this build ships it (builtin_mods_ships), not because of a line in a file: Remove is grayed
@@ -60,7 +63,8 @@ typedef struct {
     int moved;
 } OurMod;
 #ifndef OUR_MODS   // tests/builtin_mods_check.c gives a list of its own
-#define OUR_MODS {"stack-size", 1}, {"target-lines", 1}, {"creator.hairstyles", 1},
+#define OUR_MODS {"battle-spoils", 1}, {"classic.enemy-index", 1}, {"positioning", 1}, {"stack-size", 1}, {"target-lines", 1}, \
+                 {"creator.hairstyles", 1}, {"feats", 1}, {"kill-chain", 1},
 #endif
 static const OurMod our_mods[] = {OUR_MODS {0, 0}};
 

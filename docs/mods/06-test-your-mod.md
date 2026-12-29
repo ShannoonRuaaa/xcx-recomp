@@ -55,7 +55,7 @@ a file in it. The same goes when `mods` itself is a link, and the check doesn't 
 | It does what you say it does | Play it. Try each setting at both ends. |
 | It survives a save | Save, quit, load, and look again. |
 | It can be turned off | Turn it off, restart if its row says so, and load a save made with it. |
-| It lives with others | Turn on another mod that changes the same thing, and swap the two under **Mod priority**. |
+| It lives with others | Turn on another mod that changes the same thing, and swap the two on the **Load order** tab. |
 
 ## Where to look when something is wrong
 

@@ -41,10 +41,17 @@ The eight main rows, with the number of children:
 | --- | --- | --- |
 | Party | 9 | 7 shown on a new save; the two Skell rows are hidden until the game's Skell flag (see below) is set |
 | Missions, Map, Active Members | none | open their screen |
-| Intel | 6 | children at `0x2762f00`, Achievements last; mods' pages ([mod-screens.md](mod-screens.md)) add up to two rows after it |
+| Intel | 6 | children at `0x2762f00` (span `0x2762d90`), Achievements last; the Feats mod appends a seventh, Feats, and mods' pages ([mod-screens.md](mod-screens.md)) add up to two rows after it |
 | Online | 5 | the mod menu appends a row when it is built in and a page is registered, and one for the runtime's own row (co-op's Return to Squad Leader, [sim-online/world.md](sim-online/world.md) "The range") |
 | Save | none (see menu-load-game.md: it becomes the Data row with two children) | opens the Save screen |
 | System | 6 | has the red new-item dot |
+
+The Online and Intel extras (`runtime/mod_menu_adapter.c`) share one copy of the eight parent rows: each menu build
+starts from the game's table, and the copy points the Online row, the Intel row or both at their longer child lists. A
+synthetic row uses its parent's plain handler and its label id; the label hook swaps in our text. The Online row's choose
+hook catches it before the handler runs, so the menu stays open on the sub-list. The Feats row has a mark in its `this`
+adjustment instead, and an entry hook on the handler answers for it (`rt_feats_row`): the menu waits (op 4) until the Feats
+screen has closed, so no button meant for the screen or its tutorial reaches the list.
 
 Every sub-list shares one layout and has nine slots. The layout has exactly eight main rows and nine sub rows
 (`mc_MenuTitle01..08`, `mc_SubMenuTitle01..09`; probing 09 or higher on the main list finds nothing). There is no way to

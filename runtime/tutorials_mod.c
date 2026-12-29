@@ -1,7 +1,7 @@
 // The tutorial a mod's folder declares (tutorials_from_mod in tutorials.h; the format: docs/mod-folders.md, "Tutorial"):
 // mod.json names the tab, the pages' pictures and the texts, which come from text/ (folder_text.c). The rest is
-// tutorials.c's, as for a tutorial written in code. A folder is one of our mods' (tutorials_from_mod) or a player's
-// (tutorials_from_folder).
+// tutorials.c's, as for a tutorial written in code. A folder is that of one of our features (tutorials_from_mod) or of a mod
+// with no code in the game (tutorials_from_folder).
 #include "folder_json.h"
 #include "folder_text.h"
 #include "host.h"
@@ -77,8 +77,9 @@ static int read_manifest(const char *dir, Declared *d) {
     }
     for (int i = 0; i < d->npages && i < TUTORIAL_PAGES; i++) text_clean(d->page[i].picture, 0);   // these two are written in log lines
     text_clean(d->opens, 0);
+    const int whole = folder_json_end(&j);   // it still reads the text
     free(s);
-    return folder_json_end(&j);
+    return whole;
 }
 
 static int made_of(const char *s, const char *chars) { return *s && !s[strspn(s, chars)]; }
@@ -156,7 +157,7 @@ static const char *shown(const char *name) {
     return NULL;
 }
 
-// owner: of a player's mod; NULL for one of ours, whose id in the mod state is its folder's name.
+// owner: of a mod with no code in the game; NULL for one of our features, whose id in the mod state is its folder's name.
 static ModTutorial *load(const char *mod, const char *owner) {
     static const char *const tabs[] = {"combat", "field", "menu", "system"};   // TUTORIAL_COMBAT ... TUTORIAL_SYSTEM
     ModTutorial *m = nmods < TUTORIALS_MAX && strlen(mod) < sizeof m->mod && strlen(owner ? owner : mod) < sizeof m->owner
@@ -249,4 +250,57 @@ int tutorials_from_folder(const char *folder, const char *owner, int *at_start) 
     if (!m->added) m->added = 1, tutorials_add(&m->t);
     *at_start = m->at_start;
     return 1;
+}
+
+// ---- the pages by themselves, for the mod catalog's own viewer: read from the folder when they are asked for, so the mod
+// may be off, or installed in this run. Nothing here touches what the game's tip window shows. Menu thread only.
+
+typedef struct {
+    char mod[64];
+    uint32_t hash;                              // of mod.json: an update of the mod is read as another list
+    char name[1 + TUTORIAL_PAGES][NAME];
+    FolderTextUse use[1 + TUTORIAL_PAGES];
+    FolderTexts texts;                          // folder_text.c keeps it current, so it lives on
+} ViewTexts;
+
+int tutorial_view(const char *mod, TutorialView *v) {
+    enum { KEPT = 64 };
+    static ViewTexts *kept[KEPT];
+    static int nkept;
+    Declared d = {0};
+    char dir[PLAT_PATH_MAX];
+    const char *root = romfs_mods_dir();
+    memset(v, 0, sizeof *v);
+    const int w = root && mod && *mod ? snprintf(dir, sizeof dir, "%s/%s", root, mod) : -1;
+    if (w < 0 || (size_t)w >= sizeof dir || !read_manifest(dir, &d) || !d.there) return 0;
+    if (d.npages > TUTORIAL_PAGES) d.npages = TUTORIAL_PAGES;
+    ViewTexts *t = NULL;
+    for (int i = 0; i < nkept && !t; i++)
+        if (kept[i]->hash == d.hash && !strcmp(kept[i]->mod, mod)) t = kept[i];
+    if (!t) {
+        if (nkept == KEPT || strlen(mod) >= sizeof t->mod || !(t = calloc(1, sizeof *t))) return 0;
+        snprintf(t->mod, sizeof t->mod, "%s", mod);
+        t->hash = d.hash;
+        memcpy(t->name[0], d.title, NAME);
+        for (int i = 0; i < d.npages; i++) memcpy(t->name[i + 1], d.page[i].text, NAME);
+        for (int i = 0; i <= d.npages; i++) t->use[i].name = t->name[i][0] ? t->name[i] : NULL;
+        t->texts = (FolderTexts){t->mod, FOLDER_TEXT_MENU, t->use, d.npages + 1, NULL};   // the catalog is in the menu's language
+        folder_texts_load(&t->texts);
+        kept[nkept++] = t;
+    }
+    v->texts = &t->texts;
+    for (int i = 0; i < d.npages; i++) {
+        v->text[v->npages] = i + 1;
+        if (!tutorial_view_text(v, v->npages)) continue;   // no such text: the page is left out, as in the game's window
+        if (picture_name_ok(d.page[i].picture)) memcpy(v->picture[v->npages], d.page[i].picture, sizeof v->picture[0]);
+        v->npages++;
+    }
+    return v->npages;
+}
+
+const char *tutorial_view_text(const TutorialView *v, int page) {
+    const FolderTexts *t = (const FolderTexts *)v->texts;
+    const int i = page < 0 ? 0 : v->text[page];
+    const char *name = t->use[i].name, *s = name ? folder_text(t, i) : NULL;
+    return s && s != name && *s ? s : NULL;   // the name itself: there is no such text
 }

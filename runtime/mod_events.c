@@ -14,6 +14,7 @@
 // "toast" also puts a card up for each defeat; "item:<type>:<id>" also gives one of that item at the first defeat.
 #include "mod_events.h"
 #include "dev_warp.h"
+#include "feats.h"
 #include "game_field.h"
 #include "host.h"
 #include "mod_state.h"
@@ -252,11 +253,11 @@ static void toasts_drop(void) {
     plat_mutex_unlock(&tlock);
 }
 
-// Every present. A card waits while the field's HUD is away or the game shows a notice of its own in that corner.
+// Every present. A card waits while the field's HUD is away, or the game's own notice or a feat's card is in that corner.
 static void toast_tick(uint64_t now) {
     if (atomic_load(&up) && now < atomic_load(&up_ms) + MOD_TOAST_MS) return;
     atomic_store(&up, 0);
-    if (field_hud_away() || field_notice_up()) return;
+    if (field_hud_away() || field_notice_up() || feats_notice(NULL, NULL, NULL) >= 0) return;
     plat_mutex_lock(&tlock);
     if (tfrom != tend) {
         snprintf(up_text, sizeof up_text, "%s", toasts[tfrom % TOASTS]);

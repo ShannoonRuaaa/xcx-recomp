@@ -1,5 +1,5 @@
-// The game's own numeral font and item icon sheet for our overlays (game_font.h), used by the Battle spoils panel and, the numerals, by mods' boxes.
-// Both files are read from the player's game at run time; the port carries none of their content.
+// The game's own numeral font and icon sheets for our overlays (game_font.h): the Battle spoils panel, Feats, the mod catalog's tutorials
+// and, the numerals, mods' boxes. The files are read from the player's game at run time; the port carries none of their content.
 //
 // numeric.wifnt ('LAFT'): a header, a hash table from codepoint to glyph, a glyph table of (codepoint u16, left u8,
 // advance u8) and one texture: an R8 signed distance field, Tegra block-linear, with the 40-byte LBIM footer at the
@@ -9,7 +9,7 @@
 // far outside, rises through about 128 at the outline and peaks inside the strokes; the game draws its outline and
 // shadow from the lower values.
 //
-// The icon sheet, icon_item.wilay (item categories) ('LAHD'): the layout header of collect_sheets.c with a cell table
+// The icon sheets, font_icon.wilay (button glyphs) and icon_item.wilay (item categories) ('LAHD'): the layout header of collect_sheets.c with a cell table
 // at 0x1e8 (count, 0, columns, rows, 1/columns, 1/rows, 0x2c) and a 0x1c-byte record per cell from 0x214 (1, 1, uv
 // width, uv height, u0, v0, u16 width, height). Its texture section (header word 0x24) gives at +0x1c the distance
 // to the texture data and at +0x20 the data's size, which here takes in the footer's page (the BC7 mips end before it).
@@ -24,6 +24,7 @@ extern "C" {
 #include "nvn_obj.h"
 #include "nvn_tex.h"
 #include "rom_archive.h"
+#include "input_glyphs.h"
 int nvn_deswizzle(const nvn_texdesc *d, unsigned level, unsigned layer, const void *src_storage, void *dst_linear,
                   size_t dst_pitch);
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -51,7 +52,12 @@ static const float EDGE = 110.0f, TRACK = -4.5f, DIGIT_H = 0.64f;
 // Roboto's ascent as a share of its ImGui size (hhea 1900 / (1900 + 500)): where the baseline sits in a line.
 static const float ASCENT = 0.7917f;
 
-struct Pending { int rect; float cx, cy; float s; };
+// The large copies (game_font_large) sit at this codepoint + the character's own, in the private use area.
+enum { LARGE_AT = 0xE100 };
+static const char LARGE_SET[] = "0123456789,.-";
+static float large_lead[128];   // per character: where its ink starts, as a share of the size
+
+struct Pending { int rect; float cx, cy; float s; ImWchar large; };
 static struct {
     uint8_t *field;        // the distance field, linear, w x h
     uint32_t w, h, cols;
@@ -105,7 +111,7 @@ ImFont *game_font_add(ImFontAtlas *fa, float px, const void *roboto_ttf, int rob
         nvn_tex_layout(&td, &L);
         if (L.size > tsize) break;
         F.field = (uint8_t *)malloc((size_t)w * h);
-        F.g = (Pending *)calloc(count, sizeof *F.g);
+        F.g = (Pending *)calloc(count + sizeof LARGE_SET, sizeof *F.g);   // the large copies too
         if (!F.field || !F.g || nvn_deswizzle(&td, 0, 0, d + tex, F.field, w)) break;
         F.w = w, F.h = h;
         F.cols = (uint32_t)sqrt((double)count);
@@ -149,6 +155,13 @@ ImFont *game_font_add(ImFontAtlas *fa, float px, const void *roboto_ttf, int rob
                                 : fa->AddCustomRectFontGlyph(font, cp, gw, gh, (adv + TRACK) * s,
                                                              ImVec2(-left * s - 1, ASCENT * px - base * s - 1));
             if (cp != 0x20) F.n++;
+            if (cp && cp < 0x80 && strchr(LARGE_SET, cp) && F.n < (int)(count + sizeof LARGE_SET)) {   // pen and offset in the font's size; the bake brings the corners to it
+                const float k = GAME_FONT_LARGE, ls = s * k;
+                Pending &b = F.g[F.n++];
+                b.cx = p.cx, b.cy = p.cy, b.s = ls, b.large = (ImWchar)(LARGE_AT + cp);
+                b.rect = fa->AddCustomRectFontGlyph(font, b.large, (int)ceilf(F.cw * ls) + 2, (int)ceilf(F.ch * ls) + 2,
+                                                    (adv + TRACK) * s, ImVec2(-left * s - 1 / k, ASCENT * px - base * s - 1 / k));
+            }
         }
         F.font = font;
         font_add_ms = ms_since(font_t0);
@@ -174,6 +187,11 @@ void game_font_bake(ImFontAtlas *fa) {
         const Pending &p = F.g[k];
         const ImFontAtlasCustomRect *r = fa->GetCustomRectByIndex(p.rect);
         if (!r || !r->IsPacked()) continue;
+        if (p.large) {
+            ImFontGlyph *g = F.font->FindGlyphNoFallback(p.large);
+            if (g) g->X1 = g->X0 + r->Width / GAME_FONT_LARGE, g->Y1 = g->Y0 + r->Height / GAME_FONT_LARGE;
+        }
+        int ink = r->Width;
         const float x1 = p.cx + F.cw, y1 = p.cy + F.ch;
         for (int y = 0; y < r->Height; y++)
             for (int x = 0; x < r->Width; x++) {
@@ -189,11 +207,33 @@ void game_font_bake(ImFontAtlas *fa) {
                     a = a < 0 ? 0 : a > 1 ? 1 : a;
                 }
                 px[(size_t)(r->Y + y) * tw + r->X + x] = (unsigned char)(a * 255 + 0.5f);
+                if (a > 0.5f && x < ink) ink = x;
             }
+        if (p.large && F.font->FindGlyphNoFallback(p.large))
+            large_lead[p.large - LARGE_AT] = (F.font->FindGlyphNoFallback(p.large)->X0 + ink / GAME_FONT_LARGE) / F.font->FontSize;
     }
     rt_log("game font: %d glyphs drawn into the atlas in %.1f ms (the atlas build and this: %.1f ms after the read)",
            glyphs, ms_since(t0), ms_since(font_t0) - font_add_ms);
     font_free();
+}
+
+const char *game_font_large(ImFont *font, const char *s, char *out, size_t n) {
+    size_t o = 0;
+    for (; *s && o + 4 <= n; s++) {
+        const unsigned cp = LARGE_AT + (unsigned char)*s;
+        if ((unsigned char)*s < 0x80 && strchr(LARGE_SET, *s) && font->FindGlyphNoFallback((ImWchar)cp)) {
+            out[o++] = (char)(0xE0 | cp >> 12), out[o++] = (char)(0x80 | (cp >> 6 & 0x3F)), out[o++] = (char)(0x80 | (cp & 0x3F));
+        } else {
+            out[o++] = *s;
+        }
+    }
+    if (n) out[o] = 0;
+    return out;
+}
+
+float game_font_lead(ImFont *font, const char *s) {
+    const unsigned char c = (unsigned char)*s;
+    return c < 0x80 && font->FindGlyphNoFallback((ImWchar)(LARGE_AT + c)) ? large_lead[c] : 0;
 }
 
 // ---- the icon sheet
@@ -208,7 +248,7 @@ struct Sheet {
     float uv[256][4];   // u0, v0, u1, v1 per cell
 };
 static Sheet sheets[GAME_SHEETS];
-static const char *const sheet_path[GAME_SHEETS] = {"ui/image/icon_item.wilay"};
+static const char *const sheet_path[GAME_SHEETS] = {"ui/image/font_icon.wilay", "ui/image/icon_item.wilay"};
 
 static int mem_type(VkPhysicalDevice phys, uint32_t bits, VkMemoryPropertyFlags want) {
     VkPhysicalDeviceMemoryProperties mp;
@@ -393,14 +433,155 @@ static int sheet_up(VkPhysicalDevice phys, VkDevice dev, VkQueue q, uint32_t que
     return ok;
 }
 
+static VkPhysicalDevice gl_phys;
+static VkDevice gl_dev;
+static VkQueue gl_queue;
+static uint32_t gl_family;
+
 int game_icons_up(VkPhysicalDevice phys, VkDevice dev, VkQueue q, uint32_t queue_family) {
+    gl_phys = phys, gl_dev = dev, gl_queue = q, gl_family = queue_family;
     int ok = 0;
     for (int k = 0; k < GAME_SHEETS; k++) ok += sheet_up(phys, dev, q, queue_family, sheets[k], sheet_path[k]);
     return ok;
 }
 
+// ---- controller glyph tiles: 64 x 64 RGBA8, one image each, made when first drawn
+struct GlyphTex {
+    int art = -1;
+    Sheet s;   // a one-cell sheet: its uv is the whole tile
+};
+static GlyphTex glyph_tex[16];
+
+static int glyph_tex_up(GlyphTex &G, int art) {
+    uint32_t px[64 * 64];
+    if (!gl_dev || !glyph_art_tile((unsigned)art, px)) return 0;
+    Sheet &I = G.s;
+    VkBuffer sb = VK_NULL_HANDLE;
+    VkDeviceMemory sm = VK_NULL_HANDLE;
+    VkCommandPool pool = VK_NULL_HANDLE;
+    int ok = 0;
+    do {
+        VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bi.size = sizeof px;
+        bi.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        if (vkCreateBuffer(gl_dev, &bi, NULL, &sb) != VK_SUCCESS) break;
+        VkMemoryRequirements mr;
+        vkGetBufferMemoryRequirements(gl_dev, sb, &mr);
+        int mt = mem_type(gl_phys, mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        ai.allocationSize = mr.size;
+        ai.memoryTypeIndex = (uint32_t)mt;
+        if (mt < 0 || vkAllocateMemory(gl_dev, &ai, NULL, &sm) != VK_SUCCESS || vkBindBufferMemory(gl_dev, sb, sm, 0) != VK_SUCCESS) break;
+        void *map = NULL;
+        if (vkMapMemory(gl_dev, sm, 0, VK_WHOLE_SIZE, 0, &map) != VK_SUCCESS) break;
+        memcpy(map, px, sizeof px);
+        vkUnmapMemory(gl_dev, sm);
+        VkImageCreateInfo ii = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        ii.imageType = VK_IMAGE_TYPE_2D;
+        ii.format = VK_FORMAT_R8G8B8A8_UNORM;
+        ii.extent = {64, 64, 1};
+        ii.mipLevels = 1;
+        ii.arrayLayers = 1;
+        ii.samples = VK_SAMPLE_COUNT_1_BIT;
+        ii.tiling = VK_IMAGE_TILING_OPTIMAL;
+        ii.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        if (vkCreateImage(gl_dev, &ii, NULL, &I.img) != VK_SUCCESS) break;
+        vkGetImageMemoryRequirements(gl_dev, I.img, &mr);
+        mt = mem_type(gl_phys, mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        ai.allocationSize = mr.size;
+        ai.memoryTypeIndex = (uint32_t)mt;
+        if (mt < 0 || vkAllocateMemory(gl_dev, &ai, NULL, &I.mem) != VK_SUCCESS || vkBindImageMemory(gl_dev, I.img, I.mem, 0) != VK_SUCCESS) break;
+        VkCommandPoolCreateInfo pi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        pi.queueFamilyIndex = gl_family;
+        pi.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+        if (vkCreateCommandPool(gl_dev, &pi, NULL, &pool) != VK_SUCCESS) break;
+        VkCommandBufferAllocateInfo ci = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        ci.commandPool = pool;
+        ci.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        ci.commandBufferCount = 1;
+        VkCommandBuffer cb;
+        if (vkAllocateCommandBuffers(gl_dev, &ci, &cb) != VK_SUCCESS) break;
+        VkCommandBufferBeginInfo cbi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        cbi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        vkBeginCommandBuffer(cb, &cbi);
+        VkImageMemoryBarrier b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = I.img;
+        b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+        VkBufferImageCopy cp = {};
+        cp.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        cp.imageExtent = {64, 64, 1};
+        vkCmdCopyBufferToImage(cb, sb, I.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &cp);
+        b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        b.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+        vkEndCommandBuffer(cb);
+        VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        si.commandBufferCount = 1;
+        si.pCommandBuffers = &cb;
+        // its own fence, as in sheet_up
+        VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        VkFence done = VK_NULL_HANDLE;
+        if (vkCreateFence(gl_dev, &fi, NULL, &done) != VK_SUCCESS) break;
+        vk_queue_lock();
+        VkResult sr = vkQueueSubmit(gl_queue, 1, &si, done);
+        vk_queue_unlock();
+        if (sr == VK_SUCCESS) sr = vkWaitForFences(gl_dev, 1, &done, VK_TRUE, UINT64_MAX);
+        vkDestroyFence(gl_dev, done, NULL);
+        if (sr != VK_SUCCESS) break;
+        VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = I.img;
+        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vi.format = ii.format;
+        vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        if (vkCreateImageView(gl_dev, &vi, NULL, &I.view) != VK_SUCCESS) break;
+        VkSamplerCreateInfo smi = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        smi.magFilter = smi.minFilter = VK_FILTER_LINEAR;
+        smi.addressModeU = smi.addressModeV = smi.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        if (vkCreateSampler(gl_dev, &smi, NULL, &I.smp) != VK_SUCCESS) break;
+        I.set = ImGui_ImplVulkan_AddTexture(I.smp, I.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        if (!I.set) break;
+        I.count = 1, I.uv[0][0] = I.uv[0][1] = 0, I.uv[0][2] = I.uv[0][3] = 1;
+        ok = 1;
+    } while (0);
+    if (pool) vkDestroyCommandPool(gl_dev, pool, NULL);
+    if (sb) vkDestroyBuffer(gl_dev, sb, NULL);
+    if (sm) vkFreeMemory(gl_dev, sm, NULL);
+    if (!ok) sheet_down(gl_dev, I);
+    return ok;
+}
+
+int game_glyph_draw(ImDrawList *dl, int art, ImVec2 p0, ImVec2 p1, ImU32 col) {
+    if (art < 0 || !gl_dev) return 0;   // no device yet: not a tile that failed
+    GlyphTex *G = NULL;
+    for (GlyphTex &g : glyph_tex)
+        if (g.art == art) G = &g;
+    if (!G) {
+        for (GlyphTex &g : glyph_tex)
+            if (g.art < 0) {
+                G = &g;
+                break;
+            }
+        if (!G) return 0;
+        G->art = art;   // a tile that cannot be made stays marked (no set): not retried every frame
+        if (!glyph_tex_up(*G, art)) rt_log("glyph tile %d: texture not made", art);
+    }
+    if (!G->s.set) return 0;
+    dl->AddImage((ImTextureID)G->s.set, p0, p1, ImVec2(0, 0), ImVec2(1, 1), col);
+    return 1;
+}
+
 void game_icons_down(VkDevice dev) {
     for (Sheet &I : sheets) sheet_down(dev, I);
+    for (GlyphTex &g : glyph_tex) sheet_down(dev, g.s), g.art = -1;
+    gl_dev = VK_NULL_HANDLE;
 }
 
 int game_icons_count(int sheet) { return sheet >= 0 && sheet < GAME_SHEETS ? sheets[sheet].count : 0; }

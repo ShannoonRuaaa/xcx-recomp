@@ -8,6 +8,7 @@
 
 static const char *setting = "", *system_lang = "en-US";
 static unsigned version;
+static int bad_match, bad_fixed;
 static int font = 1, lookup = 1, requested;
 
 unsigned cfg_version(void) { return version; }
@@ -24,7 +25,13 @@ int plat_font_path(const char *lang, char *out, size_t cap, int use_fc, int *fac
     snprintf(out, cap, "%s", lang);
     return font;
 }
-int64_t plat_file_size(const char *path) { return 1024; }
+uint8_t *plat_file_read(const char *path, uint64_t *size) {
+    (void)path;
+    *size = 128;
+    uint8_t *data = calloc(1, *size);
+    if (!(requested ? bad_match : bad_fixed)) data[1] = 1;
+    return data;
+}
 const char *cfg_get(const char *name) { return NULL; }
 void rt_log(const char *fmt, ...) {}
 static void check_lang(const char *value, const char *want) {
@@ -61,6 +68,7 @@ int main(void) {
     static const char *const codes[] = {"en", "zh-Hans", "zh-Hant", "ja", "ko", "fr", "de", "it", "es", "nl", "pt"};
     for (size_t i = 0; i < sizeof codes / sizeof *codes; i++) {
         check_lang(codes[i], codes[i]);
+        for (int id = 0; id < UI_TEXT_COUNT; id++) assert(ui_text_in(codes[i], id));   // never NULL, not even for a text without English
         for (int id = 0; id < UI_TEXT_COUNT; id++)
             if (ui_text_defined("en", id) && !ui_text_defined(codes[i], id))
                 assert(ui_text_in(codes[i], id) == ui_text_in("en", id));
@@ -80,7 +88,17 @@ int main(void) {
     check_lang("unknown", "en");
     check_lang("ru", "en");   // a setting from before Russian was removed
     check_lang("ja", "ja");
+#ifndef _WIN32
     assert(requested);
+    bad_match = 1;
+    check_lang("ja", "ja");
+    assert(!requested);   // invalid fontconfig result, usable fixed path
+#endif
+    bad_fixed = 1;
+    check_lang("zh-TW", "en");
+    check_lang("ja", "en");
+    check_lang("ko", "en");
+    bad_match = bad_fixed = 0;
     lookup = 0;
     check_lang("ja", "ja");
     assert(!requested);

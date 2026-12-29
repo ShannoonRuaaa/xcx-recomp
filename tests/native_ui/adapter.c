@@ -92,7 +92,8 @@ void input_block(int on){if(on)blocks_on++;else blocks_off++;}
 // The prompt is the menu language's text for UI_NATIVE_JOIN_CODE_PROMPT: the fixture's menu language answers a non-ASCII text, to see it cross as UTF-16.
 static const char *menu_prompt="Join \xc3\xa9\xe5\x8a\xa0";static uint16_t entry_prompt[0x101];
 static const char *menu_label="In squad";const char *menu_text(UiTextId id){return id==UI_NATIVE_JOIN_CODE_PROMPT?menu_prompt:"";} // the label is the game's language (ui_text), not the menu's
-const char *ui_text(UiTextId id){return id==UI_NATIVE_IN_SQUAD_LABEL?menu_label:"";}
+static int kept_out;int online_kept_out(int mode){return kept_out&&mode==ONLINE_COOP;} // a mod that is not for co-op runs
+const char *ui_text(UiTextId id){return id==UI_NATIVE_IN_SQUAD_LABEL?menu_label:id==UI_COOP_KEPT_OUT?"Not with this mod.":id==UI_COOP_KEPT_OUT_TOAST?"Not now.":"";}
 size_t swkbd_utf8_to_utf16(const char *s,uint16_t *out,size_t cap){size_t k=0;for(const unsigned char *p=(const unsigned char *)s;*p&&k<cap;){if(*p<0x80){out[k++]=*p++;}else if(*p<0xe0){out[k++]=(uint16_t)(((p[0]&0x1f)<<6)|(p[1]&0x3f));p+=2;}else{out[k++]=(uint16_t)(((p[0]&0x0f)<<12)|((p[1]&0x3f)<<6)|(p[2]&0x3f));p+=3;}}return k;}
 int text_entry_run(const SwkbdRequest *req,uint16_t *out,size_t cap,size_t *n){memcpy(entry_prompt,req->prompt,sizeof entry_prompt);entry_max=req->max_len;entry_min=req->min_len;entry_game_presents=req->game_presents;size_t len=strlen(entry_text),k=len<cap?len:cap;for(size_t i=0;i<k;++i)out[i]=(uint8_t)entry_text[i];*n=k;return entry_confirmed;}
 static int player_answers(int confirmed,const char *text){if(!entry_fn)return 0;entry_confirmed=confirmed;entry_text=text;void (*f)(void *)=entry_fn;void *a=entry_arg;entry_fn=NULL;f(a);return 1;}
@@ -605,6 +606,18 @@ int main(void){
     assert(rt_native_ui_test_card_call(MOD_NATIVE_PLAY_PRIVATE,NULL,mod_native_ui_begin(),0)==1);mod_native_ui_details(&nd);assert(nd.mode==ONLINE_ADDON_MODE_JOINED&&!nd.passcode[0]);
     assert(rt_native_ui_test_card_call(MOD_NATIVE_PLAY_PRIVATE,NULL,mod_native_ui_begin(),1)==1);mod_native_ui_details(&nd);assert(nd.mode==ONLINE_ADDON_MODE_IN_SQUAD&&!strcmp(nd.passcode,"31337")); // the decision: that session
     fake_ret[3]=2;ext_on_now=0; }
+  // While a mod that is not for co-op runs, no card reaches the add-on: Create and Join end as a failure with the reason and ask no passcode,
+  // Play with Friends shows it as the toast. A join for a session already up still shows that session.
+  { extern int rt_native_ui_test_card_call(unsigned,const char *,unsigned,int);unsigned calls=fake_calls[1]+fake_calls[2]+fake_calls[3],asked=spawns;char why[80];
+    kept_out=1;
+    for(int card=2;card<4;++card){
+     unsigned wait=mod_native_ui_begin();assert(rt_native_ui_test_card_call((unsigned)card,"ABC",wait,0)==2&&mod_native_ui_result()==MOD_NATIVE_FAILED);
+     mod_native_ui_message(why,sizeof why);assert(!strcmp(why,"Not with this mod."));mod_native_ui_end(); }
+    assert(confirm_option_fake(0xb)&&view_state()!=0&&state_hook(B+0x71631c)&&view_state()==0x17);ST8((uint64_t)view_page+0x94,0);
+    ST8((uint64_t)view_page+0x94,0xe);dialog_answer=1;assert(state_hook(B+0x71631c)&&spawns==asked&&view_state()==0xf&&state_hook(B+0x71631c)&&view_state()==0x17);ST8((uint64_t)view_page+0x94,0);
+    assert(rt_native_ui_test_card_call(MOD_NATIVE_PLAY_WITH_FRIENDS,NULL,0,0)==1);
+    assert(fake_calls[1]+fake_calls[2]+fake_calls[3]==calls);
+    kept_out=0; }
   // A long passcode does not fit the field: the field shows the add-on's short text (or nothing) and the whole code is on the clipboard.
   { const char *code="ABCDEFGH-12345";d=(OnlineAddonDetails){.passcode=code,.mode=ONLINE_ADDON_MODE_DEFAULT,.field="ABC-12"};unsigned clips=clip_calls;
     assert(confirm_option_fake(0xb)&&online_addon_report_details(OPEN_WAIT,&d)&&state_hook(B+0x71631c)&&!strcmp(open_text,"ABC-12")&&clip_calls==clips+1&&!strcmp(clip,code));hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0);

@@ -79,6 +79,9 @@ void mod_rules_update(void);
 enum { MOD_RULES_AT = 96 };
 int mod_rules_check(const char *folder, char *why, size_t cap, char *at);
 int mod_rules_read(uint32_t generation);   // 1 when they were read at this romfs_mods_generation, and since mod_state.c read the mods
+// mod_state_forget for owner, whose rules then start over as after a load: the values they hold would otherwise go back
+// into the save with the next event. How many entries went.
+int mod_rules_forget(const char *owner);
 // A value of an owner's rules now; 0 when not found (found tells). Any thread (host.value, runtime/mod_game.c).
 uint32_t mod_rules_value(const char *owner, const char *name, int *found);
 // What a mod's drawing reads of its rules (runtime/mod_draw.c). mod_rules_version moves whenever a value may have changed (one atomic

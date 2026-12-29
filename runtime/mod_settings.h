@@ -60,6 +60,9 @@ void mod_ui_snapshot_since(ModSnapshot *out);
 // One view's state without a snapshot (one is too big for a stack): 1 when mod id is loaded and, page given, its page
 // is that one.
 int mod_ui_loaded(const char *id,const char *page);
+// The ids of the Lua mods whose script this start runs (loaded, starting or stopped by a fault), up to cap: how many.
+int mod_ui_running(char (*ids)[65],int cap);
+uint64_t mod_ui_changes(void);   // another number whenever a view may have changed: a script started, stopped or gave another page
 void mod_ui_interaction(int active);
 int mod_ui_submit(const ModAction *action);
 int mod_ui_action_current(const ModAction *action);

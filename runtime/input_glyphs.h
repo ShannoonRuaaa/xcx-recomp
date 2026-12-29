@@ -44,6 +44,7 @@ int glyph_art_variant(int art, int appearance);
 int glyph_appearance_parse(const char *value);
 const char *glyph_art_name(unsigned art);
 unsigned glyph_art_count(void);
+int glyph_art_tile(unsigned art, uint32_t *tile);     // one tile as stored: 64x64 RGBA8; 0 when there is no such art.
 int glyph_art_pixels(unsigned art, uint32_t *pixels); // 512x192 owned destination, all five verified UV tiles.
 // Inline text icons: the virtual buttons A, B, X, Y, L, R, ZL, ZR in that order. Each decision is made on its own (so one
 // ambiguous or unbound action keeps only itself native) from the same snapshot; art[i] is an art id or -1 for Original.

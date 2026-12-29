@@ -10,13 +10,13 @@ world's region map is put together the same way from region mods' paint files ([
 The merge follows four aims, in this order of weight when they pull apart:
 
 1. **Priority settles like changes.** When two mods change the same thing, the one higher in `romfs-enabled.txt`
-   (the F1 Mods tab's **Mod priority** list) wins.
+   (the mod catalog's **Load order** tab) wins.
 2. **The result holds together.** The aim is not that every mod's every change survives, but that the merged data is
    consistent enough that the game isn't broken.
 3. **When a change can't be combined safely, it is left out**, even when priority would allow it. Leaving the game's
    own data (or the other mod's) in place is the default.
 4. **Everything that didn't go to plan is reported**: in the game's log, the report file next to the merged file, and
-   the Mods tab. The point is understanding what to expect, not necessarily acting on it.
+   the Load order tab. The point is understanding what to expect, not necessarily acting on it.
 
 **What to ship.** Tables of only some rows ("Tables of only some rows", below): they change, add and remove rows, and say
 nothing about the rest. A whole table is only for another order of the rows. It is a photograph of one version of the
@@ -311,50 +311,61 @@ and one line per event:
 - **caveat**: something used that may not behave as its mod expects (rows renumbered, among them its own added rows that
   come after the game's rows it lacks, a removed row kept, rows an older mod without a `mod.json` adds by number);
 - **kept**: what of the game's a mod's whole tables lack, which stays in the game ("What a whole table lacks"). In the
-  report and the log, not in the Mods tab, and no conflict;
+  report and the log, not in the Load order tab, and no conflict;
 - **adds nothing**: a mod every one of whose changed tables a higher mod has exactly alike (rows, columns and
   values), so turning it off changes nothing: a mod's single pieces under its own whole version, for one. Listed
   after the mods are read and before the tables are merged; not a conflict, and not counted as one;
 - **partly alike**: a mod some (not all) of whose changed tables a higher mod has exactly alike: how many of them,
   and which mods. Listed with the adds-nothing lines; not a conflict either;
+- **overlap**: a table in which two mods change some of the same values: how many of those both set alike and how many
+  differently, with a fingerprint of each mod's values there. The list of mods reads these lines: values set alike are a
+  quiet note on both mods, values set differently say which of the two wins. In the report only, and neither an event
+  nor a conflict;
 - **english**: in another language's text file, a table whose rows are a mod's English ones, as the mod has no copy
   of it for that language, or a whole English table that couldn't stand in (above). In the report only: not in the
-  log or the Mods tab, and neither an event nor a conflict.
+  log or the Load order tab, and neither an event nor a conflict.
 - **patched**: a table in which a mod changes rows other mods add (`"$of"`), how many and whose, and how many English
-  ones were not used because that mod has them in the language. In the report and the log, not in the Mods tab, and no
+  ones were not used because that mod has them in the language. In the report and the log, not in the Load order tab, and no
   conflict.
 
-The log has the same lines (the first few of each merge), and the Mods tab shows the counts and the caveats and
-left-out changes of this run. In its Mod priority list each mod's row also carries what the merges said about it
+The log has the same lines (the first few of each merge), and the Load order tab shows the counts and the caveats and
+left-out changes of this run. There each mod's row also carries what the merges said about it
 ("adds nothing", "2 left out", "13/22 tables alike", per file when it has lines in several); selecting that note shows
-the mod's own lines from the reports under its row. Every row has a **Turn off** button beside its Up and Down. A mod
-turned off and on again (here or in the library) while the game runs goes back where it was; any other mod turned on
-goes last, at the lowest priority, and is moved up from here if it should win. That is the rule for a mod turned on
-in the game, from the Mod priority list or the library, and the one for any mod manager writing `romfs-enabled.txt`
-(XCX Setup still puts a mod it turns on first, until #194). The library's picked mod says where it is in the list
-("Priority 2 of 8").
+the mod's own lines from the reports under its row. A row is moved by picking it up and carrying it (A, or a drag with
+the mouse) and turned off with X ([mod-catalog.md](mod-catalog.md#load-order)); the list is written when the mod is put
+down. A mod turned off and on again (here or on its page) while the game runs goes back where it was; any other mod
+turned on goes last, at the lowest priority, and is moved up from here if it should win. That is the rule for a mod
+turned on in the game, from the Load order tab or the mod's page, and the one for any mod manager writing
+`romfs-enabled.txt` (XCX Setup still puts a mod it turns on first, until #194). The mod's page says where it
+is in the list ("number 2 in Load order").
 
-The game reads most of its data tables only at start-up (a scene's text is read with the scene), so once
-the mods change while it runs (another order, a mod turned on or off, or a mod's files updated: their sizes and last-write times count) the Mods tab says the change
-applies after a restart and offers **Merge now**: the new list is merged in the background (half the logical
-processors, at most 4, below normal priority), its lines and tags are shown as the next start's, and the files land in
-the cache with their quick note, so the next start uses them as they are. **Merge automatically when the mods change**
-(xcx.ini `bdat_merge_auto`) does the same by itself 1.5 s after the last change. **Revert to the start-up list**
-writes the list back as the game started with it, and **Restart now** starts a new copy of the game that waits for
+The game reads most of its data tables only at start-up (a scene's text is read with the scene), so once the mods
+change while it runs (another order, a mod turned on or off, or a mod's files updated: their sizes and last-write times
+count) the Load order tab says the change applies after a restart, and the new list is merged by itself 0.7 s after the last change, in the background (half the logical
+processors, at most 4, below normal priority). Its lines and tags are shown as the next start's, and the files land in
+the cache with their quick note, so the next start uses them as they are. The mods' pages, their cards and
+**Needs attention** need that merge as well: they say who wins between two
+mods as the next start will have it (`romfs_mods_next`). That merge takes a setting's value for the next start. Until it is done, a page says the mod is
+being checked. Nothing is merged when nothing changed, or while the menu is closed. (`bdat_merge_auto` in xcx.ini, from
+earlier versions, no longer does anything.) **Revert to the start-up list**
+writes the list back as the game started with it. **Restart now**, in the restart bar above F1 > Mods and the mod
+catalog while any change waits for the next start, starts a new copy of the game that waits for
 this one to close, then closes it; in the world (a save loaded or a new game started, not at the title screen) it asks
 first, since anything since the last save would be lost. The new copy gets the old one's process id in the environment
 variable `XCX_RESTART_AFTER` (`rt_restart_game`, `runtime/main.c`) and, before it claims memory, files or the window,
 waits up to two minutes for that process to close, then removes the variable so nothing it starts inherits it. If the
 old game hasn't closed by then, the new copy says so in a message box and doesn't start, so two games never run on one
-save. A second press while the window closes starts nothing more.
+save. A second press while the window closes starts nothing more. On Windows the new copy starts under the program
+that started the game, so a launcher or Steam goes on seeing it. On Linux there is no second process: once the window
+has closed, the same process runs the program again (`plat_restart`, `runtime/platform/platform.h`).
 
 To find these changes, mod files are looked at only when the list changes, when the library updates a mod, when a
-merge is made ahead, and while the Mods tab is open (one look for all its rows, once a second, four times a second while
+merge is made ahead, and while the Load order tab is open (one look for all its rows, once a second, four times a second while
 a merge runs or is about to); with the menu closed, nothing else touches a mod file after the start-up merges. A mod
-updated on disk by another program while the menu is closed is seen the next time the Mods tab opens, or else at the
+updated on disk by another program while the menu is closed is seen the next time the Load order tab opens, or else at the
 next start, which merges whatever it finds. This look uses sizes and last-write times only. A start that finds the
 cache uses more: each mod file's change time and its identity on its volume, which a copy tool can't carry over, on
 the file systems known to keep them (NTFS and ReFS on local drives on Windows, never a network share; ext4, btrfs,
 xfs, f2fs, zfs, bcachefs, tmpfs and overlayfs on Linux), and otherwise reads and hashes the mod files. So a copy tool
-that keeps a file's size and dates can update a mod without the Mods tab noticing, and the next start still merges it
+that keeps a file's size and dates can update a mod without the Load order tab noticing, and the next start still merges it
 again.

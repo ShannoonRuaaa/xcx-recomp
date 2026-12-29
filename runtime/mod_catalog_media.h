@@ -1,9 +1,11 @@
 // The mod catalog's picture rules (docs/mod-catalog-cards.md, "Pictures"):
 // what a mod's cover and gallery pictures may be, and what the catalog does with one past a limit. Plain C, no
-// platform calls, so tests build it alone; ui/catalog_covers.cpp (the loader) asks it.
+// platform calls, so tests build it alone; ui/catalog_covers.cpp (the loader) and ui/catalog_page.cpp (the gallery)
+// ask it.
 //
 // A mod gives one cover (the card, and the first picture of its page) and up to CAT_SHOTS gallery pictures, all files
-// in its own folder, PNG or JPEG. No video: there is no decoder we can ship, so a mod may give a video link instead.
+// in its own folder, PNG or JPEG. No video: there is no decoder we can ship, so a mod may give a video link instead,
+// which the page shows as text.
 #pragma once
 
 #include <stddef.h>
@@ -28,6 +30,7 @@ enum { CAT_PIC_COVER = 0, CAT_PIC_GALLERY = 1, CAT_PIC_KINDS };
 #define CAT_MEDIA_GALLERY_W 1920
 #define CAT_MEDIA_GALLERY_H 1080
 #define CAT_MEDIA_GALLERY_BYTES (500u << 10)    // 500 KB: every picture but a mod's cover
+#define CAT_MEDIA_MOD_BYTES (4u << 20)          // 4 MB: all pictures of a mod's page together
 #define CAT_MEDIA_HARD_DIM 4096                 // stb_image is built with this cap (ui/catalog_covers.cpp)
 
 enum { CAT_MEDIA_OK = 0, CAT_MEDIA_SCALED = 1, CAT_MEDIA_SKIP = 2 };
@@ -44,6 +47,12 @@ const char *cat_media_size(uint64_t bytes, char *out, size_t cap);
 // too) or CAT_MEDIA_SKIP (too many bytes, too big for the decoder, not a picture). why gets one English line for the
 // log and the author's view of the page ("" when OK).
 int cat_media_judge(int kind, uint64_t bytes, int w, int h, char *why, size_t cap);
+
+// A mod's pictures in page order (the cover first, then the gallery), each bytes[i] long (< 0: missing): the first
+// index past the mod's CAT_MEDIA_MOD_BYTES, n when they all fit. Missing files and files skipped for their own size
+// (past the kind's byte limit) do not count, since they are never loaded; give a file named twice as missing the
+// second time. kinds[i] is CAT_PIC_*.
+int cat_media_budget_cut(const int64_t *bytes, const int *kinds, int n);
 
 #ifdef __cplusplus
 }

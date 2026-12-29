@@ -2164,6 +2164,8 @@ static void companions(void) {
         put8(copy_actor + 0xb4, 3), move.x[0] = copy_actor;
         CHECK(!rt_coop_behaviour_move(&move) && move.x[0] == copy_actor, "an actor of another type was left out");
         put8(copy_actor + 0xb4, 2);
+        CHECK(coop_players_elsewhere(copy_actor) && coop_players_elsewhere(player_actor), "a character of another game's counts as ours");
+        CHECK(!coop_players_elsewhere(coop_actor(in_entry(0))), "this game's player counts as another game's");
     }
     // another joiner's object that names an entry is no one's: only the owner has companions
     uint64_t stray = companion_arrives(3, 1);
@@ -2184,6 +2186,7 @@ static void companions(void) {
         move.x[0] = copy_actor;
         CHECK(!rt_coop_behaviour_move(&move) && move.x[0] == copy_actor,
               "a movement input was left out after the session");
+        CHECK(!coop_players_elsewhere(copy_actor), "after the session a character counts as another game's");
     }
     CHECK(party.returned == 2 && !memcmp(data[1], (void *)(uintptr_t)data_at(1), 0x748) &&
           !memcmp(data[2], (void *)(uintptr_t)data_at(2), 0x748), "this game's members: %d back", party.returned);

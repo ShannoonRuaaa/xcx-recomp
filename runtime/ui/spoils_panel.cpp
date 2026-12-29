@@ -1,6 +1,6 @@
 // Battle spoils at Streamlined: what was taken after a fight, in place of the game's window (battle_spoils.c,
-// spoils_list.h). A panel low in the middle in the game's own UI look, its frame painted from our pieces
-// (tools/ui_paint/pieces/spoils_*.toml, built into the exe; ui/ui_pieces.h) and drawn the way the game draws its UI: a
+// spoils_list.h). A panel low in the middle in the game's own UI look, its frame from the pictures in the mod's folder
+// (mods/battle-spoils/art, ui_pic_mod; painted by tools/ui_paint/pieces/spoils_*.toml), drawn the way the game draws its UI: a
 // flat dark body, a stepped line that opens into a readout cell for the counts (cyan label, white value, the game's
 // numerals), one heavy bright slant and a slate foot. Under the title a short reel steps through the loot one line at a
 // time under a cyan plate, every line at one text size, in soft text (a blurred shadow, no hard outline). A rarity bar
@@ -19,6 +19,7 @@
 #include "ui/spoils_panel.h"
 #include "ui/menu.h"
 #include "mod_draw.h"
+#include "feats.h"
 #include "ui/game_font.h"
 #include "ui/ui_pieces.h"
 #include "ui/button_tiles.h"
@@ -41,8 +42,9 @@ void gfx_fit_rect(int cw, int ch, int dw, int dh, int out[4]);
 static uint32_t g_font_gen;   // rt_spoils_list_glyphs as of the atlas
 static ImFont *g_numerals;    // the game's numeral font in the atlas, NULL when it couldn't be read
 
-// The game's numerals and icons are read once Battle spoils is Streamlined, the numerals also for a mod that draws a box: with neither
-// nothing is read or loaded.
+// The game's numerals and icons are read once Battle spoils is Streamlined or Feats is on, the numerals also for a mod that draws a box:
+// with none of them nothing is read or loaded.
+static bool art_wanted(void) { return rt_battle_spoils_on() || feats_on(); }
 static bool g_font_on, g_icons, g_tiles;   // the atlas was made for the panel; the icon sheet is up; so are the button tiles
 static bool g_numerals_asked;     // the atlas was made with the numerals, if they can be read
 static VkPhysicalDevice g_phys;
@@ -53,7 +55,7 @@ static VkFormat g_format;
 static void assets_up(void);
 
 bool spoils_panel_font_old(void) {
-    return g_font_gen != rt_spoils_list_glyphs(NULL) || (mod_draw_boxes() && !g_numerals_asked) || (rt_battle_spoils_on() && (!g_font_on || (g_dev && !g_icons)));
+    return g_font_gen != rt_spoils_list_glyphs(NULL) || (mod_draw_boxes() && !g_numerals_asked) || (art_wanted() && (!g_font_on || (g_dev && !g_icons)));
 }
 bool spoils_panel_live(void) { return rt_spoils_list_live(); }
 
@@ -62,7 +64,7 @@ static void names_font(ImFontAtlas *fa, float px, const void *latin, int latin_s
 
 void spoils_panel_font(ImFontAtlas *fa, float px, const void *latin, int latin_size, const ImWchar *ranges) {
     names_font(fa, px, latin, latin_size);
-    g_font_on = rt_battle_spoils_on();
+    g_font_on = art_wanted();
     g_numerals_asked = g_font_on || mod_draw_boxes();
     g_numerals = g_numerals_asked ? game_font_add(fa, px, latin, latin_size, ranges) : NULL;
     if (g_numerals) {
@@ -82,7 +84,7 @@ int spoils_panel_pool_need(void) {
     return ui_pieces_pool_need();
 }
 
-static void assets_up(void) {   // the icon sheet and the frame's pieces, once Battle spoils is Streamlined
+static void assets_up(void) {   // the icon sheets and the frame's pieces, once Battle spoils is Streamlined or Feats is on
     g_icons = true;
     game_icons_up(g_phys, g_dev, g_queue, g_family);
     if (ui_pieces_pool_need()) ui_pieces_up(g_phys, g_dev, g_queue, g_family, g_format);
@@ -97,15 +99,24 @@ void spoils_panel_tiles(void) {
     else ui_pieces_up(g_phys, g_dev, g_queue, g_family, g_format);
 }
 
-// Only kept here at Original: the icons and pieces go up with the font made once Battle spoils is Streamlined.
+// The mod catalog's tutorial window draws the game's buttons: the sheets alone, the first time it asks.
+static bool g_sheets;
+bool spoils_panel_icons(void) {
+    if (!g_dev) return false;
+    if (!g_sheets && !g_icons) game_icons_up(g_phys, g_dev, g_queue, g_family);
+    return g_sheets = true;
+}
+
+// Only kept here at Original: the icons and pieces go up with the font made once one of them is on.
 void spoils_panel_up(VkPhysicalDevice phys, VkDevice dev, VkQueue q, uint32_t queue_family, VkFormat format) {
     g_phys = phys, g_dev = dev, g_queue = q, g_family = queue_family, g_format = format, g_icons = false;
-    if (rt_battle_spoils_on()) assets_up();
+    if (art_wanted()) assets_up();
 }
 
 void spoils_panel_down(VkDevice dev) {
-    if (g_icons) ui_pieces_down(dev), game_icons_down(dev);
-    g_icons = g_tiles = false, g_dev = VK_NULL_HANDLE;
+    if (g_icons) ui_pieces_down(dev);
+    if (g_icons || g_sheets) game_icons_down(dev);
+    g_icons = g_sheets = g_tiles = false, g_dev = VK_NULL_HANDLE;
 }
 
 static void names_font(ImFontAtlas *fa, float px, const void *latin, int latin_size) {
@@ -160,26 +171,27 @@ static const char *word(ImFont *f, int w) {
 enum SpoilsPiece {
     SP_LINE_LOW, SP_SIDE, SP_ROW_ON, SP_BACK, SP_COUNTBAND, SP_LINE_HIGH, SP_BAND, SP_ON_DARK, SP_TAB, SP_TICKS, SP_N
 };
-static const struct { const char *name; int blend; } kSpoilsPieces[SP_N] = {
-    {"spoils_line_low", UI_BLEND_ADD}, {"spoils_side", UI_BLEND_ADD}, {"spoils_row_on", UI_BLEND_ADD},
-    {"spoils_back", UI_BLEND_ALPHA}, {"spoils_countband", UI_BLEND_ALPHA}, {"spoils_line_high", UI_BLEND_ADD},
-    {"spoils_band", UI_BLEND_ALPHA}, {"spoils_on_dark", UI_BLEND_ALPHA}, {"spoils_tab", UI_BLEND_ALPHA},
-    {"spoils_ticks", UI_BLEND_ADD},
+static const struct { const char *name; int blend, parts; } kSpoilsPieces[SP_N] = {   // parts: 3 stretch sideways
+    {"spoils_line_low", UI_BLEND_ADD, 3}, {"spoils_side", UI_BLEND_ADD, 1}, {"spoils_row_on", UI_BLEND_ADD, 3},
+    {"spoils_back", UI_BLEND_ALPHA, 3}, {"spoils_countband", UI_BLEND_ALPHA, 3}, {"spoils_line_high", UI_BLEND_ADD, 3},
+    {"spoils_band", UI_BLEND_ALPHA, 3}, {"spoils_on_dark", UI_BLEND_ALPHA, 3}, {"spoils_tab", UI_BLEND_ALPHA, 1},
+    {"spoils_ticks", UI_BLEND_ADD, 1},
 };
 static int g_spoils_pic[SP_N] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
 
-// Before ImGui's init (vk_up), whatever Battle spoils is set to: the pieces are registered, so the descriptor pool has
-// room for them; they are uploaded only once it is Streamlined (assets_up).
+// Before ImGui's init (vk_up), whether the mod is on or not: the pieces are registered, so the descriptor pool has room for
+// them; they are read and uploaded only once it is on (assets_up).
 static void spoils_frame_register(void) {
-    for (int i = 0; i < SP_N; i++) g_spoils_pic[i] = ui_pic_png(kSpoilsPieces[i].name);
+    for (int i = 0; i < SP_N; i++) g_spoils_pic[i] = ui_pic_mod("battle-spoils", kSpoilsPieces[i].name);
 }
 
-// 1 when every piece loaded; else the panel has a plain dark body.
+// 1 when every piece loaded, each in as many parts as it is drawn from (the folder can be edited); else the panel has a plain
+// dark body, which every text reads on.
 static int spoils_frame_ready(void) {   // asked each frame: the pieces go and come with the overlay's device
     static bool told;
     for (int i = 0; i < SP_N; i++)
-        if (ui_pic_pieces(g_spoils_pic[i]) == 0) {
-            if (!told) told = true, rt_log("battle spoils: frame pieces missing, a plain body instead");
+        if (ui_pic_pieces(g_spoils_pic[i]) != kSpoilsPieces[i].parts) {
+            if (!told) told = true, rt_log("battle spoils: %s is missing or not as painted, a plain body instead", ui_pic_name(g_spoils_pic[i]));
             return 0;
         }
     return 1;

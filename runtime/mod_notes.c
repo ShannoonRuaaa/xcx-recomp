@@ -860,7 +860,7 @@ static void ini_value(W *w, const char *key, const char *v, size_t n) {
         if (!n) note(w, v, MOD_NOTE_EMPTY_TEXT, effect, NULL, NULL);
         else if (n > 96) note(w, v, MOD_NOTE_LONG, effect, "96", NULL);
     } else if (!strcmp(key, "coop")) {
-        if (!list_has("|shared|local|", v, n)) note(w, v, MOD_NOTE_WORD, effect, a, "shared, local");
+        if (!list_has("|shared|local|never|", v, n)) note(w, v, MOD_NOTE_WORD, effect, a, "shared, local, never");
     } else {
         int count = 0;
         for (size_t i = 0; n && i <= n;) {   // a,b,c

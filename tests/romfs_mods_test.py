@@ -1,5 +1,5 @@
 """runtime/romfs_mods.c's "what changed since start-up" and its file patch rules (tests/romfs_mods_check.c): mod files
-are looked at only after a list change and when the Mods tab asks, one look serves every row, bdat_merge_auto waits
+are looked at only after a list change and when the Mods tab asks, one look serves every row, a merge ahead waits
 until the files stay put, a merge made ahead isn't made again and again, and between file patches and whole copies the
 higher mod's file wins. The avatar_beard_hooks_built that gen.py writes into main_table.c (recomp/avatar_beard.py
 TABLE_TEXT) is linked over the runtime library's weak copy: the check is built

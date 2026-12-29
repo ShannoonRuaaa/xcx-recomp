@@ -183,8 +183,8 @@ may lack, or has switched off. Such a mod says so in its `mod.json`:
   its section of the mod state stays dormant like any turned-off mod's. It stays in `romfs-enabled.txt` in its place,
   so the player's order is kept. Its cheats follow their own list (`cheats-enabled.txt`), as a turned-off mod's do.
 - **The log** says so at each change of the enabled mods (`romfs mods: ice-shelf left out: needs globe (unknown to
-  this build, or off)`). **The Mods tab** shows it on but not loaded, with what it needs: its state line in the
-  library reads "On, not loaded: needs globe", and its line in the priority list is greyed with the same words.
+  this build, or off)`). **The Load order tab** (F1 > Mods) shows it on but not loaded, with what
+  it needs: its line is greyed and reads "On, not loaded: needs globe".
 - **Switching a capability applies at the next look at the list** (the next file the game opens, or the Mods tab's
   next look). The mods are read again, so a mod that needs it comes in or goes out
   as if the player had switched it, and its saved state comes back with it. As for any mod switched while the game

@@ -111,7 +111,8 @@ typedef struct { char owner[64], name[96]; uint32_t value, gen; uint8_t runtime;
 typedef struct { char owner[64]; char *raw; } Raw;                                    // a section kept as it is
 
 // A mod's FrontierNav site: its number, and (in a save's records) its bytes in that save
-typedef struct { char owner[64], name[96]; uint32_t number; uint8_t state[SITE_BYTES]; } Site;
+// (forgot: its data was forgotten, mod_state_forget, while the game held the bytes in state)
+typedef struct { char owner[64], name[96]; uint32_t number; uint8_t state[SITE_BYTES], forgot; } Site;
 
 static PlatMutex lock = PLAT_MUTEX_INIT;
 static int off = -1, ready;
@@ -191,6 +192,7 @@ static char save_dir[1100];
 static char runtime_owners[MAX_OWNERS][64];   // mod_state_owner: sections always read, whatever mods are on
 static int nruntime_owners;
 static uint32_t loads;          // bumped whenever the state is replaced (mod_state_loads)
+static uint32_t forgets;        // bumped by each mod_state_forget, once what it drops is gone (mod_state_forgets)
 static uint32_t save_loads;     // the same for a save alone, not a change of the enabled mods (mod_state_save_loads)
 static uint32_t switches;       // bumped when the enabled mods change (mod_state_switches). These two are read every frame, without the lock
 static _Thread_local uint32_t cur_reward;   // the mod reward row this thread's grant tested last (0: a game row)
@@ -1305,6 +1307,7 @@ static void clear_state(uint32_t g) {
     nvals = n, val_listed = 0;
     while (nraws) drop_raw(nraws - 1);
     nsite_recs = 0;
+    for (int i = 0; i < nsites; i++) sites[i].forgot = 0;
     have_player = 0;   // the spot outside mod land stays: it is where the player was this session, not the save's
     player_owner[0] = 0;
 }
@@ -1729,10 +1732,18 @@ static Site *site_of(Site *list, int n, const char *owner, const char *name) {
         if (!strcmp(list[i].owner, owner) && !strcmp(list[i].name, name)) return &list[i];
     return NULL;
 }
+static const uint8_t NOT_FOUND[SITE_BYTES] = {0xfe};   // a site's bytes in a New Game
 static int cmp_site(const void *a, const void *b) {
     const Site *x = a, *y = b;
     int c = strcmp(x->owner, y->owner);
     return c ? c : strcmp(x->name, y->name);
+}
+
+// The bytes site s (of the game's table) is saved with: the game's, or not found while they are still those that were
+// forgotten (what is found after that counts again).
+static void site_now(uint64_t gd, const Site *s, uint8_t out[SITE_BYTES]) {
+    for (uint32_t b = 0; b < SITE_BYTES; b++) out[b] = LD8(gd + GD_FN_SITES + SITE_BYTES * s->number + b);
+    if (s->forgot && !memcmp(out, s->state, SITE_BYTES)) memcpy(out, NOT_FOUND, SITE_BYTES);
 }
 
 // "sites": { "mods": { "<mod id>": { "<name>": [number, its bytes], ... }, ... }, "save_time": ... }: the sites of the
@@ -1745,8 +1756,7 @@ static void write_sites(Out *o, uint64_t gd, uint32_t save_time) {
     for (int i = 0; i < nsites; i++) {
         list = grow(list, &cap, n + 1, sizeof *list);
         list[n] = sites[i];
-        for (uint32_t b = 0; b < SITE_BYTES; b++)
-            list[n].state[b] = LD8(gd + GD_FN_SITES + SITE_BYTES * sites[i].number + b);
+        site_now(gd, &sites[i], list[n].state);
         n++;
     }
     for (int i = 0; i < nsite_recs; i++) {
@@ -2908,12 +2918,18 @@ static int setting_option(const ModFeatureOption *o, double *v, int cap) {
 static ModPageSource page_source;   // runtime/mod_data_pages.c's mod_data_page, once installed
 void mod_state_page_source(ModPageSource page) { page_source = page; }
 
+static _Thread_local int ask_next;
+void mod_state_ask_next(int on) { ask_next = on; }
+
 // The mod's page into *v (malloc'd; NULL with the reason in why when it has none, or it is refused).
 static ModView *page_of(const char *folder, char *why, size_t cap) {
     ModView *v = malloc(sizeof *v);
     if (!v) rt_fatal("mod state: out of memory");   // not "no page": that would leave a mod with variants out
     int r = page_source ? page_source(folder, v) : 0;
-    if (r == 1) return v;
+    if (r == 1) {
+        for (int i = 0; ask_next && i < v->field_count; i++) v->fields[i].start_value = v->fields[i].value;
+        return v;
+    }
     if (why && cap) {
         if (r < 0) snprintf(why, cap, "its settings page is refused (%s)", v->diagnostic);
         else snprintf(why, cap, "its mod.json has no settings page");
@@ -3094,6 +3110,60 @@ int mod_state_count_values(const char *owner, const char *prefix) {
     return n;
 }
 
+// ---- the mod catalog's "Forget this save's data" (mod_state.h); the lock held while it counts or drops
+static int forget_locked(const char *owner, int drop) {
+    int n = 0, k = 0;
+    for (int i = 0; i < nvals; i++) {
+        int mine = !strcmp(vals[i].owner, owner);
+        n += mine && strcmp(vals[i].name, "logic/_seed");   // made again at once (runtime/mod_rules.c): nothing to forget
+        if (!drop || !mine) vals[k++] = vals[i];
+    }
+    if (drop) nvals = k, val_listed = 0;
+    for (int i = nraws - 1; i >= 0; i--)
+        if (!strcmp(raws[i].owner, owner)) {
+            n++;
+            if (drop) drop_raw(i);
+        }
+    k = 0;
+    for (int i = 0; i < nsite_recs; i++) {
+        int mine = !strcmp(site_recs[i].owner, owner);
+        // one in the game's table is counted below; one not found is nothing kept
+        n += mine && memcmp(site_recs[i].state, NOT_FOUND, SITE_BYTES) && !site_of(sites, nsites, owner, site_recs[i].name);
+        if (!drop || !mine) site_recs[k++] = site_recs[i];
+    }
+    if (drop) nsite_recs = k;
+    const uint64_t gd = LD64(GAMEDATA_PTR);
+    for (int i = 0; gd && i < nsites; i++) {   // the game holds these: the next save writes them as not found
+        uint8_t now[SITE_BYTES];
+        if (strcmp(sites[i].owner, owner)) continue;
+        site_now(gd, &sites[i], now);
+        if (!memcmp(now, NOT_FOUND, SITE_BYTES)) continue;
+        n++;
+        if (!drop) continue;
+        memcpy(sites[i].state, now, SITE_BYTES);
+        sites[i].forgot = 1;
+    }
+    return n;
+}
+
+int mod_state_has(const char *owner) {
+    if (!owner || !*owner || !mod_state_current()) return 0;   // also off with XCX_MOD_STATE=0
+    plat_mutex_lock(&lock);
+    int n = forget_locked(owner, 0);
+    plat_mutex_unlock(&lock);
+    return n;
+}
+
+int mod_state_forget(const char *owner) {
+    if (!owner || !*owner || !mod_state_current()) return 0;   // also off with XCX_MOD_STATE=0
+    plat_mutex_lock(&lock);
+    int n = forget_locked(owner, 1);
+    __atomic_add_fetch(&forgets, 1, __ATOMIC_ACQ_REL);
+    plat_mutex_unlock(&lock);
+    rt_log("mod state: forgot %d entries of %s in this save", n, owner);
+    return n;
+}
+
 // The answer of a declared flag by owner and name ("" none), the lock held (mod_state_flag_value, ..._set_flag).
 static void answer_of(const char *owner, const char *name, char answer[MOD_ID_ANSWER], int *say) {
     answer[0] = 0;
@@ -3189,6 +3259,10 @@ int mod_state_saved_version(const char *owner, char *out, int cap) {
 
 uint32_t mod_state_save_loads(void) {
     return __atomic_load_n(&save_loads, __ATOMIC_ACQUIRE);
+}
+
+uint32_t mod_state_forgets(void) {
+    return __atomic_load_n(&forgets, __ATOMIC_ACQUIRE);
 }
 
 int mod_state_current(void) {

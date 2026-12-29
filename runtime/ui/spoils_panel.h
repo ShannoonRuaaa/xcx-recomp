@@ -17,5 +17,6 @@ void spoils_panel_up(VkPhysicalDevice phys, VkDevice dev, VkQueue q, uint32_t qu
 void spoils_panel_tiles(void);                // the player's button icons (ui/button_tiles.h), for a mod's page: once, before a frame is recorded
 void spoils_panel_down(VkDevice dev);
 bool spoils_panel_font_old(void);             // the atlas lacks characters of the game's names, or numerals that are needed now
+bool spoils_panel_icons(void);                // the game's icon sheets (game_font.h) for another window, also with Battle spoils at Original
 bool spoils_panel_live(void);                 // a list is up, or about to be
 void spoils_panel_draw(int w, int h, bool behind);   // into the picture, w x h; behind the menu while that is open

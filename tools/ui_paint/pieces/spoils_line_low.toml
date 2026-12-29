@@ -8,7 +8,7 @@ size = [36, 68]
 color = [79, 94, 114]
 blend = "add"
 slices = { left = 20, middle = 8 }
-ship = true
+mod = "battle-spoils"
 
 [[shape]]
 kind = "polyline"

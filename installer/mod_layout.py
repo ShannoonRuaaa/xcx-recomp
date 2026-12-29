@@ -23,8 +23,9 @@ or loose at the top ("bdat/common.bdat"). plan() reads such an archive the way a
 Beside its game files a mod may carry files the game reads from the mod's own folder, mods/<id>/ (MOD_ROOT): its
 mod.json (runtime/mod_state.c, mod_manifest_read: the names its data tables use), its cheats/ (runtime/cheats.c,
 load_mod), its minimap/ and mapscreen/ tiles (runtime/minimap_tiles.c), its collectopedia/ pictures
-(runtime/collect_sheets.c), its card's card/ pictures (docs/mod-catalog-cards.md), the text/ and tutorial/ of
-its tutorial (docs/tutorials.md), with art/ also those of a feature whose code is ours (docs/mod-folders.md). They sit next to the romfs folder, or in the top folder when there
+(runtime/collect_sheets.c), its card's card/ pictures (docs/mod-catalog-cards.md), its page (README.md and CHANGELOG.md,
+both also per language, and pictures/: docs/mod-page.md), and the text/ and tutorial/ of its tutorial (docs/tutorials.md),
+with art/ also those of a feature whose code is ours (docs/mod-folders.md). They sit next to the romfs folder, or in the top folder when there
 is none, and go to the mod's folder as they are (Plan.root_files). An archive with one mod.json and no game files is a
 mod too, of settings or rules (from_data).
 
@@ -52,7 +53,8 @@ REGION_RASTER = 'zone/zone0001.atr'   # the world's region map, which a mod's re
 FILE_PATCH_EXT = '.xpatch'          # a file patch of a game file (runtime/file_patch.h FILE_PATCH_EXT)
 SHOWN = 12   # names a note lists before "and N more"
 # What the game reads from a mod's own folder, mods/<id>/, beside romfs/: a file, or a folder (ending in '/') with
-# everything below it. Matched in any case and installed in this one, the spelling the game opens on every system.
+# everything below it. A '*' stands for a language code (root_name). Matched in any case and installed in this one, the
+# spelling the game opens on every system.
 # A new file the game reads there is one more entry here and in MOD_ROOT of runtime/mod_zip.h.
 MOD_ROOT = ('mod.json',    # its names for regions, flags, rewards, rows (runtime/mod_state.c, mod_manifest_read)
             'cheats/',     # Atmosphere cheat files for the Cheats tab (runtime/cheats.c, load_mod)
@@ -61,6 +63,8 @@ MOD_ROOT = ('mod.json',    # its names for regions, flags, rewards, rows (runtim
             'collectopedia/',   # its collectibles' pictures and region banners (runtime/collect_sheets.c)
             'variants/',   # file sets its settings page picks (runtime/romfs_mods.c, runtime/mod_state.c)
             'card/',       # its card's pictures (runtime/mod_catalog_card.c)
+            # its page, also per language (runtime/mod_catalog_docs.h), and the page's pictures
+            'README.md', 'README.*.md', 'CHANGELOG.md', 'CHANGELOG.*.md', 'pictures/',
             # docs/mod-folders.md: a feature's texts (runtime/folder_text.c), tutorial pictures (runtime/tutorials_mod.c), artwork
             'text/', 'tutorial/', 'art/')
 

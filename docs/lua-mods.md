@@ -198,7 +198,7 @@ data and script:
 The folder has no `mod.ini`. `script` names the Lua file (lower-case letters, digits, `_` and `-`, ending in `.lua`), or a WebAssembly module ending in `.wasm`
 ([wasm-mods.md](https://github.com/jmars125/xcx-recomp/blob/master/docs/wasm-mods.md)).
 `id`, when given, must be the folder's ID; `version` is three numbers, or one (`"2"` reads as `2.0.0`); `name` is
-the display label; `api` is `1` or `2` and defaults to `2`; `coop` is `"shared"` (the default) or `"local"`. Only these
+the display label; `api` is `1` or `2` and defaults to `2`; `coop` is `"shared"` (the default), `"local"` or `"never"`. Only these
 top-level members are read; strings with escapes are refused. The package is still enabled through `enabled.txt`; the game's Mods tab and XCX Setup list it as a Lua
 mod (as a game-file mod when the folder also has a `romfs` folder), and turning it on or off there switches its script
 (`enabled.txt`) and its data (`romfs-enabled.txt`) together. Actions are refused, and no game event is heard, while the
@@ -214,27 +214,56 @@ page and settings do. No other mod notices.
   `game.save.loaded` for it, so a mod that sets itself up there needs nothing more.
 - Off: `shutdown` runs, then its variables and settings page are gone. What it keeps in flags stays with the save, and
   its settings in `mod-settings`.
-- On again, or updated in the Mods tab with another script: a new start, with nothing left from before. An update that
-  adds a part for the start only stops the script until then.
+- On again, or updated in the mod catalog with another script: a new start, with nothing left from before. An update that
+  adds a part for the start only stops the script until then, and a mod that was already on when the game started gets its
+  update at the next start.
 
 The script waits for the next start when a part of the mod can only be set up there:
 
 - one of the folders `romfs`, `cheats`, `variants`, `minimap`, `mapscreen`, `collectopedia` and `native`, or a `provider.ini`;
 - a `mod.json` key other than `id`, `name`, `version`, `author`, `description`, `scope`, `coop`, `requires`,
   `game_versions`, `all_or_nothing`, `flags`, `settings`, `was`, `logic`, `draw`, `menu`, `script`, `api`, `card`, `applies`,
-  `depends`, `conflicts` and `tutorial`: also one this build does not know;
+  `depends`, `conflicts`, `tutorial`, `credits`, `saves_need` and `positions`: also one this build does not know;
 - `"api": 1`, a `mod.ini`, or a mod that started with the game and needs this one;
 - a script that calls `host.menu.register` or `host.online.register_addon`.
 
 Started in play, those two answer `nil, "unavailable"` and the script stays off until then.
 Turned off, such a mod keeps running until the next start, hearing no game event, and its actions are refused. The
-Mods tab says under each script mod which of the two it is.
+mod's page in the [Mod Catalog](https://github.com/jmars125/xcx-recomp/blob/master/docs/mod-catalog.md) says which of the two it is.
 
 `coop` says whether the mod changes what two games in co-op must agree on. `"shared"`: it does (flags, items, rules),
 so both players need it. `"local"`: its effects stay in this game (a toast, a log, a count only this player sees), so
-co-op may leave it out of what the two games compare. A mod that
-says `"never"` is accepted; this version doesn't keep it out of co-op yet and treats it as `"shared"`. A `mod.ini`
-package says the same with `coop=shared`, `coop=local` or `coop=never`. Any other value rejects the package.
+co-op may leave it out of what the two games compare. `"never"`: the mod isn't for co-op, and while
+it runs its game makes and joins no room ([mod-catalog-cards.md](https://github.com/jmars125/xcx-recomp/blob/master/docs/mod-catalog-cards.md#a-mod-that-isnt-for-co-op)). A `mod.ini` package says the same with
+`coop=shared`, `coop=local` or `coop=never`. Any other value rejects the package.
+
+### Feats
+
+An `api=2` package can put records of its own on the Feats screen (`docs/mod-logic.md`, "Feats", which also says how
+they are kept and what happens when the mod is removed). `host.feats.register` declares them, once, in `init`:
+
+```lua
+host.feats.register {
+  title = 'Wanderer',
+  records = {
+    { id = 'warps', name = 'Fast travels', desc = { en = 'Times you took the quick way.', de = 'Schnellreisen.' },
+      goals = { 10, 50, 200, 500 } },
+  },
+}
+```
+
+- `host.feats.add(id, n)` adds to a record; `host.feats.raise(id, value)` keeps the higher of the two, for a best.
+  Both return `false` when the package declares no such feat (and for a data mod that is left out).
+- `compact = true` beside `title` gives the section one-line cards.
+- A text is a string (English) or a table of languages with `en` among them. A mistake in the registration, an unknown
+  key included, fails the package as any other error in `init` does.
+- A count reported while no save is loaded, or still waiting when another save loads, is dropped. Reset a running
+  count on `game.save.loaded`.
+- A package whose `mod.json` declares `"feats"` in its `"logic"` uses that declaration; the script's `add` and `raise`
+  count toward the same ids.
+
+[examples/mods/feats-example](../examples/mods/feats-example) is a whole mod with three: enemies defeated, fast travels and the longest
+run without the party falling.
 
 ## Language profile
 

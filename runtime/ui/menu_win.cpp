@@ -58,7 +58,8 @@ extern "C" int menu_window_msg(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT *res)
         // bit 30: auto-repeat
         // Esc with the menu open (opened by F1 too) is not a toggle here: it goes to the menu, which closes itself
         if (!(l & (1 << 30)) && !menu_keys_off() && (w == VK_F1 || (w == VK_ESCAPE && !menu_is_open()))) {
-            menu_toggle();
+            if (w == VK_ESCAPE) menu_escape();   // Esc closes the Feats screen when it is up
+            else menu_toggle();
             *res = 0;
             return 1;
         }

@@ -13,6 +13,10 @@ void input_block(int on);
 // The in-game menu (ui/menu.h): input_menu(1) when it opens (input_poll reports nothing, the cursor is released), (0) when
 // it closes (nothing until every button and stick direction is released). Independent of input_block.
 void input_menu(int open);
+// A full screen of ours over the game (the Feats screen, feats.c): input_screen(1) while it is up (input_poll reports
+// nothing; the cursor stays captured), (0) when it goes (nothing until every button and stick direction is released).
+// Independent of input_block and input_menu.
+void input_screen(int open);
 // Two games on one computer (coop_couch.h): the controller this game uses from now on, and the other game's, as
 // pad_choice.h writes them; "" for mine goes back to the first one. Any thread, also before the first poll.
 void input_pad_choose(const char *mine, const char *other);

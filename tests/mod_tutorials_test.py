@@ -23,9 +23,10 @@ class ModTutorials(unittest.TestCase):
             self.skipTest('no clang')
         with tempfile.TemporaryDirectory() as t:
             tmp, rt = Path(t), ROOT / 'runtime'
-            for name in ('ours', 'rules', 'none', 'starts'):
+            for name in ('ours', 'ours-rules', 'rules', 'none', 'starts'):
                 (tmp / 'mods' / name).mkdir(parents=True)
-                (tmp / 'mods' / name / 'mod.json').write_text(json.dumps({'id': name} | ({} if name == 'none' else {'tutorial': {}})), encoding='utf-8')
+                (tmp / 'mods' / name / 'mod.json').write_text(json.dumps({'id': name} | ({} if name == 'none' else {'tutorial': {}}) |
+                                                                         ({'features': ['ours']} if name == 'ours' else {})), encoding='utf-8')
             stub = []
             if os.name != 'nt':   # linux.c's one SDL call, as tests/mod_page_test.py does it
                 (tmp / 'SDL3').mkdir()

@@ -6,7 +6,7 @@ size = [8, 28]
 color = [79, 94, 114]
 blend = "add"
 alpha = 0.506
-ship = true
+mod = "battle-spoils"
 
 [[shape]]
 kind = "rect"

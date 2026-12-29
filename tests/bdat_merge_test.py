@@ -265,6 +265,105 @@ class BdatMerge(unittest.TestCase):
         self.has(notes, "a's value, not b's")
         self.has(notes, "a's value, not c's")
 
+    def overlaps(self, notes):
+        """The overlap lines as {(lower, higher, table): (same, differ, higher's fingerprint, lower's)}; the column of
+        those that name one (every value set differently is in it) into self.cols."""
+        got, self.cols = {}, {}
+        for n in notes:
+            if not n.startswith('overlap: '):
+                continue
+            lo, rest = n[9:].split(': with ', 1)
+            hi, rest = rest.split(': table ', 1)
+            table, rest = rest.split(': ', 1)
+            same, differ, fps, *col = rest.split(', ')
+            fhi, flo = fps.split()
+            got[(lo, hi, table)] = (int(same.split()[0]), int(differ.split()[0]), fhi, flo)
+            if col:
+                self.assertEqual(col[0][:7], 'column ')
+                self.cols[(lo, hi, table)] = int(col[0][7:], 16)
+        return got
+
+    def test_overlaps_count_values_set_alike_and_differently(self):
+        g = game()
+        a, b = mod_of(g), mod_of(g)
+        edit(a[0], 1, 2, 100)            # set differently
+        edit(b[0], 1, 2, 200)
+        edit(a[0], 5, 1, 9)              # set alike, twice
+        edit(b[0], 5, 1, 9)
+        edit(a[0], 6, 1, 4)
+        edit(b[0], 6, 1, 4)
+        edit(b[0], 2, 3, 9.5)            # only b: no overlap
+        edit(a[1], 0, 1, 7)              # table 1: alike only
+        edit(b[1], 0, 1, 7)
+        out, notes, s = self.merge(g, ('a', a), ('b', b))
+        o = self.overlaps(notes)
+        t0, t1 = '%08X' % g[0].name, '%08X' % g[1].name
+        self.assertEqual(sorted(o), [('b', 'a', t0), ('b', 'a', t1)])
+        self.assertEqual(o[('b', 'a', t0)][:2], (2, 1))
+        self.assertEqual(o[('b', 'a', t1)][:2], (1, 0))
+        # every value set differently is in column 2: the line names it; alike only: no column
+        self.assertEqual(self.cols, {('b', 'a', t0): g[0].cols[2][0]})
+        self.assertEqual(o[('b', 'a', t1)][2], o[('b', 'a', t1)][3])   # alike: one fingerprint
+        self.assertNotEqual(o[('b', 'a', t0)][2], o[('b', 'a', t0)][3])
+        self.assertEqual((s['priority'], s['leftout'], s['caveat']), (1, 0, 0))   # overlaps are no events
+        # a value of either mod changes there: its fingerprint changes, the other's stays
+        edit(b[0], 1, 2, 300)
+        _, notes2, _ = self.merge(g, ('a', a), ('b', b))
+        o2 = self.overlaps(notes2)
+        self.assertEqual(o2[('b', 'a', t0)][2], o[('b', 'a', t0)][2])
+        self.assertNotEqual(o2[('b', 'a', t0)][3], o[('b', 'a', t0)][3])
+        # a change elsewhere in the table leaves both alone
+        edit(b[0], 3, 1, 5)
+        _, notes3, _ = self.merge(g, ('a', a), ('b', b))
+        self.assertEqual(self.overlaps(notes3)[('b', 'a', t0)], o2[('b', 'a', t0)])
+        # the other order: b is above, and the pair turns round
+        _, notes4, _ = self.merge(g, ('b', b), ('a', a))
+        self.assertEqual(sorted(self.overlaps(notes4)), [('a', 'b', t0), ('a', 'b', t1)])
+        # values set differently in two columns: no column
+        edit(a[0], 3, 3, 7.5)
+        edit(b[0], 3, 3, 8.5)
+        _, notes5, _ = self.merge(g, ('a', a), ('b', b))
+        self.assertEqual(self.overlaps(notes5)[('b', 'a', t0)][1], 2)
+        self.assertEqual(self.cols, {})
+
+    def test_overlaps_of_three_mods_pair_each_with_the_winner(self):
+        g = game()
+        a, b, c = mod_of(g), mod_of(g), mod_of(g)
+        edit(a[0], 1, 1, 101)
+        edit(b[0], 1, 1, 102)
+        edit(c[0], 1, 1, 103)
+        _, notes, _ = self.merge(g, ('a', a), ('b', b), ('c', c))
+        t0 = '%08X' % g[0].name
+        self.assertEqual(sorted(self.overlaps(notes)), [('b', 'a', t0), ('c', 'a', t0)])
+        self.has(notes, "a's value, not b's")
+        self.has(notes, "a's value, not c's")
+        for lower in (('b', b), ('c', c)):                          # each pair says what the two say alone
+            for pair, line in self.overlaps(self.merge(g, ('a', a), lower)[1]).items():
+                self.assertEqual(self.overlaps(notes)[pair], line)
+        # a removed row: with who removes it, or, where it is kept, with who changes it
+        g = self.with_blanks()
+        rem = [('T0', self.patch('{"$id": 3, "$remove": true}'))]
+        e, f = mod_of(g), mod_of(g)
+        edit(e[0], 2, 1, 33)
+        edit(f[0], 2, 1, 34)
+        E, F, R, S = ('e', e, []), ('f', f, []), ('r', None, rem), ('s', None, rem)
+        for order, want in (((R, E, F), [('e', 'r'), ('f', 'r')]), ((R, S, E), [('e', 'r'), ('s', 'r')]),
+                            ((E, R, F), [('f', 'e'), ('r', 'e')]), ((E, F, R), [('f', 'e'), ('r', 'e')]),
+                            ((E, R, S), [('r', 'e'), ('s', 'e')])):
+            with self.subTest([m[0] for m in order]):
+                _, notes, _ = self.merge_json(g, *order)
+                self.assertEqual(sorted(p[:2] for p in self.overlaps(notes)), want)
+
+    def test_more_pairs_than_are_kept_are_said(self):
+        g = game()
+        mods = [(f'm{i:02}', mod_of(g)) for i in range(67)]
+        for i, (_, m) in enumerate(mods):
+            edit(m[0], 1, 1, 100 + i)
+        _, notes, _ = self.merge(g, *mods)
+        self.has(notes, 'overlap: table', 'more than 64 pairs of mods')
+        _, notes, _ = self.merge(g, *mods[:65])
+        self.assertEqual(len(self.overlaps(notes)), 64)   # all of them
+
     def test_tables_keep_their_bytes(self):
         g = game()
         a, b = mod_of(g), mod_of(g)
@@ -737,6 +836,7 @@ class BdatMerge(unittest.TestCase):
         out, notes, s = self.merge_json(g, rem, ('a', a, []))        # the higher mod removes it
         self.assertEqual((out[0].rows[2], out[0].rows[6][1]), ((0x1002,) + self.GONE, 66))
         self.has(notes, 'left out: a:', 'its edits to 1 row that r removes (row 3 (key 00001002))')
+        self.has(notes, 'overlap: a: with r:', '0 same, 1 differ')
         out, notes, s = self.merge_json(g, ('a', a, []), rem)        # the higher mod changes it
         self.assertEqual(out[0].rows[2], a[0].rows[2])
         self.has(notes, 'caveat: r:', 'row 3 (key 00001002) is kept, although it removes it, for a')
@@ -896,8 +996,10 @@ class BdatMerge(unittest.TestCase):
         c[0].rows.append((0x9009, 3, 3, 3.0, b'c', 3))
         out, notes, s = self.merge(g, ('a', a), ('b', b), ('c', c))
         self.assertEqual(out[0].rows, b[0].rows[:4] + [a[0].rows[-1]] + b[0].rows[5:])
+        t0 = '%08X' % g[0].name
         self.has(notes, "added row (key 00009009): a's, not b's")
         self.has(notes, "added row (key 00009009): a's, not c's")
+        self.assertEqual(sorted(self.overlaps(notes)), [('b', 'a', t0), ('c', 'a', t0)])
 
     def test_two_row_layouts(self):
         g = game()
@@ -1100,6 +1202,16 @@ class BdatMerge(unittest.TestCase):
         self.assertEqual(s['file'], 'copied:p1')             # one JSON mod alone: the game's file with its table
         self.assertEqual(out[0].rows, part1.rows)
         self.assertIn(write_table(g[1]), (self.dir / 'out.bdat').read_bytes())
+
+    def test_overlaps_name_a_table_a_json_table_names(self):
+        g = named(game())
+        part, full = g[0].copy(), mod_of(g)
+        edit(part, 1, 1, 11)
+        edit(full[0], 1, 1, 12)
+        _, notes, _ = self.merge_json(g, ('all', full, []), ('p', None, [('T0', to_json(part, plain=True))]))
+        o = self.overlaps(notes)
+        self.assertEqual(list(o), [('p', 'all', '%08X T0' % g[0].name)])
+        self.assertEqual(o[('p', 'all', '%08X T0' % g[0].name)][:2], (0, 1))
 
     def test_json_table_with_no_change_is_no_change(self):
         g = named(game())

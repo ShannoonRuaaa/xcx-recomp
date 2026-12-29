@@ -66,7 +66,7 @@ class ModWasm(unittest.TestCase):
         core = [p for p in lua.glob('*.c') if p.name not in ('lua.c', 'luac.c', 'linit.c') and (not p.name.endswith('lib.c') or p.name in libs)]
         R = ROOT / 'runtime'
         cls.exe = cls.root / 'check.exe'
-        names = ('mod_package', 'mod_wasm', 'mod_store', 'wasm_lib', 'wasm_key', 'wasm_kit', 'mod_page', 'mod_menu', 'mod_native_ui', 'mod_provider', 'mod_provider_platform', 'sha256',
+        names = ('mod_package', 'mod_wasm', 'mod_store', 'wasm_lib', 'wasm_key', 'wasm_kit', 'mod_page', 'mod_feats_text', 'mod_menu', 'mod_native_ui', 'mod_provider', 'mod_provider_platform', 'sha256',
                  'mod_settings', 'platform/common', 'platform/win32' if WIN else 'platform/linux')
         env = dict(os.environ, PATH=str(Path(CC).parent) + os.pathsep + os.environ['PATH'])
         wasm2c = os.environ.get('XCX_WASM2C') or build_wasm2c.build(Path(CC).with_name('clang++' + build_wasm2c.EXE), cls.root / ('wasm2c' + build_wasm2c.EXE))
@@ -76,11 +76,17 @@ class ModWasm(unittest.TestCase):
             to_wasm(source or HERE / 'bad.c', wasm, env, *defines)
             build_mod.build(wasm, cls.root / 'mods-built', CC, wasm2c, os.environ.get('XCX_SYSROOT'))
             return wasm
+
+        def shipped(mod):
+            wasm = ROOT / 'tools' / 'data' / 'builtin-mods' / mod / 'main.wasm'
+            build_mod.build(wasm, cls.root / 'mods-built', CC, wasm2c, os.environ.get('XCX_SYSROOT'))
+            return wasm
         with ThreadPoolExecutor(4) as pool:
             host = pool.submit(subprocess.run, [CC, '-O2', '-std=gnu11', '-Wall', '-Wextra', '-Wno-sign-compare', '-Wno-missing-field-initializers', '-I', R, '-I', lua,
                                                 HERE / 'check.c', *(R / f'{n}.c' for n in names), *core, ROOT / 'tests' / 'online_addon_stub.c', '-o', cls.exe,
                                                 *(['-static', '-lbcrypt', '-lwinmm'] if WIN else ['-lm', '-lpthread', '-ldl'])], check=True, env=env)
-            made = {'calls': pool.submit(built, 'calls', (), HERE / 'calls.c'),
+            made = {'kill-chain': pool.submit(shipped, 'kill-chain'),
+                    'calls': pool.submit(built, 'calls', (), HERE / 'calls.c'),
                     'early': pool.submit(built, 'early', (), HERE / 'early.c'),
                     'show': pool.submit(built, 'show', (), HERE / 'show.c'),
                     'show-stops': pool.submit(built, 'show-stops', ('-DSTOPS',), HERE / 'show.c'),
@@ -179,11 +185,11 @@ class ModWasm(unittest.TestCase):
         return lib.wasm_mod_api().contents
 
     @staticmethod
-    def draw(api, state=b'', target=0, **values):
+    def draw(api, state=b'', target=0, ms=1, **values):
         names, n = b''.join(k.encode().ljust(48, b'\0') for k in values), len(values)
         feed = L.Feed(n, 0, target, names, (L.U * max(n, 1))(*values.values()), None, None)
         stay, box, shapes = ctypes.c_int(), ctypes.POINTER(L.Box)(), ctypes.POINTER(L.Shape)()
-        code = api.draw(1, feed, state, len(state), 10000, stay)
+        code = api.draw(ms, feed, state, len(state), 10000, stay)
         return code, stay.value, [shapes[i] for i in range(api.shapes(box, shapes))]
 
     def test_the_example_that_draws(self):
@@ -233,6 +239,32 @@ class ModWasm(unittest.TestCase):
             self.assertEqual((bytes(shapes[-1].text[:2]), shapes[-1].style), (b'37', 2 | 4 | 8))
         self.assertLess(api.steps_of(L.DRAWS), 1000)
 
+    def test_kill_chain(self):
+        """Our own mod as it ships: its counter from 5 in a row, lit by its family, each level said for 4 s, the break for 0.75 s."""
+        api, (PANEL, QUAD, TEXT, BAR) = self.library('kill-chain'), range(4)
+        self.assertEqual(api.start_side(L.DRAWS, 1000000), 0)
+        ms, last = 10000, 0
+        for chain, bonus, top in ((0, 0, 0), (1, 0, 0), (4, 0, 0), (5, 5, 0), (9, 5, 0), (10, 10, 0), (20, 15, 0), (34, 15, 0), (35, 20, 1), (1000, 20, 1)):
+            for target in (610, 600, 0):
+                code, stay, shapes = self.draw(api, target=target, ms=ms, chain=chain, kind=610, breaks=0, broke=0)
+                texts = [bytes(s.text[:s.len]) for s in shapes if s.what == TEXT]
+                if not bonus:
+                    self.assertEqual((code, stay, shapes), (0, 0, []))
+                    continue
+                self.assertEqual((code, stay), (0, 1), chain)
+                self.assertEqual([s.what for s in shapes[:2]], [PANEL, QUAD if target == 610 else TEXT], (chain, target))
+                said = [b'{level-up} +%d%%' % bonus] * 2 if bonus != last else []   # a shadow and the words
+                self.assertEqual(texts, [b'{counter}'] + [b'%d' % chain] * (1 + top) + said, chain)
+                self.assertEqual([s.what for s in shapes].count(BAR), 1)
+                last, ms = bonus, ms + 5000
+        gone = {'target': 600, 'chain': 1, 'kind': 600, 'breaks': 1, 'broke': 1000}
+        for past, seen in ((0, True), (100, True), (749, True), (750, False), (900, False)):
+            code, stay, shapes = self.draw(api, ms=ms + past, **gone)
+            self.assertEqual((code, stay, bool(shapes)), (0, int(seen), seen), past)
+            self.assertEqual(any(bytes(s.text[:s.len]) == b'1000' for s in shapes), seen, past)
+        self.assertEqual(self.draw(api, ms=ms + 1000, **{**gone, 'breaks': 2, 'broke': 7})[:2], (0, 1))
+        self.assertEqual(self.draw(api, ms=ms + 1100, chain=0, kind=0, breaks=0, broke=0), (0, 0, []))   # another save
+
     def test_the_list_of_calls(self):
         listed = json.loads((ROOT / 'tools' / 'data' / 'mod_calls.json').read_text(encoding='utf-8'))
         events = set(re.findall(r'^\s*\[MOD_EV_\w+\] = "([\w.]+)"', (ROOT / 'runtime' / 'mod_events.c').read_text(encoding='utf-8'), re.M))
@@ -242,7 +274,7 @@ class ModWasm(unittest.TestCase):
         self.assertEqual({n.strip().lower().replace('wasm_field_', 'event_'): i for i, n in enumerate(enum.split(','))}, fields)
         # every call of Lua's api=2 host is there for WebAssembly too, but for these
         lua = set(re.findall(r'"host\.([\w.]+)"', (ROOT / 'runtime' / 'mod_runtime.c').read_text(encoding='utf-8')))
-        alone = {'started', 'answer.set', 'api', 'id', 'limits', 'settings.register', 'settings.get', 'provider.status', 'provider.submit', 'ui.status', 'ui.enable', 'menu.register',
+        alone = {'started', 'answer.set', 'feats.add', 'feats.raise', 'feats.register', 'api', 'id', 'limits', 'settings.register', 'settings.get', 'provider.status', 'provider.submit', 'ui.status', 'ui.enable', 'menu.register',
                  'native_ui.report', 'native_ui.details_status', 'native_ui.toast', 'online.register_addon'}
         self.assertEqual({x.replace('.', '_') for x in lua - alone}, {c['name'] for c in listed['calls'] if not c['say'].startswith(('draw', 'screen:'))} - {'show', 'limit', 'setting', 'event_get', 'store_get', 'store_set', 'share', 'shared'})
 

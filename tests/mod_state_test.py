@@ -111,7 +111,8 @@ class ModState(unittest.TestCase):
     def test_the_folders_we_ship(self):
         """Each folder of tools/data/builtin-mods, on: its features are, and nothing in its mod.json is refused."""
         # what a build of game version 2.0.0 has (runtime/boot.c); a mod that requires anything else is left out and fails here
-        has = [f'cap {x} 1' for x in ('game-events', 'chest-events', 'mod-tutorials', 'mod-screens', 'mod-rules', 'creator-hairstyles', 'creator-facial-hair')]
+        has = [f'cap {x} 1' for x in ('game-events', 'chest-events', 'mod-tutorials', 'mod-screens', 'mod-rules', 'creator-hairstyles', 'creator-facial-hair',
+                                         'answer-chest-bonus', 'wasm-draw', 'wasm-mods')]
         for f in sorted((ROOT / 'tools/data/builtin-mods').glob('*/mod.json')):
             mod, features = f.parent.name, json.loads(f.read_text(encoding='utf-8')).get('features', [])
             with self.subTest(mod):
@@ -2109,6 +2110,42 @@ class RuntimeValues(ModState):
                               'vget extras tier/4', 'vget core-feature none', 'loads')
         self.assertEqual(self.answers(out, 'vget'), [['1', '9500'], ['1', '3'], ['0', '0']])
         self.assertEqual(self.answers(out, 'loads'), [['1', '1']])
+
+    def test_forget_drops_an_owners_data_in_the_held_save(self):
+        # the mod catalog's "Forget this save's data": nothing is held before a load; after it, one owner's values and
+        # flags go, and the next save writes the file without them, the other owners' kept
+        self.run_script('owner core-feature', 'vset core-feature score/4 9500', 'vset extras tier/4 3',
+                        f'set 1 {FLAG} 7', *self.save())
+        out = self.run_script('has extras', 'forget extras')
+        self.assertEqual((self.answers(out, 'has'), self.answers(out, 'forget')), ([['0']], [['0']]))
+        self.assertEqual(self.answers(out, 'forgets'), [['0']])   # nothing held: nobody has to read again
+        out = self.run_script('owner core-feature', *self.load(), 'present 10', 'has extras', 'has isle', 'has nobody',
+                              'forget extras', 'has extras', 'vget extras tier/4', 'vget core-feature score/4',
+                              'forget isle', f'get 1 {FLAG}', *self.save())
+        self.assertEqual(self.answers(out, 'has'), [['1'], ['1'], ['0'], ['0']])
+        self.assertEqual(self.answers(out, 'forget'), [['1'], ['1']])
+        self.assertEqual(self.answers(out, 'forgets'), [['1'], ['1']])
+        self.assertEqual(self.answers(out, 'vget'), [['0', '0'], ['1', '9500']])
+        self.assertEqual(self.answers(out, 'get'), [['1', '0']])
+        st = self.state()['mods']
+        self.assertNotIn('values', st['extras'])
+        self.assertEqual(st['isle']['flags'], {})
+        self.assertEqual(st['core-feature']['values'], {'score/4': 9500})
+
+    def test_forget_takes_the_sites_a_mod_that_is_on_found(self):
+        self.site_mods('shoal', 'cove')
+        self.run_script('newgame', 'site 110 1 0 0', 'site 111 26 2 3', *self.save())
+        out = self.run_script('newgame', 'site 110 1 0 0', 'site 111 26 2 3', *self.load(), 'has shoal', 'forget shoal',
+                              'has shoal', 'has cove', *self.save(time=1001))
+        self.assertEqual(self.answers(out, 'has'), [['1'], ['0'], ['1']])
+        self.assertEqual(self.answers(out, 'forget'), [['1']])
+        self.assertEqual(self.recorded(), {'shoal': {'fn/shoal': [110, 254, 0, 0]}, 'cove': {'fn/cove': [111, 26, 2, 3]}})
+        # that save again, the game's own bytes as they were: not found; and what is found after a forget counts
+        out = self.run_script('newgame', 'site 110 1 0 0', 'site 111 26 2 3', *self.load(time=1001), 'sites', 'has shoal',
+                              'forget cove', 'site 111 1 0 0', 'has cove', *self.save(time=1002))
+        self.assertEqual(self.sites(out), ['111:26.2.3'])
+        self.assertEqual(self.answers(out, 'has'), [['0'], ['1']])
+        self.assertEqual(self.recorded()['cove'], {'fn/cove': [111, 1, 0, 0]})
 
     def test_a_value_named_like_a_flag_stays_apart_from_it(self):
         out = self.run_script(f'set 1 {FLAG} 7', 'vset isle seen 3', f'get 1 {FLAG}', 'vget isle seen', *self.save())

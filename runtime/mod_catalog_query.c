@@ -110,6 +110,39 @@ int cat_same_author(const char *a, const char *b) {
     }
 }
 
+static int word_gap(char c) { return c == ' ' || c == '_' || c == '-' || c == '.'; }
+
+// one UTF-8 letter of s onto out (a lower-case ASCII one as a capital), if it fits whole
+static void take_letter(const char *s, char *out, size_t cap, size_t *n) {
+    const unsigned char c = (unsigned char)*s;
+    size_t len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : 4;
+    for (size_t k = 1; k < len; k++)
+        if (((unsigned char)s[k] & 0xC0) != 0x80) len = k;   // a cut letter: only what is there
+    if (*n + len >= cap) return;
+    for (size_t k = 0; k < len; k++) out[(*n)++] = (k == 0 && s[k] >= 'a' && s[k] <= 'z') ? (char)(s[k] - 32) : s[k];
+}
+
+void cat_author_initials(const char *name, char *out, size_t cap) {
+    if (!cap) return;
+    size_t n = 0;
+    out[0] = 0;
+    const char *s = name ? name : "";
+    while (word_gap(*s)) s++;
+    if (!*s) return;
+    take_letter(s, out, cap, &n);
+    const char *w = s;
+    while (*w && !word_gap(*w)) w++;
+    while (word_gap(*w)) w++;
+    if (*w) take_letter(w, out, cap, &n);
+    else
+        for (const char *c = s + 1; *c; c++)
+            if (*c >= 'A' && *c <= 'Z') {
+                take_letter(c, out, cap, &n);
+                break;
+            }
+    out[n] = 0;
+}
+
 static int pass(int row, const CatFilter *f) {
     const CatRow *r = cat_row(row);
     for (unsigned chip = 1; chip < 1u << CAT_CHIP_COUNT; chip <<= 1)

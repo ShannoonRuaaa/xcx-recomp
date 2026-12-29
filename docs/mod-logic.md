@@ -18,9 +18,11 @@ What a mod may rely on, and what it may not, is in [lua-mods.md](lua-mods.md), "
 Code: `runtime/mod_events.c` (events and the action queue), `runtime/mod_rules.c` (rules and answers), `runtime/chest_roll.c`
 (the chest rank roll, which asks for an answer), `runtime/game_watch.c`
 (fast travel, party wipe, zone moves and coming into New LA, noticed while a mod listens, and a defeat's family),
-`runtime/game_field.c` (the defeat report and the field's HUD state), `runtime/mod_game.c` (the Lua side). Tests:
+`runtime/game_field.c` (the defeat report and the field's HUD state), `runtime/mod_feats.c` (mods' feats),
+`runtime/mod_game.c` (the Lua side). Tests:
 `tests/mod_events_test.py`,
-`tests/mod_rules_test.py`, `tests/chest_roll_test.py`, `tests/game_watch_test.py`, `tests/game_field_test.py`, `tests/mods/test_game.py`.
+`tests/mod_rules_test.py`, `tests/chest_roll_test.py`, `tests/game_watch_test.py`, `tests/game_field_test.py`,
+`tests/feats_test.py`, `tests/mods/test_game.py`.
 
 ## Events
 
@@ -81,8 +83,8 @@ off in the Mods tab stops at once; one that waits for the next start to stop hea
 | tutorial | opens the mod's tutorial in the game's tip window, once in a save, when the field is free ([Tutorials](https://github.com/jmars125/xcx-recomp/blob/master/docs/tutorials.md#from-any-mod)); it isn't queued, and waits for the field itself |
 
 A toast waits while the game's map, a menu, a cutscene or a movie is up, and while the game shows a notice of its own
-in that corner; one that is up hides then too. Toasts show one at a time; at most 4 wait, and a fifth pushes out the
-oldest (the log says so).
+in that corner or a feat's card is up; one that is up hides then too. Toasts show one at a time; at most 4 wait, and a
+fifth pushes out the oldest (the log says so).
 
 ## Rules
 
@@ -121,14 +123,16 @@ in order. A rule has no loop and runs no other rule, so an event costs at most i
   `flag:<name>` (a flag its `mod.json` declares in `"flags"`, checked when the rules load; in a rule a flag's name is
   lower case letters, digits, `.`, `_`, `:`, `/` and `-`).
 - **Actions**: `set`, `add`, `sub`, `tutorial`, a word alone (`"requires": ["mod-tutorials"]`), and the queued ones above: `flag <name> <operand>`, `give <type> <id> <count>`,
-  `toast <text> [operand]`. A queued action takes its operands as they are when the rule runs; a number written in a
-  `give` is checked when the rules load. Once one of a mod's queued actions is refused, for any reason (a full queue,
+  `toast <text> [operand]`, and `feat-add <feat> <operand>` / `feat-raise <feat> <operand>` ([Feats](#feats)), counted at
+  once. A queued action takes its operands as they are when the rule runs; a number written in a `give` is checked when
+  the rules load. Once one of a mod's queued actions is refused, for any reason (a full queue,
   a value too big for the flag, a count out of range), the rest of its queued actions in that event are skipped. A
   toast names an entry of `"texts"`; `{n}` in it is the operand. The text is picked by the game's language: the exact
   code, then the language without its region, then `en`, then the first given. Each text has at least one language; each is UTF-8 without control characters, of 1 to 95 bytes
   with each `{n}` counted as 10 (the longest number), so a toast is never cut.
 - **Shared or local**: `set`, `add`, `sub`, `flag`, `give` and answers change what two games in co-op must agree on
-  (shared); `toast` and `tutorial` stay in the game that shows them (local). A mod whose rules only do those may say `"coop": "local"`
+  (shared); `toast`, `tutorial`, `feat-add` and `feat-raise` stay in the game that does them (local). A mod whose rules only do local
+  actions may say `"coop": "local"`
   ([lua-mods.md](lua-mods.md)); one with any shared action should be `"shared"`, the default (nothing checks it yet).
 - A Lua package with the same id reads the values with `host.value(name)` ([lua-mods.md](lua-mods.md)).
 - **Later additions** to rules (an event, a condition, an action) each come with a capability name of their own,
@@ -137,7 +141,7 @@ in order. A rule has no loop and runs no other rule, so an event costs at most i
   older build fails the rules and says which event or action it lacks.
 
 Limits (this build's): 64 rules, 8 conditions and 8 actions a rule, 32 values, 8 tables of 32 rows, 16 texts of up to 95 bytes in up to 10 languages, 16
-flags of up to 95 bytes, 128 answers of scripts, sums of 24 parts with 8 brackets inside each other; 264 mods with rules, so every
+flags of up to 95 bytes, 8 feats, 128 answers of scripts, sums of 24 parts with 8 brackets inside each other; 264 mods with rules, so every
 game-file mod that can be on (256 at once) may carry some. On a game build without the event hooks
 the rules load but no event fires.
 
@@ -158,6 +162,54 @@ The rules listen only to the events a loaded mod's rules name (and `save.loaded`
 stays idle; an event a mod's rules once named stays listened to until the next start, even after that mod is turned
 off. A flag a rule names is read from the mod state at most once an event, and a kept value is written there once an
 event, only when it changed.
+
+## Feats
+
+A mod can put records of its own on the Feats screen (the game menu's Intel > Feats): a section under the mod's
+heading, each record with a name, what it counts and four tier goals. The mod declares them and reports counts. The
+rest is the same as for the game's feats: the tiers and their dates, the card when one is earned, the NEW mark, and the
+Feats mod, which turns the screen off while counting goes on.
+
+Rules declare them in `"logic"`; a script uses `host.feats` ([lua-mods.md](lua-mods.md), "Feats").
+
+```json
+"logic": {
+  "values": {"run": {}},
+  "feats": {
+    "title": {"en": "Hunter", "fr": "Chasseur"},
+    "records": [
+      {"id": "kills", "name": "Enemies defeated", "desc": "Every enemy the party brought down.",
+       "goals": [50, 250, 1000, 5000]},
+      {"id": "best-run", "name": "Unbroken", "desc": "Most enemies defeated in a row without the party falling.",
+       "goals": [10, 50, 150, 500]}
+    ]
+  },
+  "rules": [
+    {"on": "enemy.defeated", "do": ["feat-add kills 1", "add run 1", "feat-raise best-run run"]},
+    {"on": ["party.wiped", "save.loaded"], "do": ["set run 0"]}
+  ]
+}
+```
+
+- `feat-add` adds to a record; `feat-raise` keeps the higher of the record and the number, for a best. A record never
+  goes down, and a tier once earned stays earned.
+- **Texts** are a string (English) or an object of languages with `en` among them. The screen picks its own
+  language, then that language without the region, then `en`. `name` and `title` are up to 63 bytes, `desc` up to 191,
+  in 10 languages at most.
+- **`"compact": true`** beside `title` gives the section one-line cards (name, record and tier) with "2 / 6" in its
+  heading: how many of its records have been started. For several records of one kind. What a card leaves out is in the
+  window at the right, as for every card.
+- **Goals** are four whole numbers, each higher than the last, from 1.
+- **Ids are the mod's own** (lower case letters, digits, `-`, `_`, `.`, a letter first, 24 at most), and no other
+  mod's can clash with them. A record is kept with each save as `<mod id>/<feat id>`, so **never change a released
+  id**: a new one starts from nothing.
+- **A mod that is removed or turned off** takes its section off the screen. Its records stay with each save that had
+  them and are back when the mod is. A feat a new version no longer declares is treated the same way. Nothing is
+  written to the game's own save.
+- **A count belongs to the save it was made under**: one still waiting when another save loads is dropped. Records
+  count only while a save is loaded, from when the mod first runs with it; to carry over a number the mod already keeps
+  (a `"keep": "save"` value), `feat-raise` it on `save.loaded`.
+- Limits: 8 feats a mod; 16 mods and 64 feats between them.
 
 ## Answers
 
@@ -240,7 +292,8 @@ skills add is not in `ask.bonus`: the game adds it later, inside the roll.
 A script's answer stays one number given ahead (`host.answer.set`).
 
 `examples/mods/kill-chain-rules/mod.json` is the chain through a table above, with notices: Kill Chain in its simplest form, with no counter on
-the screen. Copy its folder into `mods/` and turn on `kill-chain-rules` in the Mods tab. A mod of rules alone needs no `romfs` folder.
+the screen. Copy its folder into `mods/` and turn on `kill-chain-rules` in the Mods tab, with Kill Chain itself off: together
+their points add up. A mod of rules alone needs no `romfs` folder.
 `examples/mods/gold-chests/mod.json` counts the player's own defeats since the last gold chest and says so when the next one drops.
 
 ## What it costs

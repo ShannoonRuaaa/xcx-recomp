@@ -66,6 +66,8 @@ static int env_set, saves;
 static unsigned ver;
 static char set_to[16];
 int online_coop_available(void) { return coop; }
+static int kept_out;   // a mod that is not for co-op runs
+int online_kept_out(int mode) { return kept_out && (mode == ONLINE_COOP || mode == ONLINE_HYBRID); }
 int online_mode_setting(void) { reads++; return mode_set; }
 int online_mode(void) { return applied; }
 void cfg_set(const char *name, const char *value) {
@@ -74,7 +76,8 @@ void cfg_set(const char *name, const char *value) {
 int cfg_save(void) { return ++saves; }
 int cfg_from_env(const char *name) { (void)name; return env_set; }
 unsigned cfg_version(void) { return ver; }
-void sim_text_refresh(void) {}
+static int refreshed;
+void sim_text_refresh(void) { refreshed++; }
 void sim_text_poll(void) {}
 int sim_text_tried(void) { return 0; }
 int sim_text_prompt_ready(void) { return 0; }
@@ -304,6 +307,27 @@ int main(void) {
     sim_online_poll();
     coop = 0;
     sim_set = -1;
+
+    // A mod that is not for co-op: Co-op and Hybrid are grayed as without an add-on, and a pick is taken as it is. It starts and ends in
+    // play too: the poll then brings the box's page word and message up to date, once.
+    uint64_t got;
+    kept_out = 1;
+    CHECK(!strcmp(answer(2, 0, 1, &got), "") && got == 2);
+    CHECK(!strcmp(answer(1, 1, 1, &got), "simulated") && got == 1);   // not kept as Hybrid: with the add-on there it is a change
+    coop = 1, sim_set = 0;
+    uint32_t grayed = 7;
+    for (int is = 0; is < 3; is++) {
+        kept_out = is & 1;
+        sim_online_poll();
+        refreshed = 0;
+        kept_out = !kept_out;
+        sim_online_poll();
+        memcpy(&grayed, page + PROMPT_NO_COOP, 4);
+        CHECK(grayed == (uint32_t)kept_out && refreshed == 1);
+        sim_online_poll();
+        CHECK(refreshed == 1);
+    }
+    coop = kept_out = 0, sim_set = -1;
 
     // The squad screen's constructor: the hook does the store it replaced, with the card the adapter picks.
     static uint8_t screen[0x100];

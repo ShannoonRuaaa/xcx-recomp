@@ -114,7 +114,7 @@ static int manifest(ModPackage *m,char *s,size_t size) {
 // A package without mod.ini: its mod.json (the data mods' file, docs/mod-state.md) may name its script
 // ("script": "main.lua", a file name of lower case letters, digits, '_' and '-' ending in .lua, or in .wasm: mod_wasm.h) with "version" (x.y.z;
 // a bare number N reads as N.0.0), "name", "api" (1 or 2, default 2) and "coop" ("shared", the default, "local", or "never":
-// accepted, and treated as "shared"; this version doesn't keep such a mod out of co-op yet). Its "id", when there, must be the folder's.
+// the mod isn't for co-op, runtime/mod_catalog_running.h). Its "id", when there, must be the folder's.
 // Only these top-level members are read. Escaped characters in strings are stepped over (so a card's "Kill \"Chain\""
 // placed before "script" loses nothing); a value read here that holds one is not read, and the key sought never has
 // one. 1 with the script's file name in script.

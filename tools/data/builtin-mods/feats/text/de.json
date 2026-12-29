@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "texts": {
+    "menu.row": "Feats",
+    "tutorial.title": "Feats",
+    "tutorial.1": "Feats sind Rekorde, die das Spiel nicht führt ({AWARDS}):\nbesiegte Tyrannen, die zurückgelegte Strecke und mehr.\nJeder Spielstand hat eigene; gezählt wird auch, wenn Feats aus ist.",
+    "tutorial.2": "Jeder hat vier Stufen.\nErreichst du eine, erscheint oben links eine Karte.",
+    "tutorial.3": "Wähle einen aus, um deinen Rekord, das Ziel der nächsten Stufe und\nden Tag jeder erreichten Stufe zu sehen.\nNEW steht für eine Stufe, die du noch nicht angesehen hast."
+  }
+}

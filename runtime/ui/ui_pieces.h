@@ -37,6 +37,7 @@ int ui_pieces_up(VkPhysicalDevice phys, VkDevice dev, VkQueue q, uint32_t queue_
 void ui_pieces_down(VkDevice dev);   // after the queue is idle, before ImGui_ImplVulkan_Shutdown; forgets registrations
 
 int ui_pic_pieces(int pic);                          // textures in the picture: 0 (not loaded), 1 or 3
+const char *ui_pic_name(int pic);                    // its file name without the ending, "<mod>/<name>" for a mod's; "" for none
 int ui_pic_size(int pic, int piece, int *w, int *h); // texture size in texels; 0 when missing
 
 // One texture of a picture over [p0, p1] with uv0..uv1. A p1 left of (or above) p0 mirrors it. 0 when missing.

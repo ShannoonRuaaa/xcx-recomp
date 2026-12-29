@@ -3,7 +3,7 @@
 //
 //   mod_notes_check <mods folder> <lang> <folder>...
 // For each folder: "mod <folder> card=<0|1> page=<1|0|-1>", then one line per note, tab separated:
-// "note <severity> <code> <effect> <file> <line> <col> <times> <key> <a> <b> <fix> <text>"
+// "note <severity> <code> <effect> <file> <line> <col> <times> <key> <a> <b> <fix> <place> <text>"
 //   mod_notes_check <mods folder> fuzz <seed> <rounds> <folder>...
 // Changes each folder's files at random and asks again, in memory: "bad <round> <why>" when the notes and a reader disagree
 #include "mod_catalog_notes.h"
@@ -190,10 +190,11 @@ int main(int argc, char **argv) {
         printf("mod %s card=%d page=%d more=%d\n", argv[a], json ? card_of(json, n) : -1, json ? page_of(json, n) : 0, notes.more);
         for (int i = 0; i < notes.count; i++) {
             const ModNote *x = &notes.note[i];
-            char text[900];
+            char place[220], text[900];
+            cat_note_place(x, place, sizeof place);
             cat_note_text(x, text, sizeof text);
-            printf("note\t%d\t%s\t%s\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%s\t%s\n", x->severity, mod_note_code_name(x->code), mod_note_effect_name(x->effect),
-                   x->file, x->line, x->col, x->times, x->key, x->a, x->b, x->fix, text);
+            printf("note\t%d\t%s\t%s\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", x->severity, mod_note_code_name(x->code), mod_note_effect_name(x->effect),
+                   x->file, x->line, x->col, x->times, x->key, x->a, x->b, x->fix, place, text);
         }
         free(json);
     }

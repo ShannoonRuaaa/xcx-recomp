@@ -77,7 +77,8 @@ extern "C" void menu_sdl_event(const SDL_Event *e) {
                                (e->key.scancode == SDL_SCANCODE_ESCAPE && !menu_is_open()))) {
             // A Deck's B arrives as Esc under Steam's Desktop Layout: the menu still opens, with a tip once (#571)
             if (e->key.scancode == SDL_SCANCODE_ESCAPE && deck_keys_tip_take()) menu_deck_keys_tip();
-            menu_toggle();
+            if (e->key.scancode == SDL_SCANCODE_ESCAPE) menu_escape();   // Esc closes the Feats screen when it is up
+            else menu_toggle();
             return;
         }
         // the Screenshot binding; Ctrl+F12 is the frame dump's (vk_dump.c)

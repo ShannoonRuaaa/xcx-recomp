@@ -13,6 +13,7 @@
 #include "ui/menu_look.h"
 
 extern "C" {
+#include "mod_catalog_restart.h"   // cat_row_waits_for_start
 #include "ui_text.h"
 int menu_pad_last(void);   // ui/menu.h, which needs Vulkan's headers
 }
@@ -20,7 +21,7 @@ int menu_pad_last(void);   // ui/menu.h, which needs Vulkan's headers
 namespace kit {
 
 ImU32 health_dot(const CatRow &r) {
-    return r.health == CAT_HEALTH_BLOCKED ? kHealthBlocked : r.health == CAT_HEALTH_NOTE ? kHealthNote : kHealthOk;
+    return r.health == CAT_HEALTH_BLOCKED ? kHealthBlocked : r.health == CAT_HEALTH_NOTE ? kHealthNote : r.unsure ? kDim : kHealthOk;
 }
 
 static float px(float v, float scale) { return roundf(v * scale); }
@@ -65,7 +66,7 @@ void window_end(void) { ImGui::End(); }
 
 // ---- the box
 
-bool box_begin(const char *id, float width, float scale) {
+bool box_begin(const char *id, float width, float scale, ImU32 border) {
     const ImVec2 ds = ImGui::GetIO().DisplaySize;
     ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(fminf(ds.x * 0.9f, px(width, scale)), 0), ImGuiCond_Always);
@@ -74,7 +75,7 @@ bool box_begin(const char *id, float width, float scale) {
     ImGui::PushStyleColor(ImGuiCol_PopupBg, plate);   // what a modal's plate is drawn with
     ImGui::PushStyleColor(ImGuiCol_WindowBg, plate);
     ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, ImVec4(0, 0, 0, 0.72f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImGui::ColorConvertU32ToFloat4(kBoxRim));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImGui::ColorConvertU32ToFloat4(border));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(36, scale), px(28, scale)));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
@@ -90,13 +91,77 @@ bool box_begin(const char *id, float width, float scale) {
     return up;
 }
 
+// A button of the bar at the right end of a..b: the cursor's plate when it is on it, its A cap (Enter) then. Returns
+// whether it was pressed. disabled: drawn dim, never pressed.
+bool bar_button(const char *id, const char *label, ImVec2 a, ImVec2 b, float scale, bool disabled, bool main) {
+    ImGui::SetCursorScreenPos(a);
+    ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
+    ImGui::BeginDisabled(disabled);
+    const bool pressed = ImGui::InvisibleButton(id, ImVec2(b.x - a.x, b.y - a.y), ImGuiButtonFlags_EnableNav);
+    ImGui::EndDisabled();
+    ImGui::PopStyleColor();
+    const bool foc = !disabled && ImGui::IsItemFocused() && GImGui->NavCursorVisible, hov = !disabled && ImGui::IsItemHovered();
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    look::row_plate(dl, a, b, px(8, scale), scale, foc || (main && !disabled), hov);
+    if (foc || (main && !disabled)) look::rim(dl, a, b, px(8, scale), look::kRim, 2.0f * scale);
+    const bool pad = pad_last();
+    const char *cap = pad ? "A" : "Enter";
+    const float cw = foc ? look::cap_width(cap, scale, pad) + px(8, scale) : 0;
+    const ImVec2 ts = ImGui::CalcTextSize(label);
+    const float x = roundf((a.x + b.x - ts.x - cw) * 0.5f), cy = (a.y + b.y) * 0.5f;
+    if (foc) look::cap(dl, x, cy, cap, scale, pad);
+    dl->AddText(ImVec2(x + cw, roundf(cy - ts.y * 0.5f)), disabled ? kDim : look::kText, label);
+    return pressed && !disabled;
+}
+
+// The width a bar button needs for label (with its cap shown).
+float bar_button_width(const char *label, float scale) {
+    return ImGui::CalcTextSize(label).x + look::cap_width(pad_last() ? "A" : "Enter", scale, pad_last()) + px(44, scale);
+}
+
 void box_end(void) {
     ImGui::EndPopup();
     ImGui::PopStyleVar(6);
     ImGui::PopStyleColor(4);
 }
 
-bool choice(const char *label, float scale, bool first, float width) {
+bool subtabs(const char *const *names, int n, int *sel, float scale, bool pad) {
+    if (n <= 0) return false;
+    const int was = *sel;
+    const bool typing = ImGui::GetIO().WantTextInput;
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || (!typing && ImGui::IsKeyPressed(ImGuiKey_E, false))) *sel = (*sel + 1) % n;
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || (!typing && ImGui::IsKeyPressed(ImGuiKey_Q, false))) *sel = (*sel + n - 1) % n;
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float bw = ImGui::GetContentRegionAvail().x, bh = px(42, scale), cy = p.y + bh * 0.5f;
+    dl->AddRectFilled(p, ImVec2(p.x + bw, p.y + bh), look::kBand);
+    const char *l = pad ? "LB" : "Q", *r = pad ? "RB" : "E";
+    const float lw = look::cap_width(l, scale, false), rw = look::cap_width(r, scale, false), edge = px(14, scale);
+    look::cap(dl, p.x + edge, cy, l, scale, false);
+    look::cap(dl, p.x + bw - edge - rw, cy, r, scale, false);
+    const float x0 = p.x + edge * 2 + lw, x1 = p.x + bw - edge * 2 - rw, step = (x1 - x0) / n, s = px(14, scale);
+    for (int i = 0; i < n; i++) {
+        const ImVec2 ta(roundf(x0 + step * i + px(4, scale)), p.y + px(5, scale)), tb(roundf(x0 + step * (i + 1) - px(4, scale)), p.y + bh - px(5, scale));
+        ImGui::SetCursorScreenPos(ta);
+        ImGui::PushID(i);
+        if (ImGui::InvisibleButton("##subtab", ImVec2(tb.x - ta.x, tb.y - ta.y))) *sel = i;
+        const bool hov = ImGui::IsItemHovered();
+        ImGui::PopID();
+        if (i == *sel) {
+            look::slant(dl, ta, tb, s, look::kTabOn);
+            dl->AddRectFilled(ImVec2(ta.x, tb.y - px(3, scale)), ImVec2(tb.x - s, tb.y), look::kRim);
+        } else if (hov) {
+            look::slant(dl, ta, tb, s, look::kPlateHover);
+        }
+        const ImVec2 ts = ImGui::CalcTextSize(names[i]);
+        dl->AddText(ImVec2(roundf((ta.x + tb.x - ts.x) * 0.5f), roundf(cy - ts.y * 0.5f)), i == *sel ? look::kText : look::kTabText, names[i]);
+    }
+    ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + bh + px(10, scale)));
+    ImGui::Dummy(ImVec2(0, 0));
+    return *sel != was;
+}
+
+bool choice(const char *label, float scale, bool first, float width, bool caution) {
     const float w = px(width, scale), h = px(46, scale);
     ImGui::SetCursorPosX(roundf((ImGui::GetWindowWidth() - w) * 0.5f));
     const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + w, a.y + h);
@@ -120,7 +185,7 @@ bool choice(const char *label, float scale, bool first, float width) {
     }
     const char *end = ImGui::FindRenderedTextEnd(label);
     const ImVec2 ts = ImGui::CalcTextSize(label, end);
-    dl->AddText(ImVec2(roundf(a.x + (w - ts.x) * 0.5f), roundf(a.y + (h - ts.y) * 0.5f)), look::kText, label, end);
+    dl->AddText(ImVec2(roundf(a.x + (w - ts.x) * 0.5f), roundf(a.y + (h - ts.y) * 0.5f)), caution ? kCaution : look::kText, label, end);
     return pressed;
 }
 
@@ -184,7 +249,7 @@ bool chip(const char *label, int count, bool on, float scale) {
     return pressed;
 }
 
-bool slant_button(const char *label, ImVec2 size, float scale) {
+bool slant_button(const char *label, ImVec2 size, float scale, bool caution) {
     const char *end = ImGui::FindRenderedTextEnd(label);
     const ImVec2 ts = ImGui::CalcTextSize(label, end);
     const float s = px(10, scale);
@@ -201,7 +266,7 @@ bool slant_button(const char *label, ImVec2 size, float scale) {
     look::slant(dl, a, b, s, foc ? look::kCursor : hov ? look::kPlateHover : off ? IM_COL32(46, 56, 72, 80) : look::kPlate);
     if (foc) look::slant_rim(dl, a, b, s, off ? IM_COL32(45, 247, 251, 120) : look::kRim, 2.0f * scale);
     dl->AddText(ImVec2(roundf(a.x + (size.x - ts.x) * 0.5f), roundf(a.y + (size.y - ts.y) * 0.5f)),
-                off ? look::kDisabled : look::kText, label, end);
+                off ? look::kDisabled : caution ? kCaution : look::kText, label, end);
     return pressed;
 }
 
@@ -317,8 +382,30 @@ float badge(ImDrawList *dl, ImVec2 p, const char *text, float scale, ImU32 col) 
     return w;
 }
 
+bool link_row(const char *id, const char *text, ImU32 col, float scale) {
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    const bool pad = pad_last();
+    const char *cap = pad ? "A" : "Enter";
+    const float w = ImGui::GetContentRegionAvail().x, rh = ImGui::GetFrameHeight(), capw = look::cap_width(cap, scale, pad);
+    const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + w, a.y + rh);
+    ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
+    const bool open = ImGui::InvisibleButton(id, ImVec2(w, rh), ImGuiButtonFlags_EnableNav);
+    ImGui::PopStyleColor();
+    const bool foc = ImGui::IsItemFocused() && GImGui->NavCursorVisible;
+    look::row_plate(dl, a, b, px(8, scale), scale, foc, ImGui::IsItemHovered());
+    const float cy = (a.y + b.y) * 0.5f;
+    dl->AddCircleFilled(ImVec2(a.x + px(16, scale), cy), px(5, scale), col, 16);
+    dl->PushClipRect(a, ImVec2(b.x - capw - px(28, scale), b.y), true);
+    dl->AddText(ImVec2(a.x + px(30, scale), roundf(cy - ImGui::GetFontSize() * 0.5f)), col, text);
+    dl->PopClipRect();
+    look::cap(dl, b.x - capw - px(12, scale), cy, cap, scale, pad);
+    return open;
+}
+
+float on_mark_height(float scale) { return roundf(ImGui::GetFontSize()) + px(4, scale); }
+
 float on_mark(ImDrawList *dl, ImVec2 p, float scale) {
-    const float h = roundf(ImGui::GetFontSize()) + px(4, scale);
+    const float h = on_mark_height(scale);
     const ImVec2 a(roundf(p.x - h), p.y), b(a.x + h, p.y + h);
     dl->AddRectFilled(ImVec2(a.x - px(2, scale), a.y - px(2, scale)), ImVec2(b.x + px(2, scale), b.y + px(2, scale)), IM_COL32(8, 12, 18, 210));   // on a bright cover too
     dl->AddRectFilled(a, b, kOnFill);
@@ -433,6 +520,31 @@ float card_height(float w, float scale) {
     return roundf(w * 9.0f / 16.0f) + px(10, scale) + F + px(4, scale) + F * 0.82f * 2 + px(2, scale) + px(10, scale) + F * 0.72f + px(6, scale) + px(12, scale);
 }
 
+void names_line(const int *rows, const int *parts, int n) {
+    char line[640] = "", more[64];
+    size_t k = 0;
+    for (int i = 0; i < n; i++) {
+        char name[CAT_NAME * 2];
+        cat_plan_name(rows[i], parts ? parts[i] : 0, name, sizeof name);
+        if (k + strlen(name) + 2 >= sizeof line - sizeof more) {   // whole names only, and how many there are besides
+            snprintf(more, sizeof more, menu_text(UI_CAT_AND_MORE), n - i);
+            snprintf(line + k, sizeof line - k, " %s", more);
+            break;
+        }
+        if (name[0]) k += (size_t)snprintf(line + k, sizeof line - k, "%s%s", k ? ", " : "", name);
+    }
+    centered(line, look::kText);
+}
+
+const char *megabytes(uint64_t bytes, char out[24]) {
+    const double v = (double)bytes / 1048576.0;
+    if (v >= 9.95) snprintf(out, 24, "%.0f", v);
+    else snprintf(out, 24, "%.1f", v < 0.1 && bytes ? 0.1 : v);
+    const size_t n = strlen(out);
+    if (n > 2 && !strcmp(out + n - 2, ".0")) out[n - 2] = 0;
+    return out;
+}
+
 void fit_text(ImDrawList *dl, ImFont *f, float fs, ImVec2 p, ImU32 col, const char *text, float w) {
     if (f->CalcTextSizeA(fs, FLT_MAX, 0, text).x <= w) {
         dl->AddText(f, fs, p, col, text);
@@ -448,6 +560,47 @@ void fit_text(ImDrawList *dl, ImFont *f, float fs, ImVec2 p, ImU32 col, const ch
     }
     dl->AddText(f, fs, p, col, text, end);
     dl->AddText(f, fs, ImVec2(p.x + f->CalcTextSizeA(fs, FLT_MAX, 0, text, end).x, p.y), col, "...");
+}
+
+int neighbors(const char *before, const char *here, const char *after, const char *place, float scale, bool pad) {
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    ImFont *f = ImGui::GetFont();
+    const float F = ImGui::GetFontSize();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float bw = ImGui::GetContentRegionAvail().x, bh = px(42, scale), cy = p.y + bh * 0.5f;
+    dl->AddRectFilled(p, ImVec2(p.x + bw, p.y + bh), look::kBand);
+    const char *l = pad ? "LB" : "Q", *r = pad ? "RB" : "E";
+    const float lw = look::cap_width(l, scale, false), rw = look::cap_width(r, scale, false), edge = px(14, scale);
+    if (before) look::cap(dl, p.x + edge, cy, l, scale, false);
+    if (after) look::cap(dl, p.x + bw - edge - rw, cy, r, scale, false);
+    const float x0 = p.x + edge * 2 + lw, x1 = p.x + bw - edge * 2 - rw, side = (x1 - x0) * 0.29f, s = px(14, scale);
+    const float left[4] = {x0, x0 + side, x1 - side, x1};
+    const char *names[3] = {before, here, after};
+    int hit = 0;
+    for (int i = 0; i < 3; i++) {
+        if (!names[i]) continue;
+        const ImVec2 ta(roundf(left[i] + px(4, scale)), p.y + px(5, scale)), tb(roundf(left[i + 1] - px(4, scale)), p.y + bh - px(5, scale));
+        if (i == 1) {
+            look::slant(dl, ta, tb, s, look::kTabOn);
+            dl->AddRectFilled(ImVec2(ta.x, tb.y - px(3, scale)), ImVec2(tb.x - s, tb.y), look::kRim);
+        } else {   // the mouse's: a pad has LB and RB, and its cursor stays on the page
+            ImGui::SetCursorScreenPos(ta);
+            ImGui::PushID(i);
+            ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+            if (ImGui::InvisibleButton("##beside", ImVec2(tb.x - ta.x, tb.y - ta.y))) hit = i - 1;
+            ImGui::PopItemFlag();
+            if (ImGui::IsItemHovered()) look::slant(dl, ta, tb, s, look::kPlateHover);
+            ImGui::PopID();
+        }
+        const float gap = px(12, scale), pw = i == 1 && place[0] ? ImGui::CalcTextSize(place).x + gap : 0;
+        const float room = tb.x - ta.x - s * 2 - pw, nw = fminf(ImGui::CalcTextSize(names[i]).x, room);
+        const float x = roundf((ta.x + tb.x - nw - pw) * 0.5f), y = roundf(cy - F * 0.5f);
+        fit_text(dl, f, F, ImVec2(x, y), i == 1 ? look::kText : look::kTabText, names[i], room);
+        if (pw > 0) dl->AddText(ImVec2(roundf(x + nw + gap), y), look::kLabel, place);
+    }
+    ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + bh + px(10, scale)));
+    ImGui::Dummy(ImVec2(0, 0));
+    return hit;
 }
 
 // text in at most two lines of w at size fs: broken at the last space that fits, or between two CJK characters (a
@@ -494,6 +647,7 @@ static float cover_tag(ImDrawList *dl, ImVec2 a, const char *text, ImU32 fill, I
 
 void card_draw(ImDrawList *dl, const CatRow *r, ImVec2 a, float w, float scale, bool focused, bool hovered) {
     CardState st;
+    if (r->flags & CAT_F_AVAILABLE) st.tag = CARD_TAG_GET, snprintf(st.tag_text, sizeof st.tag_text, "%s", menu_text(UI_CAT_INSTALL));
     if (g_state_of) g_state_of(r, &st);
     ImFont *f = ImGui::GetFont();
     const float F = ImGui::GetFontSize(), h = card_height(w, scale), cut = px(16, scale), pad = px(10, scale);
@@ -505,23 +659,48 @@ void card_draw(ImDrawList *dl, const CatRow *r, ImVec2 a, float w, float scale, 
     const CardCover cov = g_cover_of ? g_cover_of(r) : CardCover{};
     if (cov.tex) dl->AddImage(cov.tex, ca, cb, cov.uv0, cov.uv1);
     else cover_pattern(dl, ca, cb, r->hue, r->motif, (int)(r->added + 7u * (unsigned)r->id[0]));
-    if (!r->on) dl->AddRectFilled(ca, cb, IM_COL32(0, 0, 0, 110));
+    const bool avail = (r->flags & CAT_F_AVAILABLE) != 0;   // in the library, not installed: drawn quiet
+    if (!r->on || avail) dl->AddRectFilled(ca, cb, IM_COL32(0, 0, 0, avail ? 150 : 110));
     dl->AddRectFilled(ca, ImVec2(ca.x + px(6, scale), cb.y), r->maker == CAT_MAKER_OURS ? kMakerOurs : kMakerCommunity);
-    float right = cb.x;   // where what is at the top right starts
-    if (r->on) right -= px(8, scale) + on_mark(dl, ImVec2(cb.x - px(8, scale), ca.y + px(8, scale)), scale);
-    if (r->flags & (CAT_F_NEW | CAT_F_UPDATED)) {   // top left, past the maker bar; never over the mark at the right
-        const bool is_new = (r->flags & CAT_F_NEW) != 0;
-        const char *mark = menu_text(is_new ? UI_CAT_NEW : UI_CAT_UPDATED);
-        const ImVec2 at(ca.x + px(14, scale), ca.y + px(8, scale));
-        if (at.x + tag_width(mark, scale) <= right - px(8, scale))
-            cover_tag(dl, at, mark, is_new ? kHealthBlocked : kUpdatedFill, is_new ? 0 : look::kLabel, scale);
+    float right_tag = cb.x;   // where what is at the top right starts
+    if (st.tag != CARD_TAG_SWITCH) {   // top right: "Install", where to get it, or what the library does with it
+        const ImU32 tc = st.tag == CARD_TAG_GET ? look::kLabel : st.tag == CARD_TAG_JOB ? look::kText : look::kDisabled;
+        const char *t = st.tag_text;
+        const float fs = F * 0.72f, tw = f->CalcTextSizeA(fs, FLT_MAX, 0, t).x;
+        const ImVec2 ta(cb.x - tw - px(18, scale), ca.y + px(8, scale)), tb(cb.x - px(8, scale), ta.y + fs + px(6, scale));
+        dl->AddRectFilled(ta, tb, IM_COL32(8, 12, 18, 230));
+        if (st.tag != CARD_TAG_WAIT) dl->AddRect(ta, tb, look::kLabel, 0, 0, 1.0f);
+        dl->AddText(f, fs, ImVec2(ta.x + px(5, scale), ta.y + px(3, scale)), tc, t);
+        right_tag = ta.x;
+    } else if (r->on) {
+        right_tag -= px(8, scale) + on_mark(dl, ImVec2(cb.x - px(8, scale), ca.y + px(8, scale)), scale);
     }
+    if (st.progress >= 0) {   // along the cover's lower edge, past the maker bar
+        const ImVec2 pa(ca.x + px(6, scale), cb.y - px(6, scale));
+        dl->AddRectFilled(pa, cb, IM_COL32(8, 12, 18, 230));
+        dl->AddRectFilled(pa, ImVec2(pa.x + (cb.x - pa.x) * fminf(st.progress, 1), cb.y), look::kLabel);
+    }
+    // top left, past the maker bar: NEW or UPDATED, then Update available, with its version while there is room
+    const float tag_at = ca.x + px(14, scale), tag_end = right_tag - px(8, scale);
+    const bool is_new = (r->flags & CAT_F_NEW) != 0, update = (r->flags & (CAT_F_UPDATE | CAT_F_UPDATE_PAGE)) != 0 && st.tag == CARD_TAG_SWITCH;
+    const char *mark = is_new || (r->flags & CAT_F_UPDATED) ? menu_text(is_new ? UI_CAT_NEW : UI_CAT_UPDATED) : "";
+    if (tag_at + tag_width(mark, scale) > tag_end) mark = "";   // never over the tag at the right
+    char upd[CAT_VERSION + 64] = "";
+    if (update) {
+        const float room = tag_end - tag_at, beside = mark[0] ? tag_width(mark, scale) + px(6, scale) : 0;
+        if (r->update_version[0]) snprintf(upd, sizeof upd, menu_text(UI_CAT_GRID_UPDATE_TO), r->update_version);
+        if (!upd[0] || beside + tag_width(upd, scale) > room) snprintf(upd, sizeof upd, "%s", menu_text(UI_CAT_GRID_UPDATE));
+        if (beside + tag_width(upd, scale) > room) mark = "";   // the one that is still there after its page was opened
+    }
+    float left = tag_at;
+    if (mark[0]) left += cover_tag(dl, ImVec2(left, ca.y + px(8, scale)), mark, is_new ? kHealthBlocked : kUpdatedFill, is_new ? 0 : look::kLabel, scale) + px(6, scale);
+    if (upd[0]) cover_tag(dl, ImVec2(left, ca.y + px(8, scale)), upd, kUpdateFill, kUpdateRim, scale);   // the page's Update button's green
     // name, pitch
     float y = cb.y + pad;
     const float tw = w - pad * 2;
     fit_text(dl, f, F, ImVec2(a.x + pad, y), look::kText, r->name, tw);
     y += F + px(4, scale);
-    fit_text2(dl, f, F * 0.82f, ImVec2(a.x + pad, y), F * 0.82f + px(2, scale), kDim, r->tagline, tw);
+    fit_text2(dl, f, F * 0.82f, ImVec2(a.x + pad, y), F * 0.82f + px(2, scale), st.line[0] ? st.line_col : kDim, st.line[0] ? st.line : r->tagline, tw);
     y += F * 0.82f * 2 + px(2, scale) + px(10, scale);
     // badges, while they fit beside the health dot: what players filter and sort by (up to two categories, then the author),
     // then what the card needs of the player now
@@ -536,10 +715,12 @@ void card_draw(ImDrawList *dl, const CatRow *r, ImVec2 a, float w, float scale, 
     const int nc = cat_row_categories(r, cats);
     for (int k = 0; k < nc && k < 2; k++) add(menu_text((UiTextId)(UI_CAT_CATEGORY_OTHER + cats[k])), 0, k);
     if (r->author[0]) add(r->author, 0, AUTHOR);
-    if (r->flags & CAT_F_PENDING) add(menu_text(r->applies == CAT_APPLIES_RESTART ? UI_CAT_PAGE_NEXT_START : UI_CAT_BADGE_NEXT_LOAD), kHealthNote, 0);
+    const bool at_start = cat_row_waits_for_start(r) != 0;
+    if (!avail && ((r->flags & CAT_F_PENDING) || at_start))
+        add(menu_text(at_start || r->applies == CAT_APPLIES_RESTART ? UI_CAT_PAGE_NEXT_START : UI_CAT_BADGE_NEXT_LOAD), kHealthNote, 0);
     int lacks = 0;
     for (int d = 0; d < r->need_count; d++) lacks += r->needs[d].state == CAT_DEP_MISSING || r->needs[d].state == CAT_DEP_WRONG_VERSION;
-    if (lacks) {
+    if (lacks && !avail) {
         char needs[48];
         snprintf(needs, sizeof needs, menu_text(UI_CAT_BADGE_NEEDS), lacks);
         add(needs, kHealthBlocked, 0);
@@ -557,7 +738,8 @@ void card_draw(ImDrawList *dl, const CatRow *r, ImVec2 a, float w, float scale, 
         if (x + wide[i] > end) break;
         x += badge(dl, ImVec2(x, y), badges[i].text, scale, badges[i].col) + px(5, scale);
     }
-    dl->AddCircleFilled(ImVec2(b.x - cut - dot - px(4, scale), y + (bfs + px(6, scale)) * 0.5f), dot, health_dot(*r), 16);   // before the cut corner
+    if (!avail)   // nothing of it runs
+        dl->AddCircleFilled(ImVec2(b.x - cut - dot - px(4, scale), y + (bfs + px(6, scale)) * 0.5f), dot, health_dot(*r), 16);   // before the cut corner
     if (st.away) {   // the filter no longer lists it: dimmed as a whole, and it says so on its cover
         card_path(dl, a, b, cut);
         dl->PathFillConvex(IM_COL32(15, 18, 26, 105));
@@ -579,11 +761,11 @@ static int g_take_cursor;   // frames left for grid_take_cursor
 static bool g_take_focus;   // for the card of *focus, not the first one
 void grid_take_cursor(bool focused) { g_take_cursor = 8, g_take_focus = focused; }
 
-GridEvent grid(const char *id, const int *rows, int n, int *focus, float min_w, float height, float scale) {
+GridEvent grid(const char *id, const int *rows, int n, int *focus, float min_w, float height, float scale, const GridRows *list) {
     GridEvent ev = {GRID_NONE, -1};
     const float gap = px(14, scale), avail = ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ScrollbarSize;
-    const int cols = avail >= min_w ? (int)((avail + gap) / (min_w + gap)) : 1;
-    const float w = floorf((avail - gap * (cols - 1)) / cols), h = card_height(w, scale);
+    const int cols = list ? 1 : avail >= min_w ? (int)((avail + gap) / (min_w + gap)) : 1;
+    const float w = floorf((avail - gap * (cols - 1)) / cols), card_h = card_height(w, scale);
     ImGui::BeginChild(id, ImVec2(0, height), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_None);
     ImDrawList *dl = ImGui::GetWindowDrawList();
     const ImVec2 o = ImGui::GetCursorScreenPos();
@@ -618,10 +800,13 @@ GridEvent grid(const char *id, const int *rows, int n, int *focus, float min_w, 
     if (ImGui::IsPopupOpen((const char *)NULL, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) want = -1;
     g_drawn_frame = ImGui::GetFrameCount();
     int now = -1;
+    float y = o.y;
     for (int i = 0; i < n; i++) {
         const CatRow *r = cat_row(rows[i]);
         if (!r) continue;
-        const ImVec2 a(o.x + (i % cols) * (w + gap), o.y + (i / cols) * (h + gap));
+        const float h = list ? list->height(rows[i], w, scale) : card_h;
+        const ImVec2 a(o.x + (i % cols) * (w + gap), list ? y : o.y + (i / cols) * (h + gap));
+        y += h;
         ImGui::SetCursorScreenPos(a);
         ImGui::PushID(r->id);   // the mod's, not the row's number: the cursor stays on its mod when the rows are built anew
         ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));   // the card draws its own rim
@@ -637,9 +822,10 @@ GridEvent grid(const char *id, const int *rows, int n, int *focus, float min_w, 
             ev = {GRID_TOGGLE, rows[i]};
         ImGui::PopID();
         if (!ImGui::IsRectVisible(a, ImVec2(a.x + w, a.y + h))) continue;
-        card_draw(dl, r, a, w, scale, foc && ImGui::GetCurrentContext()->NavCursorVisible, hov);
+        if (list) list->draw(dl, rows[i], a, w, scale, foc && ImGui::GetCurrentContext()->NavCursorVisible, hov);
+        else card_draw(dl, r, a, w, scale, foc && ImGui::GetCurrentContext()->NavCursorVisible, hov);
     }
-    ImGui::SetCursorScreenPos(ImVec2(o.x, o.y + ((n + cols - 1) / cols) * (h + gap)));
+    ImGui::SetCursorScreenPos(ImVec2(o.x, list ? y : o.y + ((n + cols - 1) / cols) * (card_h + gap)));
     ImGui::Dummy(ImVec2(0, 0));
     ImGui::EndChild();
     if (now >= 0) *focus = now;
@@ -667,13 +853,13 @@ void footer(const Hint *hints, int n, float scale, bool pad) {
     uint32_t out = 0;   // the hints left out, a bit each
     auto width = [&](int i) {
         const char *c = pad ? hints[i].pad : hints[i].key;
-        return look::cap_width(c, scale, round_cap(c, pad)) + px(7, scale) + ImGui::CalcTextSize(hints[i].word).x + gap;
+        return (c[0] ? look::cap_width(c, scale, round_cap(c, pad)) + px(7, scale) : 0) + ImGui::CalcTextSize(hints[i].word).x + gap;
     };
     for (int i = 0; i < n; i++) used += width(i);
     while (used > room) {
         int drop = -1;
         for (int i = 0; i < n - 1; i++)
-            if (!(out >> i & 1)) drop = i;
+            if (!(out >> i & 1) && (drop < 0 || hints[i].spare >= hints[drop].spare)) drop = i;
         if (drop < 0) break;
         out |= 1u << drop, used -= width(drop);
     }
@@ -681,9 +867,9 @@ void footer(const Hint *hints, int n, float scale, bool pad) {
     for (int i = 0; i < n; i++) {
         if (out >> i & 1) continue;
         const char *c = pad ? hints[i].pad : hints[i].key;
-        x += look::cap(dl, x, cy, c, scale, round_cap(c, pad)) + px(7, scale);
+        if (c[0]) x += look::cap(dl, x, cy, c, scale, round_cap(c, pad)) + px(7, scale);
         const ImVec2 ts = ImGui::CalcTextSize(hints[i].word);
-        dl->AddText(ImVec2(x, roundf(cy - ts.y * 0.5f)), look::kText, hints[i].word);
+        dl->AddText(ImVec2(x, roundf(cy - ts.y * 0.5f)), c[0] ? look::kText : kDim, hints[i].word);
         x += ts.x + gap;
     }
 }

@@ -368,6 +368,7 @@ int online_mode(void);                                      // the mode in effec
 int online_owner(int opt);                                  // OWN_* of an OPT_* option
 int sim_owns(int opt);                                      // we answer that option this run
 int online_coop_available(void);                            // a co-op add-on registered (online_route.c)
+int online_kept_out(int mode);                              // a mod that runs is not for this ONLINE_* mode: no room is made or joined in it
 int online_addon_serves_squad(void);                        // it serves Quick Assignment and squad tasks (online_route.c)
 // A co-op add-on (docs/sim-online/coop.md): one call at start, before the Online mode applies (from its mod's load, or
 // native code before rt_boot); a later call is logged and ignored. The mode then routes to the add-on only the options
@@ -510,9 +511,10 @@ int frame_rate_paced(void);                                // XCX: the game runs
 int frame_rate_unlock_disabled(void);                      // XCX 2.0.0: xcx60 unlock was disabled at boot
 uint64_t frame_step_cap_ns(void);                          // shortest frame in ns for the active frame limit
 double frame_step_limit_hz(void);                         // the frame rate the limit gives (overlay); 0 unknown
-// Restarts the game (the F1 Mods tab's Restart now): starts a copy that waits for this process to end, then closes
-// the window as Quit game does. 0 when the copy could not be started (nothing is closed then). Runs once: later
-// calls do nothing and return 1.
+// Restarts the game (Restart now in the Mod Catalog and on F1 > Mods), then closes the window as Quit game does. On
+// Windows a copy is started that waits for this process to end; on Linux this process starts the game again once it has
+// closed (plat_restart). 0 when that could not be done (nothing is closed then). Runs once: later calls do nothing and
+// return 1.
 int rt_restart_game(void);
 // The same, into a game split with a second player (coop_couch.c): size is the picture for its half, "<w>x<h>", and
 // at a point of the monitor it opens on, "<x>,<y>".
@@ -521,7 +523,7 @@ int fs_host_same_file(const char *a, const char *b);   // fs_host.c: 1 when both
 int fs_host_move_folder(const char *from, const char *to);   // fs_host.c: tried for up to 2 s while in use; 1 when done
 int fs_host_copy_folder(const char *src, const char *dst);   // fs_host.c: a folder and all in it to dst, which must not exist; 1 when done
 void fs_host_remove_folder(const char *path);   // fs_host.c: a folder and all in it; links go, not what they lead to
-// 1 once rt_restart_game has started the copy (the Restart buttons are disabled from then on).
+// 1 once rt_restart_game has begun a restart (the Restart buttons are disabled from then on).
 int rt_restart_started(void);
 // 1 when nothing has started a copy yet, and from now on nothing will (the Restart buttons are disabled): the in-game
 // update takes the quit for Setup's helper, which starts the game again itself. 0 when a restart is under way.
@@ -545,13 +547,14 @@ void frame_step_present(uint64_t display_ns, int interval); // nvnQueuePresentTe
 // ---- Battle results (battle_results.c): XCX_BATTLE_RESULTS
 void rt_battle_results_update(void);                       // every present
 int rt_battle_results_available(void);                     // this game build has the hooks (the 2.0.0 update)
-// ---- Battle spoils (battle_spoils.c): XCX_BATTLE_SPOILS
+// ---- Battle spoils (battle_spoils.c): the mod battle-spoils
 void rt_battle_spoils_update(void);                        // every present
 int rt_battle_spoils_available(void);                      // this game build has the hooks (the 2.0.0 update)
 int rt_battle_spoils_on(void);                             // Streamlined, on a build with the hooks
 // ---- battle music (battle_music.c): XCX_BATTLE_MUSIC
 void rt_battle_music_update(void);                         // every present
 void rt_field_update(void);                                // game_field.c: every present, the field's HUD state
+void rt_feats_update(void);                                // feats.c: every present, the records and their notices
 int rt_battle_music_available(void);                       // this game build has the hook (the 2.0.0 update)
 // ---- day length (day_length.c): XCX_DAY_LENGTH, the game clock's speed
 void rt_day_length_update(void);                           // every present

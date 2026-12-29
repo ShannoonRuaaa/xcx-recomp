@@ -155,7 +155,8 @@ what is in `mods/`:
   cheat that changes code is built in at the next Setup run, like any cheat file put in `mods/`), its `minimap/`
   tiles for the field minimap and `mapscreen/` tiles for the map screen ([regions.md](regions.md), "The minimap's
   picture"), its `collectopedia/` pictures for its collectibles
-  ([collectopedia-pictures.md](collectopedia-pictures.md)), and the `text/` and `tutorial/` of its
+  ([collectopedia-pictures.md](collectopedia-pictures.md)), its page's `README.md`, `CHANGELOG.md` (each also per
+  language: `README.fr.md`) and `pictures/` ([mod-page.md](mod-page.md)), and the `text/` and `tutorial/` of its
   [tutorial](tutorials.md#from-any-mod), with `art/` also those of a feature whose code is part of XCX Recomp ([mod-folders.md](mod-folders.md)). The names match in any case and are installed as the game
   spells them. An archive with two `romfs/` folders has no one folder of the mod, so nothing is taken from beside them.
   The game's F1 Mods tab does the same for the zips it installs. Releases up to 0.1.23, Setup and game alike, unpack
@@ -245,7 +246,7 @@ what is in `mods/`:
 - Up to 256 game-file mods can be on at once: the first 256 of `mods/romfs-enabled.txt`. One below them stays on the
   list and is not loaded; the log, `mods/mod-status.txt` and its row in the Mods tab say so.
 - When two game-file mods have the same file, the one higher in `mods/romfs-enabled.txt` wins; a mod turned on goes
-  last, and the F1 Mods tab's **Mod priority** list moves mods up and down. Data tables (`bdat/*.bdat`) are
+  last, and the **Load order** tab of F1 > Mods moves mods up and down. Data tables (`bdat/*.bdat`) are
   merged instead, also a single mod's that lacks something of the game's (`runtime/bdat_merge.c`), table by table and
   row by row against the game's own copy, the higher mod winning where two change the same thing; the rules are in [bdat-merge.md](bdat-merge.md). The
   merged file and a report of every change left out or settled by priority go to `<profile>/bdat-merge/`, and the
@@ -291,6 +292,10 @@ An install or update on the game's tab happens whole or not at all, also when th
   matches is replaced without a question. The tab asks before it replaces one that was put there by hand, was changed
   since, belongs to another mod with the same id, or has no such record because an older version installed it. After a yes,
   the old folder is kept in `mods/.previous/`, which nothing deletes.
+- The new version of a mod that runs waits in `mods/.queue/` and takes its place at the next start of the game, before anything reads
+  the mods (`mod_journal.c`). Mods installed together change together or not at all. A start checks a waiting version against its
+  `content` first, and leaves it out when it is damaged or when the copy it was for was changed or replaced meanwhile.
+- The version an update replaces is kept in `mods/.versions/`, one for each mod and 2 GB in all, so a mod can go back to it.
 - **Remove** turns the mod off, renames its folder and deletes it, also one that was changed by hand; none is kept. When the
   game ends before the rename, the mod can still be there, turned off, or with only its script on.
   When a list can't be written or the folder can't be renamed, the mod stays on as it was.

@@ -251,6 +251,12 @@ static void conflicts(void) {
     CHECK(row("new-weather")->health == CAT_HEALTH_OK && row("new-weather")->conflicts[0].state == CAT_DEP_MET,
           "out of the range: no conflict");
 
+    // the version that comes at the next start is the one that counts
+    snprintf(row("old-weather")->wait_version, CAT_VERSION, "1.0.0");
+    apply();
+    CHECK(row("new-weather")->conflicts[0].state == CAT_DEP_CONFLICT_ON, "a version that waits is judged in place of the one that runs");
+    row("old-weather")->wait_version[0] = 0;
+
     // a version or a range that can't be read is a conflict
     static const char *const unreadable[] = {"1.4-beta", ""};
     for (int i = 0; i < 2; i++) {

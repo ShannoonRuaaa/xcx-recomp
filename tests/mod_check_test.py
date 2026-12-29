@@ -24,7 +24,7 @@ import gen_mod_rules   # noqa: E402
 from installer import mods   # noqa: E402
 
 SOURCES = ['mod_notes', 'mod_catalog_notes', 'mod_catalog_card', 'mod_catalog_paths', 'mod_catalog_version', 'mod_catalog_category', 'mod_page', 'ui_text', 'mod_state',
-           'mod_ids', 'mod_strict', 'bdat_merge', 'gimk_merge', 'mod_settings', 'mod_package', 'mod_events', 'mod_was', 'folder_json', 'mod_check', 'sha256', 'platform/tool_run',
+           'mod_ids', 'mod_strict', 'bdat_merge', 'gimk_merge', 'mod_settings', 'mod_package', 'mod_events', 'mod_feats', 'mod_feats_text', 'mod_was', 'folder_json', 'mod_check', 'sha256', 'platform/tool_run',
            'wasm_check', 'wasm_build', 'wasm_key', 'wasm_kit', 'wasm_lib', 'wasm_make', 'mod_in_play', 'wasm_setup']
 WASM = (b'\0asm\1\0\0\0' b'\1\4\1\x60\0\0' b'\3\2\1\0' b'\5\4\1\1\1\1'   # the least the game takes: a memory and an empty init
         b'\7\x11\2\6memory\2\0\4init\0\0' b'\x0a\4\1\2\0\x0b')

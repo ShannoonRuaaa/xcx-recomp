@@ -28,6 +28,7 @@
 #include "collect_sheets.h"
 #include "gfx.h"
 #include "minimap_tiles.h"
+#include "feats_tutorial.h"
 #include "folder_text.h"
 #include "tutorials.h"
 #include "game_watch.h"
@@ -39,6 +40,7 @@
 #include "nvn_api.h"
 #include "test_hooks.h"
 #include "vk.h"
+#include "vk_upscale.h"
 #include "platform/platform.h"
 
 #define SYM_INIT_START "_ZN2nn4init5StartEmmPFvvES2_S2_"
@@ -459,8 +461,9 @@ void rt_frame_presented(const tex_t *t, uint64_t n) {
     rt_battle_results_update();
     rt_battle_spoils_update();
     rt_battle_music_update();
-    rt_field_update();   // the field's HUD, while a mod's toast card waits (runtime/game_field.c)
+    rt_field_update();   // the field's HUD, while a mod's toast or a feat's card waits (runtime/game_field.c)
     game_watch_update();   // fast travels, wipes, zone moves, New LA, while a mod listens (runtime/game_watch.c)
+    rt_feats_update();   // the Feats records and their notices (runtime/feats.c)
     mod_state_update();   // a save the game loaded: its mods' state (runtime/mod_state.c)
     collect_box_update();   // the mods' collectibles in the item box (runtime/collect_box.c)
     folder_texts_poll();   // the mods' texts after a change of language (runtime/folder_text.c)
@@ -527,6 +530,7 @@ static void prewarm_main(void *arg) {
 
 void rt_boot(void) {
     check_npdm();
+    vk_upscale_enable();   // the prewarm thread can be the first to create the Vulkan device
     if (!rt_config()->shot) vk_pipeline_async_enable();   // a --shot image must not depend on build timing
     gfx_shader_cache_clear_at_start();   // the menu's "Clear shader cache", before the prewarm reads any of it
     // Shaders and pipelines recorded in earlier runs are made ready while the modules load; the guest waits for them.
@@ -558,6 +562,7 @@ void rt_boot(void) {
     }
     voice_lang_init();
     folder_texts_start();   // the language the game's own words are in for this run (runtime/folder_text.c)
+    feats_tutorial_init();   // the Feats' tutorial, before the game lists its tips (runtime/feats_tutorial.c)
     tutorials_init();   // tutorials of our features in the game's tip window (runtime/tutorials.c)
     minimap_tiles_init();   // the minimap's and map screen's grids and tiles for mods' tiles (runtime/minimap_tiles.c)
     romfs_mods_claim_also(collect_sheets_claims);   // the Collectopedia's picture sheets (runtime/collect_sheets.c)

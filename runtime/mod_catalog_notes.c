@@ -255,7 +255,7 @@ static int script_runs(const char *dir, const ModNotesFiles *f) {
     if ((v = json_value(s, end, "id", &str, &n)) && (!str || n != strlen(f->folder) || memcmp(v, f->folder, n))) return 0;
     if ((v = json_value(s, end, "api", &str, &n)) && (str || n != 1 || (*v != '1' && *v != '2'))) return 0;
     if ((v = json_value(s, end, "coop", &str, &n)) &&
-        !(str && ((n == 6 && !memcmp(v, "shared", 6)) || (n == 5 && !memcmp(v, "local", 5))))) return 0;
+        !(str && ((n == 6 && !memcmp(v, "shared", 6)) || (n == 5 && (!memcmp(v, "local", 5) || !memcmp(v, "never", 5)))))) return 0;
     if (!(v = json_value(s, end, "script", &str, &n)) || !str || n >= sizeof name) return 0;
     const size_t stem = json_script_stem(v, n);
     if (!stem) return 0;
@@ -337,4 +337,15 @@ void cat_note_text(const ModNote *n, char *out, size_t cap) {
     if (w > 0 && (size_t)w < cap && (n->effect != MOD_EFFECT_NONE || skipped))
         // a reader's own words end without a period (all of them English); the other sentences bring theirs
         snprintf(out + w, cap - (size_t)w, "%s %s", (n->code == MOD_NOTE_SETTINGS || n->code == MOD_NOTE_RULES || n->code == MOD_NOTE_WASM_FILE || n->code == MOD_NOTE_MENU) && out[w - 1] != '.' ? "." : "", menu_text(does[n->effect]));
+}
+
+void cat_note_place(const ModNote *n, char *out, size_t cap) {
+    const char *file = n->file == MOD_FILE_INI ? "mod.ini" : "mod.json";
+    char line[80];
+    if (n->line) snprintf(line, sizeof line, menu_text(UI_CAT_NOTE_AT_LINE), file, n->line);
+    else snprintf(line, sizeof line, "%s", file);
+    char at[80 + MOD_NOTE_KEY + 4];
+    snprintf(at, sizeof at, "%s%s%s", line, n->key[0] ? ": " : "", n->key);
+    if (n->times > 1) snprintf(out, cap, menu_text(UI_CAT_NOTE_TIMES), at, n->times);
+    else snprintf(out, cap, "%s", at);
 }

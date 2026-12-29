@@ -1,4 +1,4 @@
-// Tutorials of the player's mods (docs/tutorials.md, "From any mod"): mod.json's "tutorial" of each mod that is on, opened
+// Tutorials of the player's mods, and of ours made only of rules and a script (docs/tutorials.md, "From any mod"): mod.json's "tutorial" of each mod that is on, opened
 // in the game's own tip window (tutorials.h) once in a save, when the mod's rules or script ask for it, or as the mod is
 // first on ("opens": "start").
 #pragma once

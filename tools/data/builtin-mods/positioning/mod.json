@@ -1,0 +1,49 @@
+{
+  "id": "positioning",
+  "version": "1.0.0",
+  "all_or_nothing": true,
+  "features": [
+    "positioning"
+  ],
+  "scope": "all",
+  "coop": "local",
+  "applies": "live",
+  "card": {
+    "author": "TechnoOerba",
+    "tagline": "Your squad steps behind before it strikes.",
+    "points": [
+      "Squad members walk to a foe's back or side before arts that do more from there",
+      "Works with the game's own AI, which never does this by itself",
+      "They don't wait when the foe is already facing them"
+    ],
+    "category": "battle",
+    "tags": [
+      "squad",
+      "ai",
+      "arts",
+      "back",
+      "side",
+      "position"
+    ],
+    "hue": 28,
+    "cover": "pictures/cover.jpg",
+    "gallery": [
+      "pictures/1.jpg"
+    ],
+    "text": {
+      "zh-Hans": {
+        "name": "队伍AI走位",
+        "tagline": "队友会先绕到敌人背后再出手。",
+        "points": [
+          "使用从背面或侧面效果更强的战技前，队员会先走到那个位置",
+          "直接作用于游戏自身的AI，它本来不会这样做",
+          "如果敌人正面对着队员，就不会等待"
+        ]
+      }
+    }
+  },
+  "positions": {
+    "back": [6, 72, 76, 80, 139, 145],
+    "side": [25, 74, 104]
+  }
+}

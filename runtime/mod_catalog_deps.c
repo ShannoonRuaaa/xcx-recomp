@@ -46,7 +46,7 @@ static int if_here(const CatRow *rows, int j) { return j >= 0 && !(rows[j].flags
 static int if_there(const CatRow *rows, int j, const CatDep *d) {
     return d->entry[0] && d->part_state == CAT_PART_GONE ? -1 : if_here(rows, j);
 }
-static const char *need_version(const CatRow *r, const CatDep *d) { return d->entry[0] ? d->part_version : r->version; }
+static const char *need_version(const CatRow *r, const CatDep *d) { return d->entry[0] ? d->part_version : cat_version_next(r); }
 static int need_on(const CatRow *r, const CatDep *d) { return r->on && (!d->entry[0] || d->part_state == CAT_PART_ON); }
 
 void cat_dep_find_part(CatDep *d, const CatRow *rows, int n, const CatSetting *s) {
@@ -61,7 +61,7 @@ void cat_dep_find_part(CatDep *d, const CatRow *rows, int n, const CatSetting *s
     snprintf(d->entry, sizeof d->entry, "%s", rows[row].id);
     if (s) {
         snprintf(d->part, sizeof d->part, "%s", s->key);
-        snprintf(d->part_version, sizeof d->part_version, "%s", s->version);
+        snprintf(d->part_version, sizeof d->part_version, "%s", cat_part_version_next(s));
         d->part_state = !strcmp(s->stored, "b:1") || s->held_by[0] ? CAT_PART_ON : CAT_PART_OFF;
     } else snprintf(d->part, sizeof d->part, "%s", d->id + strlen(rows[row].id) + 1);
     char name[2 * CAT_NAME + CAT_ID + 4];
@@ -84,7 +84,7 @@ static int need_state(const CatRow *rows, int j, const CatDep *d) {
 
 static int lists_conflict(const CatRow *a, const CatRow *b) {
     for (int c = 0; c < a->conflict_count; c++)
-        if (!strcmp(a->conflicts[c].id, b->id) && cat_dep_clashes(&a->conflicts[c], b->version)) return 1;
+        if (!strcmp(a->conflicts[c].id, b->id) && cat_dep_clashes(&a->conflicts[c], cat_version_next(b))) return 1;
     return 0;
 }
 
@@ -157,7 +157,7 @@ void cat_deps_apply(CatRow *rows, int n) {
             const int listed = find_in(rows, n, order, con->id), j = if_here(rows, listed);
             snprintf(con->name, sizeof con->name, "%s", name_of(rows, listed, con->id));
             if (j < 0) con->state = CAT_DEP_MISSING;
-            else if (!cat_dep_clashes(con, rows[j].version)) con->state = CAT_DEP_MET;
+            else if (!cat_dep_clashes(con, cat_version_next(&rows[j]))) con->state = CAT_DEP_MET;
             else con->state = rows[j].on ? CAT_DEP_CONFLICT_ON : CAT_DEP_OFF;
             if (con->state == CAT_DEP_CONFLICT_ON && r->on && j != i) {   // said on both, whichever lists it
                 if (j < clash[i]) clash[i] = j;
@@ -344,3 +344,47 @@ void cat_plan_name(int row, int part, char *out, size_t cap) {
 }
 
 int cat_dep_row(const CatDep *d) { return cat_find(cat_dep_row_id(d)); }
+
+// ---- who needs a mod
+static int needed_before(int a, int b) {   // the ones that are on first, then by name, whatever the case
+    const CatRow *x = cat_row(a), *y = cat_row(b);
+    if (!x->on != !y->on) return x->on;
+    for (const char *p = x->name, *q = y->name;; p++, q++) {
+        const int c = *p >= 'A' && *p <= 'Z' ? *p + 32 : (unsigned char)*p, d = *q >= 'A' && *q <= 'Z' ? *q + 32 : (unsigned char)*q;
+        if (c != d) return c < d;
+        if (!c) return strcmp(x->id, y->id) < 0;
+    }
+}
+// Whether d is met by this part of row: it is the part, or one that this part holds.
+static int by_part(int row, const char *part, const CatDep *d) {
+    if (!strcmp(d->part, part)) return 1;
+    for (int i = 0; i < cat_setting_count(); i++) {
+        const CatSetting *s = cat_setting(i);
+        if (s->row == row && !strcmp(s->key, d->part)) return !strcmp(s->held_by, part);
+    }
+    return 0;
+}
+int cat_needed_by(int row, int *out, int cap) { return cat_part_needed_by(row, 0, out, cap); }
+int cat_part_needed_by(int row, const char *part, int *out, int cap) {
+    if (!cat_row(row)) return 0;
+    unsigned char seen[CAT_MODS_MAX] = {0};
+    int found[CAT_MODS_MAX], n = 0;
+    seen[row] = 1;
+    for (int k = -1; k < n; k++) {   // the mod itself, then each one found, once: a cycle ends
+        const char *id = cat_row(k < 0 ? row : found[k])->id;
+        for (int i = 0; i < cat_count(); i++) {
+            const CatRow *r = cat_row(i);
+            if (seen[i] || (r->flags & CAT_F_AVAILABLE)) continue;
+            for (int d = 0; d < r->need_count && !seen[i]; d++)
+                if (!strcmp(cat_dep_row_id(&r->needs[d]), id) && (k >= 0 || !part || by_part(row, part, &r->needs[d]))) seen[i] = 1, found[n++] = i;
+        }
+    }
+    for (int i = 1; i < n; i++) {
+        const int f = found[i];
+        int at = i;
+        for (; at && needed_before(f, found[at - 1]); at--) found[at] = found[at - 1];
+        found[at] = f;
+    }
+    for (int i = 0; i < n && i < cap; i++) out[i] = found[i];
+    return n;
+}

@@ -3,13 +3,17 @@
 // event has seq (per kind, from 1) and time (100 ms apart); save.loaded's saved_version is 0.0.9 for every package
 // but "fresh".
 #include "mod_game.h"
+#include "../../runtime/mod_feats_text.c"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+static char declared[16][96];   // the feats declared, "<package>/<id>"
+static int ndeclared;
 static unsigned wanted;
 static int taken;
 int mod_game_kind(const char *name) {
-    return !strcmp(name,"enemy.defeated")?1:!strcmp(name,"save.loaded")?2:!strcmp(name,"zone.entered")?3:0;
+    return !strcmp(name,"enemy.defeated")?1:!strcmp(name,"save.loaded")?2:!strcmp(name,"zone.entered")?3:
+           !strcmp(name,"fast.traveled")?4:!strcmp(name,"party.wiped")?5:0;
 }
 void mod_game_want(int kind) { if (kind>0 && kind<MOD_GAME_KINDS) wanted|=1u<<kind; }
 // MOD_TEST_GAME=fault: enemy.defeated rows 1, 2 and 3, with a save.loaded before row 3
@@ -48,6 +52,15 @@ int mod_game_take(ModGameEvent *out) {
         strcpy(out->field[1], "family"); strcpy(out->field[2], "kind"); out->value[1] = 610; out->value[2] = 610;
         return 1;
     }
+    if (!strcmp(g, "travel")) {   // for the example's feats: defeats, a fast travel, a wipe, a defeat
+        static const struct { int kind; const char *name; } t[] = {{1,"enemy.defeated"},{1,"enemy.defeated"},{4,"fast.traveled"},
+                                                                  {5,"party.wiped"},{1,"enemy.defeated"}};
+        static int at;
+        while (at < 5 && !(wanted >> t[at].kind & 1)) at++;
+        if (at >= 5) return 0;
+        memset(out, 0, sizeof *out); out->kind = t[at].kind; snprintf(out->name, sizeof out->name, "%s", t[at].name); at++;
+        return 1;
+    }
     static const struct { int kind; const char *name; uint32_t a,b,c; } script[]={{2,"save.loaded",0,0,0},{1,"enemy.defeated",2021,610,610},{3,"zone.entered",1501,0,0},{1,"enemy.defeated",2022,610,610}};
     while (taken<4 && !(wanted>>script[taken].kind&1)) taken++;
     if (taken>=4) return 0;
@@ -74,6 +87,27 @@ int test_there=1;   // tests/mods/switch_driver.c
 int mod_game_features_known(void) { return 1; }
 int mod_game_there(const char *owner) { return strcmp(owner,"slow") ? test_there : 0; }   // "slow": its rules never come in
 int mod_game_loaded(ModGameEvent *e) { if (!getenv("MOD_TEST_LOADED")) return 0; memset(e,0,sizeof *e); e->kind=2; strcpy(e->name,"save.loaded"); return 1; }
+// Feats: the declaration checked by the real rules (the store's own checks, mod_feats.c) and printed, counts printed.
+int mod_game_feats_declare(const char *owner, const ModFeatSet *set, char *err, size_t cap) {
+    if (!mod_feats_check(set, err, cap)) return 0;
+    for (int i = 0; i < set->n; i++)
+        printf("game: %s feat %s \"%s\" (fr \"%s\") \"%s\" goals %u %u %u %u in \"%s\"\n", owner, set->feat[i].id,
+               mod_feats_pick(&set->feat[i].name, "en"), mod_feats_pick(&set->feat[i].name, "fr-CA"),
+               mod_feats_pick(&set->feat[i].desc, "de"), set->feat[i].goals[0], set->feat[i].goals[1], set->feat[i].goals[2],
+               set->feat[i].goals[3], mod_feats_pick(&set->title, "en"));
+    for (int i = 0; i < set->n && ndeclared < 16; i++)
+        snprintf(declared[ndeclared++], sizeof declared[0], "%s/%s", owner, set->feat[i].id);
+    if (set->compact) printf("game: %s feats compact %d\n", owner, set->compact);
+    return 1;
+}
+void mod_game_feats_drop(const char *owner) { printf("game: %s feats dropped\n", owner); }
+int mod_game_feat(const char *owner, const char *id, int raise, uint32_t value) {
+    char name[96];
+    snprintf(name, sizeof name, "%s/%s", owner, id);
+    for (int i = 0; i < ndeclared; i++)
+        if (!strcmp(declared[i], name)) { printf("game: %s %s %u\n", name, raise ? "raise" : "add", value); return 1; }
+    return 0;
+}
 // A mod.json package named "refused" is left out as a data mod.
 int mod_game_let_in(const char *owner) { return strcmp(owner,"refused") != 0; }
 uint32_t mod_game_let_in_generation(void) { return 1; }

@@ -1,9 +1,9 @@
 """Verified XCX DE 2.0.0 sites that features of the field share (runtime/game_field.c, runtime/game_watch.c,
-runtime/chest_roll.c).
+runtime/chest_roll.c), and the Feats' menu row.
 
-Six entry hooks and two inside functions:
+Seven entry hooks and two inside functions:
 - main+0x17dad0, the game's enemy-defeated report (it tells the squad tasks about every defeat; w1 = the enemy's
-  CHR_EnList row): mods hear it as enemy.defeated.
+  CHR_EnList row): Feats counts it, and mods hear it as enemy.defeated.
 - main+0x1d45f0, the game counting a defeat toward the enemy's family (x0 = the enemy's battle part, *(actor+0x200); the family's play
   statistic id is its u16 at +0x3d66, as the game passes it on to the statistics): the game watch (runtime/game_watch.c) notes the
   family by that object for the enemy's report.
@@ -20,19 +20,21 @@ Six entry hooks and two inside functions:
   rank (w21: 1 gold, 2 silver, 3 bronze; none leaves the function before this) and the record is made next. x23 is the
   enemy's group of records, its u16 at +8 the enemy's CHR_EnList row. Mods hear it as chest.dropped. The cheats that
   raise a chest's rank rewrite 0x84c3c, 0x84c44 and 0x84c48, so this is the first word where the rank is the final one.
+- main+0x838fc0, the handler of the main menu's plain parent rows (x0 = the menu, w1 = what is asked, docs/menu-rows.md):
+  it answers for the Feats row, whose x0 carries a mark (runtime/feats_tutorial.c rt_feats_row).
 Another build gets no hook.
 """
 
 BUILD = 'ec4ed46bbc4a9ebbe7ce0af7a4a8ebbc09e5724a'
 SHA256 = '0a9dbf1f3816dd0fab0a08883d538c74d9b9fd7d939cb29aaf0947d71a201026'
 
-HOOKS = {0x17dad0: 'rt_field_defeat(c);', 0x8ec808: 'rt_field_notice(c);',
+HOOKS = {0x17dad0: 'rt_field_defeat(c);', 0x8ec808: 'rt_field_notice(c);', 0x838fc0: 'if (rt_feats_row(c)) return;',
          0x1d45f0: 'rt_watch_family(c);', 0x12f960: 'rt_watch_jump(c);', 0x130340: 'rt_watch_jump(c);',
          0x84d04: 'rt_chest_roll(c);'}
 AFTER = {0x84c4c: 'rt_field_chest(LD16(c->x[23] + 8), (uint32_t)c->x[21] & 0xff);',
          0x1a4248: 'rt_watch_dying(LD64(c->x[0] + 0x200));'}
 # 0x84c3c to 0x84c44: the test for no rank and the move to w21 that the site relies on
-WORDS = {0x17dad0: 0x79403808, 0x8ec808: 0xa9bd7bfd,
+WORDS = {0x17dad0: 0x79403808, 0x8ec808: 0xa9bd7bfd, 0x838fc0: 0x71000c3f,
          0x1d45f0: 0x5287acc8, 0x12f960: 0xd10203ff, 0x130340: 0xd10503ff, 0x84d04: 0xa9bb7bfd,
          0x84c3c: 0x72001c1f, 0x84c40: 0x54000540, 0x84c44: 0x2a0003f5, 0x84c4c: 0x910c9000,
          0x1a4244: 0x97fa8f91, 0x1a4248: 0x39434008, 0x1a4264: 0x97fd2d0b}

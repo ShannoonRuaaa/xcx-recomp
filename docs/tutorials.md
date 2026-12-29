@@ -112,7 +112,7 @@ What opens it is one of these:
 - In the online mod library, put such a mod up as a zip: one listed file by file can't bring `text/` and `tutorial/`.
 - `"id"` isn't used here: the mod's own id is what a save keeps, so never change that.
 - In co-op each player sees their own, as with a toast. The enemies move on, for everyone, and a
-  fight that takes in the reader lets them go, with the window still up.
+  fight that takes in the reader lets them go, with the window still up. An enemy's attack counts even if the reader has not drawn a weapon.
 - `mod-tutorials` in `"requires"` leaves the mod out on a build without this, with the reason. A mod for which the tutorial is only
   an extra can leave it away if nothing asks for it but a script that checks `host.has('host.action.tutorial')`.
 

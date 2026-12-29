@@ -21,7 +21,13 @@ unsigned cfg_version(void) { return version; }
 const char *ov_language(void) { return "en-US"; }
 const char *plat_ui_language(void) { return "en"; }
 int plat_font_path(const char *name, char *out, size_t cap, int use_fc, int *face) { *face = 0; (void)use_fc; (void)name; snprintf(out, cap, "font"); return 1; }
-int64_t plat_file_size(const char *path) { (void)path; return 1 << 20; }   // the Chinese font is there
+uint8_t *plat_file_read(const char *path, uint64_t *size) {
+    (void)path;
+    *size = 128;
+    uint8_t *data = calloc(1, *size);
+    data[1] = 1;   // single-face sfnt header
+    return data;
+}
 
 static int checks, failures;
 static void verify(int yes, const char *what) {

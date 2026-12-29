@@ -354,22 +354,24 @@ def has_cheats(folder):
 
 
 def lift_root_files(old, final):
-    """Moves what the game reads from a mod's own folder (mod_layout.MOD_ROOT: mod.json, cheats/, minimap/, mapscreen/,
-    collectopedia/) from old, the folder that holds the mod's romfs folder, to final, the mod's folder (old itself: a
-    name in another case gets the game's spelling), where nothing of that name is yet. Names match in any case (the
-    exact spelling first, else the first in sorted order). Runs before the romfs folder moves (and, for a folder named
-    after the mod, before it is renamed), so a failed move (an OSError) leaves the romfs folder where the next listing
-    finds it again and retries."""
+    """Moves what the game reads from a mod's own folder (mod_layout.MOD_ROOT: mod.json, cheats/, card/ and the rest)
+    from old, the folder that holds the mod's romfs folder, to final, the mod's folder (old itself: a name in another
+    case gets the game's spelling), where nothing of that name is yet. Names match in any case (the exact spelling
+    first, else the first in sorted order). Runs before the romfs folder moves (and, for a folder named after the mod,
+    before it is renamed), so a failed move (an OSError) leaves the romfs folder where the next listing finds it again
+    and retries."""
     names = sorted(p.name for p in old.iterdir())
     for entry in mod_layout.MOD_ROOT:
-        want = entry.rstrip('/')
-        name = want if want in names else next((n for n in names if n.lower() == want), None)
-        if name is None:
-            continue
-        src, dst = old / name, final / want
-        kind_ok = src.is_dir() if entry.endswith('/') else src.is_file()
-        if kind_ok and not is_link(src) and not (dst.exists() or dst.is_symlink()):
-            os.replace(src, dst)
+        found = {}   # spelling in the mod's folder -> name here; several for an entry with a language in it
+        for name in names:
+            want = mod_layout.root_name(entry, name)
+            if want and (want not in found or name == want):
+                found[want] = name
+        for want, name in found.items():
+            src, dst = old / name, final / want
+            kind_ok = src.is_dir() if entry.endswith('/') else src.is_file()
+            if kind_ok and not is_link(src) and not (dst.exists() or dst.is_symlink()):
+                os.replace(src, dst)
 
 
 def normalise(root):
@@ -855,12 +857,13 @@ def later_entry(m):
 
 def index_entry(m, base):
     """An entry as the manager keeps it: "wants", the capabilities it needs from the game (None for one this manager
-    can't install: a later way, or needs it can't read), "base", where a hosted mod's files are, and "descriptions",
-    its page's one-line text by language."""
+    can't install: a later way, or needs it can't read), "base", where a hosted mod's files are, "descriptions",
+    its page's one-line text by language, and "no_coop", whether the page says it is not for co-op."""
     out = {k: v for k, v in m.items() if k not in ('needs', 'about', 'pictures')}
     needs, way = m.get('needs', []), m.get('install', 1)
     good = isinstance(needs, list) and all(isinstance(n, str) and n for n in needs) and type(way) is int
-    out.update(wants=needs if good and way <= INSTALL_WAYS else None, base=base, descriptions={})
+    out.update(wants=needs if good and way <= INSTALL_WAYS else None, base=base, descriptions={},
+               no_coop=isinstance(m.get('about'), dict) and m['about'].get('coop') == 'never')
     card = m['about'].get('card') if isinstance(m.get('about'), dict) else None
     text = card.get('text') if isinstance(card, dict) else None
     for lang, t in (text.items() if isinstance(text, dict) else ()):
@@ -1104,11 +1107,13 @@ def unpack_romfs(path, folder, dest=None, plan=None, layout=None):
 
 # ---- operations ----------------------------------------------------------------------------------------------------
 
-def write_info(staged, kind, name, author='', version='', source='', group='', part='', includes=(), group_name=''):
+def write_info(staged, kind, name, author='', version='', source='', group='', part='', includes=(), group_name='',
+               no_coop=False):
     """<id>/library.ini: name, author, version and kind of an installed mod. The game's F1 menu writes the same file
     when it installs a mod (runtime/mod_library.c, write_library_ini), so each manager sees the other's installs.
     A part of a library entry also names the entry (group, and group_name for the game's Mods tab, which lists the
-    parts together under it), the part and the parts it contains (includes)."""
+    parts together under it), the part and the parts it contains (includes). no_coop: the
+    entry's page says it is not for co-op, kept for a mod whose own files don't say so (runtime/mod_catalog_known.h)."""
     # the game keeps a value only when it fits its field (runtime/mod_library.c, ini_value; ModLibRow: name 96 bytes,
     # author 64, version 32, group 65, group_name 96, with the closing 0), so each is cut to fit in UTF-8 bytes, on a
     # character boundary; a value Cyrillic letters (2 bytes each) make long is cut, not dropped
@@ -1121,6 +1126,8 @@ def write_info(staged, kind, name, author='', version='', source='', group='', p
     rows = [('name', name), ('author', author), ('version', version), ('kind', kind), ('source', source)]
     if group:
         rows += [('group', group), ('group_name', group_name or group), ('part', part), ('includes', ','.join(includes))]
+    if no_coop:
+        rows.append(('coop', 'never'))
     text = ''.join(f'{k} = {clean(k, v)}\n' for k, v in rows)
     (staged / 'library.ini').write_text(text, encoding='utf-8', newline='\n')
     if source != 'folder':   # an install, with every other file in place: a record of them (copy_why)
@@ -1683,7 +1690,7 @@ def install_part(dest, entry, part, path=None, progress=None, layout=None, plan=
         source = entry.get('homepage') or 'library'
         write_info(staged, 'romfs', name, entry.get('author', ''), entry.get('version', ''), source,
                    entry['id'] if part.get('id') else '', part.get('id', ''), part.get('includes', ()),
-                   entry.get('name') or entry['id'])
+                   entry.get('name') or entry['id'], no_coop=entry.get('no_coop', False))
         row = {'kind': 'romfs', 'version': entry.get('version', ''), 'name': name, 'source': source}
         if part.get('id'):
             row.update(group=entry['id'], part=part['id'])
@@ -1711,7 +1718,7 @@ def install_hosted(dest, entry, progress=None, replace=()):
         if not (data_only(staged) if kind == 'romfs' else (staged / 'mod.ini').is_file() or script_mod(staged)):
             raise ModError('mods.index_format')
         write_info(staged, kind, entry.get('name', mid), entry.get('author', ''), entry.get('version', ''),
-                   entry.get('homepage') or 'library')
+                   entry.get('homepage') or 'library', no_coop=entry.get('no_coop', False))
         row = {'kind': kind, 'version': entry.get('version', ''), 'name': entry.get('name', mid),
                'source': entry.get('homepage') or 'library'}
         place(root, mid, staged, check_entry(root, entry, mid, entry.get('name', mid), replace), row)   # again: it may have changed

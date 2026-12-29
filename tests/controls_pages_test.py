@@ -12,7 +12,8 @@ ROOT = Path(__file__).resolve().parent.parent
 SOURCES = ['runtime/ui/menu.cpp', 'runtime/ui/binds_page.cpp']
 PAGES = {'CTL_HOME': 'ctl_home', 'CTL_PAD': 'ctl_pad_page', 'CTL_KEYS': 'ctl_keys_page'}
 # option_rows.h's rows whose first argument is the row's key; the binding rows have a rule of their own
-ROWS = {'opt_toggle', 'opt_choice', 'opt_choice_list', 'opt_slider', 'opt_button', 'opt_row_text', 'opt_choice_text'}
+ROWS = {'opt_toggle', 'opt_choice', 'opt_choice_list', 'opt_slider', 'opt_button', 'opt_button_text', 'opt_row_text',
+        'opt_choice_text', 'opt_number_text', 'opt_moved'}
 # a row's key: the first argument of one of them, or of the helper that passes it on (dead_row)
 ROW = re.compile(r'\b(?:%s|dead_row)\(\s*([^,]+?)\s*,' % '|'.join(sorted(ROWS)))
 

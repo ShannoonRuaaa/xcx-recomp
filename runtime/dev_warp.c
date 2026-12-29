@@ -46,6 +46,7 @@
 #include <string.h>
 
 #include "battle_actors.h"
+#include "feats_tutorial.h"
 #include "dev_warp.h"
 #include "mod_events.h"
 #include "host.h"
@@ -212,6 +213,7 @@ void rt_dev_warp_frame(Cpu *c) {
     if (TEST_HOOKS_ON()) test_avatar_frame(c);   // the "face" and "hair" plan lines' calls
     mod_actions_frame(c);   // what mods asked for (mod_events.c): here, before the game's updates, is its safe point
     mod_tutorials_frame(c);   // the mods' tutorials open here
+    feats_tutorial_frame();   // its page joins the game's tips once Feats is on
     int g = __atomic_load_n(&go, __ATOMIC_ACQUIRE), want = GO_REQUEST;
     if (!(g & GO_SETTING) &&
         !(g == GO_REQUEST && __atomic_compare_exchange_n(&go, &want, GO_BUSY, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)))

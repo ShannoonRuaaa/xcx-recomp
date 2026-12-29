@@ -39,6 +39,7 @@ typedef struct {
     int game_fault;                  // it stopped in a game event (phase 12): back at the next save load (revive)
     int cut;                         // its call was stopped for the shared budget, within its own share (budget_cut)
     unsigned missed, crowded;        // events it missed for the shared budget; events others missed while it led
+    int feats;                       // it declared its feats (host.feats.register)
     uint32_t let_gen; int let_ok;    // mod_game_let_in's answer for it, and the generation it holds for (let_in)
     char needs[48];                  // the first event it listens for that this build doesn't have (newer_note)
     int restart;                     // author mode: its init runs again in a new state (registered_before)
@@ -167,6 +168,7 @@ static int provider_status(lua_State *L);
 static int provider_submit(lua_State *L);
 static int ui_status(lua_State *L);
 static int ui_enable(lua_State *L);
+static int feats_register(lua_State *L);static int feats_report_add(lua_State *L);static int feats_report_raise(lua_State *L);
 static void newer_note(ModState *m);static int flag_get(lua_State *L);static int value_get(lua_State *L);static int host_has(lua_State *L);static void push_limits(lua_State *L);static int answer_set(lua_State *L);static int action_flag(lua_State *L);static int action_give(lua_State *L);static int action_toast(lua_State *L);static int action_tutorial(lua_State *L);
 static void sync_view(ModState *m) {
     ModServiceView v;mod_provider_view(m->runtime->providers,(uint64_t)(m->package-m->runtime->plan->mods)+1,&v);
@@ -201,6 +203,7 @@ static int setup(lua_State *L) {
         lua_newtable(L);lua_pushcfunction(L,answer_set);lua_setfield(L,-2,"set");lua_setfield(L,-2,"answer");
         lua_newtable(L);lua_pushcfunction(L,action_flag);lua_setfield(L,-2,"flag");lua_pushcfunction(L,action_give);lua_setfield(L,-2,"give");lua_pushcfunction(L,action_toast);lua_setfield(L,-2,"toast");lua_pushcfunction(L,action_tutorial);lua_setfield(L,-2,"tutorial");lua_setfield(L,-2,"action");
         lua_pushcfunction(L,flag_get);lua_setfield(L,-2,"flag");lua_pushcfunction(L,value_get);lua_setfield(L,-2,"value");
+        lua_newtable(L);lua_pushcfunction(L,feats_register);lua_setfield(L,-2,"register");lua_pushcfunction(L,feats_report_add);lua_setfield(L,-2,"add");lua_pushcfunction(L,feats_report_raise);lua_setfield(L,-2,"raise");lua_setfield(L,-2,"feats");
         lua_pushcfunction(L,host_has);lua_setfield(L,-2,"has");push_limits(L);lua_setfield(L,-2,"limits");
     }
     lua_pushinteger(L,owner(L)->package->api>=2?2:1); lua_setfield(L,-2,"api"); lua_pushstring(L,owner(L)->package->id); lua_setfield(L,-2,"id"); lua_setglobal(L,"host");
@@ -332,6 +335,7 @@ static void state_reset(ModState *m) {
     no_refs(m);
 }
 // Its script from the first line to the end of init. 1: ready, and the Mods tab shows it.
+static void feats_drop(ModState *m) { if (m->feats) mod_game_feats_drop(m->package->id),m->feats=0; }   // its records stay with the save
 static int state_open(ModState *m) {
     int ok;
     if (m->package->wasm) ok=engine_open(m);
@@ -344,7 +348,7 @@ static int state_open(ModState *m) {
         *(ModState **)lua_getextraspace(m->L)=m;
         ok=call(m,setup,0,0,1) && call(m,load,0,1,2) && call(m,NULL,0,1,3) && call(m,discover,1,0,4) && call(m,invoke,0,0,5);
     }
-    if (!ok) return 0;
+    if (!ok) { feats_drop(m); return 0; }   // it may have declared them before it failed
     m->initialized=1; m->view.status=MOD_LOADED; m->view.at_start|=m->at_start; sync_view(m); mod_ui_publish(&m->view);
     message(m,"ready",m->package->version,strlen(m->package->version));
     return 1;
@@ -553,7 +557,7 @@ static ModState *running(ModRuntime *rt,const char *id) {
 }
 static void drop(ModRuntime *rt,ModState *m) {   // out of the order: no event, action or budget knows it any more
     int at=0;
-    state_close(m); mod_game_answers_drop(m->package->id);   // started again, it has none until it gives one
+    state_close(m); mod_game_answers_drop(m->package->id); feats_drop(m);   // started again, it has none until it gives them
     while (rt->order[at]!=(int)(m-rt->states)) ++at;
     --rt->count; if (at<rt->event_cursor) --rt->event_cursor;
     for (;at<rt->count;++at) rt->order[at]=rt->order[at+1];
@@ -728,7 +732,7 @@ static int settings_register_v2(lua_State *L,ModState *m) {
     m->view=candidate;mod_ui_text_set(m->view.id,text);return 0;
 }
 // Author mode starts a state again with init (restart_state): what init registered the first time (settings, a menu
-// entry, an online add-on) stands, so a second registration is answered as the first was, and nothing changes.
+// entry, an online add-on, feats) stands, so a second registration is answered as the first was, and nothing changes.
 static int registered_before(lua_State *L,int results){if(results)lua_pushboolean(L,1);return results;}
 static int settings_register(lua_State *L) {
     ModState *m=owner(L);
@@ -973,6 +977,68 @@ static int action_flag(lua_State *L){ModState *m=owner(L);const char *name=luaL_
 static int action_give(lua_State *L){ModState *m=owner(L);uint32_t t=whole(L,1),id=whole(L,2),n=whole(L,3);lua_pushboolean(L,let_in(m)&&mod_game_give(m->package->id,t,id,n));return 1;}
 static int action_toast(lua_State *L){ModState *m=owner(L);size_t n;const char *text=luaL_checklstring(L,1,&n);if(!n||n>MOD_GAME_TOAST_BYTES||!mod_text_valid(text,n))return luaL_error(L,"a toast is 1 to 95 bytes of text");lua_pushboolean(L,let_in(m)&&mod_game_toast(m->package->id,text));return 1;}
 static int action_tutorial(lua_State *L){ModState *m=owner(L);lua_pushboolean(L,let_in(m)&&mod_game_tutorial(m->package->id));return 1;}
+// api=2: the package's feats on the Feats screen (mod_feats.h). register{title=, compact=, records={{id=, name=, desc=, goals=}}},
+// once, in init; a text is a string (English) or a table of languages with "en" among them.
+static void feats_string(lua_State *L,ModFeatText *t,const char *lang,size_t lang_len,size_t max,const char *what){
+    size_t n=0;const char *s=lua_type(L,-1)==LUA_TSTRING?lua_tolstring(L,-1,&n):NULL;
+    if(!s||!mod_feats_text(t,lang,lang_len,s,n,max))luaL_error(L,"feats: %s is 1 to %d bytes of text, or a table of languages (%d at most)",what,(int)max,(int)MOD_FEAT_LANGS);
+}
+static void feats_text(lua_State *L,int table,const char *what,ModFeatText *t,size_t max){
+    lua_getfield(L,table,what);memset(t,0,sizeof *t);
+    if(!lua_istable(L,-1))feats_string(L,t,"en",2,max,what);
+    else{int at=lua_gettop(L);lua_pushnil(L);
+        while(lua_next(L,at)){
+            size_t n=0;const char *lang=lua_type(L,-2)==LUA_TSTRING?lua_tolstring(L,-2,&n):NULL;
+            if(!lang)luaL_error(L,"feats: %s: a table of languages is {en=\"...\"}",what);
+            feats_string(L,t,lang,n,max,what);lua_pop(L,1);
+        }
+    }
+    lua_pop(L,1);
+}
+static void feats_keys(lua_State *L,int table,const char *const *keys,const char *where){
+    lua_pushnil(L);
+    while(lua_next(L,table)){
+        const char *k=lua_type(L,-2)==LUA_TSTRING?lua_tostring(L,-2):NULL;int i=0;
+        while(k&&keys[i]&&strcmp(k,keys[i]))++i;
+        if(!k||!keys[i])luaL_error(L,"feats: %s has no such key: %s",where,k?k:"(not a name)");
+        lua_pop(L,1);
+    }
+}
+static int feats_register(lua_State *L){
+    static ModFeatSet set;   // large, and the mod worker's alone
+    static const char *const page[]={"title","compact","records",NULL},*const record[]={"id","name","desc","goals",NULL};
+    ModState *m=owner(L);if(m->restart)return registered_before(L,0);
+    if(m->phase!=5)return luaL_error(L,"host.feats.register is for init");
+    if(m->feats)return luaL_error(L,"this mod has registered its feats");
+    luaL_checktype(L,1,LUA_TTABLE);memset(&set,0,sizeof set);feats_keys(L,1,page,"the registration");
+    feats_text(L,1,"title",&set.title,MOD_FEAT_NAME_MAX);
+    lua_getfield(L,1,"compact");
+    if(!lua_isnil(L,-1)){if(!lua_isboolean(L,-1))return luaL_error(L,"feats: compact is true or false");set.compact=lua_toboolean(L,-1)?1:-1;}
+    lua_pop(L,1);
+    lua_getfield(L,1,"records");if(!lua_istable(L,-1))return luaL_error(L,"feats: records is a list");
+    const int records=lua_gettop(L);const lua_Integer n=(lua_Integer)lua_rawlen(L,records);
+    if(n<1||n>MOD_FEATS_PER_MOD)return luaL_error(L,"feats: a mod has 1 to %d records",(int)MOD_FEATS_PER_MOD);
+    for(set.n=0;set.n<n;++set.n){
+        ModFeat *f=&set.feat[set.n];
+        lua_rawgeti(L,records,set.n+1);if(!lua_istable(L,-1))return luaL_error(L,"feats: a record is a table");
+        const int at=lua_gettop(L);feats_keys(L,at,record,"a record");
+        lua_getfield(L,at,"id");size_t len=0;const char *id=lua_type(L,-1)==LUA_TSTRING?lua_tolstring(L,-1,&len):NULL;
+        if(!id||len>MOD_FEAT_ID_MAX||strlen(id)!=len)return luaL_error(L,"feats: a record's id is 1 to %d letters",(int)MOD_FEAT_ID_MAX);
+        memcpy(f->id,id,len+1);lua_pop(L,1);
+        feats_text(L,at,"name",&f->name,MOD_FEAT_NAME_MAX);feats_text(L,at,"desc",&f->desc,MOD_FEAT_DESC_MAX);
+        lua_getfield(L,at,"goals");if(!lua_istable(L,-1)||lua_rawlen(L,-1)!=FEAT_TIERS)return luaL_error(L,"feats: goals are %d whole numbers",(int)FEAT_TIERS);
+        for(int g=0;g<FEAT_TIERS;++g){lua_rawgeti(L,-1,g+1);f->goals[g]=whole(L,-1);lua_pop(L,1);}
+        lua_pop(L,2);
+    }
+    lua_pop(L,1);
+    char err[200];
+    if(!mod_game_feats_declare(m->package->id,&set,err,sizeof err))return luaL_error(L,"feats: %s",err);
+    m->feats=1;return 0;
+}
+// host.feats.add(id, n) and host.feats.raise(id, value): false when the package has no such feat.
+static int feats_report(lua_State *L,int raise){ModState *m=owner(L);const char *id=luaL_checkstring(L,1);uint32_t v=whole(L,2);lua_pushboolean(L,let_in(m)&&mod_game_feat(m->package->id,id,raise,v));return 1;}
+static int feats_report_add(lua_State *L){return feats_report(L,0);}
+static int feats_report_raise(lua_State *L){return feats_report(L,1);}
 // api=2: the package's own flags (declared in its mod.json), read back; nil when it has no such one.
 static int flag_get(lua_State *L){ModState *m=owner(L);uint32_t v;if(!mod_game_flag_get(m->package->id,luaL_checkstring(L,1),&v))lua_pushnil(L);else lua_pushinteger(L,v);return 1;}
 // api=2: a value of the package's own rules (its mod.json "logic", runtime/mod_rules.c) by name; nil when its rules have none.
@@ -984,7 +1050,8 @@ static int has_name(const char *s,size_t n,int lua){
     static const char *const alone[]={"host.api","host.id","host.settings.register","host.provider.status",
         "host.provider.submit","host.ui.status","host.ui.enable","host.menu.register","host.native_ui.report",
         "host.native_ui.details_status","host.native_ui.toast","host.online.register_addon",
-        "host.answer.set","save.loaded.saved_version",NULL};   // what a .wasm script can't ask for
+        "host.answer.set","host.feats.register","host.feats.add","host.feats.raise",
+        "save.loaded.saved_version",NULL};   // what a .wasm script can't ask for
     static const char *const names[]={"host.has","host.settings.get","host.log","host.limits","host.flag","host.value","host.action.flag","host.action.give","host.action.toast","host.action.tutorial",
         "event.seq","event.time","enemy.defeated.own",NULL};
     int has=(n>5&&n<29&&!memcmp(s,"game.",5)&&mod_game_kind(s+5))||(lua&&n>7&&!memcmp(s,"answer.",7)&&mod_game_question(s+7));

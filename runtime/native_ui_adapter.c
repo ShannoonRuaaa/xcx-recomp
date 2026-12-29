@@ -194,6 +194,11 @@ static int card_call(unsigned option, const char *text, unsigned wait, int in_sq
     char code[ONLINE_ADDON_PASSCODE_MAX + 1] = "";
     int r = 0;
     if (!a) return 0;
+    if (!in_squad && online_kept_out(ONLINE_COOP)) { // a mod that runs is not for co-op: the add-on is not asked, whichever it is
+        rt_log("native ui: option %u not asked of the add-on: a mod that is on is not for co-op", option);
+        if (option == MOD_NATIVE_PLAY_WITH_FRIENDS) return online_addon_toast(ui_text(UI_COOP_KEPT_OUT_TOAST));
+        return mod_native_ui_addon_report(wait, MOD_NATIVE_FAILED, ui_text(UI_COOP_KEPT_OUT)) ? 2 : 0; // answered: the wait ends with that text
+    }
     if (option == MOD_NATIVE_CREATE_PRIVATE && a->create) r = a->create(code, (int)sizeof code);
     else if (option == MOD_NATIVE_PLAY_PRIVATE && a->join) r = a->join(text ? text : "");
     else if (option == MOD_NATIVE_PLAY_WITH_FRIENDS && a->friends) r = a->friends();
@@ -770,7 +775,7 @@ static int squad_state(Cpu *c) {
         if (!answer) return 1; // still open
         call(c, 0x92a0a4, 1, holder, 0, 0);
         int in_squad = option == MOD_NATIVE_PLAY_PRIVATE && session_card(); // decided once, here: the join for a session already up, which asks no passcode
-        if (answer == 1 && option == MOD_NATIVE_PLAY_PRIVATE && !in_squad) { // Join: the passcode comes first
+        if (answer == 1 && option == MOD_NATIVE_PLAY_PRIVATE && !in_squad && !online_kept_out(ONLINE_COOP)) { // Join: the passcode comes first (none is asked for a refusal)
             entry_start(view);
         } else if (answer == 1) { // Confirm (a join with a session already up: the add-on is asked with no text)
             ensure_rows(); // find the message rows now, before the mod answers (the first search can take a moment)

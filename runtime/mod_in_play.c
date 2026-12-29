@@ -9,7 +9,8 @@
 
 // What of a mod.json is read again when the enabled mods change, or is only shown ("applies" too: the files decide). Any other key waits for the next start, to be safe.
 static const char *const live[] = {"id", "name", "version", "author", "description", "scope", "coop", "requires", "game_versions", "all_or_nothing",
-    "flags", "settings", "was", "logic", "draw", "menu", "script", "api", "card", "applies", "depends", "conflicts", "tutorial", NULL};
+    "flags", "settings", "was", "logic", "draw", "menu", "script", "api", "card", "applies", "depends", "conflicts", "tutorial",
+    "credits", "saves_need", "positions", NULL};
 // What a start reads.
 static const char *const at_start[] = {"romfs", "cheats", "variants", "minimap", "mapscreen", "collectopedia", "mod.ini", "provider.ini", "native", NULL};
 

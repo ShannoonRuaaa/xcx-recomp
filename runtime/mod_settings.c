@@ -61,6 +61,15 @@ int mod_ui_loaded(const char *id,const char *page) {
     for(int i=0;i<snapshot.count&&!ok;++i)ok=!strcmp(id,snapshot.mods[i].id)&&snapshot.mods[i].status==MOD_LOADED&&(!page||!strcmp(page,snapshot.mods[i].page_id));
     release();return ok;
 }
+uint64_t mod_ui_changes(void) { take();const uint64_t n=snapshot.changes;release();return n; }
+int mod_ui_running(char (*ids)[65],int cap) {
+    take();int n=0;
+    for(int i=0;i<snapshot.count&&n<cap;++i) {
+        const int status=snapshot.mods[i].status;
+        if(status==MOD_LOADED||status==MOD_STARTING||status==MOD_FAULTED)memcpy(ids[n++],snapshot.mods[i].id,sizeof ids[0]);
+    }
+    release();return n;
+}
 void mod_ui_interaction(int enabled) {
     take(); if (active!=enabled) {active=enabled;++snapshot.session;if (!active) queued=intent_count=0;} release();
 }

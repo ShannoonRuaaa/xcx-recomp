@@ -6,7 +6,7 @@ what = "spoils: corner tab of the current row, white (tinted)"
 size = [20, 20]
 color = [255, 255, 255]
 blend = "alpha"
-ship = true
+mod = "battle-spoils"
 
 [[shape]]
 kind = "polygon"

@@ -27,6 +27,7 @@
 #include "wasm_make.h"
 #include "bdat_merge.h"
 #include "dev_warp.h"
+#include "feats.h"
 #include "fs.h"
 #include "game_field.h"
 #include "test_hooks.h"
@@ -72,6 +73,7 @@ int dev_warp_available(void) { return 0; }
 uint32_t dev_warp_zone(void) { return 0; }
 int field_hud_away(void) { return 0; }
 int field_notice_up(void) { return 0; }
+int feats_notice(uint64_t *a, uint32_t *t, uint32_t *v) { return (void)a, (void)t, (void)v, -1; }
 int map_overlay_asked(void) { return 0; }
 int map_overlay_can_load(float x, float z) { return (void)x, (void)z, 1; }
 int avatar_beard_hooks_built(void) { return 1; }

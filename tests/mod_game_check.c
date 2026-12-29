@@ -44,6 +44,10 @@ int mod_tutorials_ask(const char *o) { (void)o; return 1; }
 int mod_action_toast(const char *o, const char *t) { (void)o, (void)t; return 1; }
 static int world;
 int mod_events_loaded(uint32_t *loads) { *loads = 3; return world; }
+// mod-events' extras (rules, Feats): not what this check is about
+int mod_feats_declare(const char *o, int s, const ModFeatSet *set, char *err, size_t cap) { (void)o, (void)s, (void)set, (void)err, (void)cap; return 0; }
+void mod_feats_drop(const char *o, int s) { (void)o, (void)s; }
+int mod_feats_report(const char *o, const char *id, int r, uint32_t v) { (void)o, (void)id, (void)r, (void)v; return 0; }
 
 // mod_events.c's side: which kinds got a listener, and their names
 static ModEventFn fns[MOD_EV_KINDS];

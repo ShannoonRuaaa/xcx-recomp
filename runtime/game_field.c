@@ -1,7 +1,8 @@
-// What features that draw on the field or count what happens there share (game_field.h): the mods' toast cards, their boxes and
+// What features that draw on the field or count what happens there share (game_field.h): Feats, the mods' toast cards, their boxes and
 // enemy.defeated. The hooks are recomp/field.py's; the addresses are game version 2.0.0's, and on another build nothing
 // here runs.
 #include "cfg.h"
+#include "feats.h"
 #include "game_field.h"
 #include "game_watch.h"
 #include "host.h"
@@ -30,7 +31,7 @@ void rt_field_update(void) {
     static uint64_t base, held;   // held: since when the mode is 7, and for how many presents
     static unsigned held_frames;
     atomic_fetch_add(&presents, 1);
-    if (!(mod_toast_pending() || mod_draw_boxes() || mod_tutorials_waiting()) || !rt_world_loaded()) {   // nobody asks; 0 on another game build
+    if (!(feats_on() || mod_toast_pending() || mod_draw_boxes() || mod_tutorials_waiting()) || !rt_world_loaded()) {   // nobody asks; 0 on another game build
         atomic_store(&away, 0), atomic_store(&busy, 0), held = 0;
         return;
     }
@@ -82,8 +83,10 @@ int field_spoils_up(void) { return lately(&spoils); }
 void rt_field_defeat(Cpu *c) {
     int counted;
     const uint32_t enemy = (uint32_t)c->x[1], family = game_watch_family_take(&counted);   // noted when it was counted (game_watch.c)
+    const uint32_t own = counted || !session_answers_on();
+    if (own) feats_defeat(c, enemy);
     const uint32_t fam = family >= 512 && family < 1024 ? family : 0;
-    const uint32_t ev[4] = {enemy, fam, fam ? fam : 0x10000u | enemy, counted || !session_answers_on()};
+    const uint32_t ev[4] = {enemy, fam, fam ? fam : 0x10000u | enemy, own};
     mod_event_fire(MOD_EV_ENEMY_DEFEATED, ev, 4);
 }
 

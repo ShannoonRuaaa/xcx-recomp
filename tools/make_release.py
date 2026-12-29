@@ -482,8 +482,7 @@ def build_sources(out):
 
 
 def build_mods(out):
-    """mods/<id>/ for each of our mods that has a folder of its own (docs/mod-folders.md), laid out as installed. The
-    others are still in xcx.exe (tools/gen_builtin_mods.py)."""
+    """mods/<id>/ for each of our mods that has a folder of its own (docs/mod-folders.md), laid out as installed."""
     sys.path.insert(0, str(ROOT))
     from installer import mod_folders
     (out / 'mods').mkdir(exist_ok=True)

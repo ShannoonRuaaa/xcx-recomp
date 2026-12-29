@@ -29,6 +29,7 @@ int menu_is_open(void) { return is_open; }
 int menu_text_active(void) { return entry_up; }
 int menu_keys_off(void) { return 0; }
 void menu_toggle(void) {}
+void menu_escape(void) {}
 void menu_perf_cycle(void) {}
 void menu_hotkey(int) {}
 int input_key_free(int) { return 1; }

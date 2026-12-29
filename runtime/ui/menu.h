@@ -23,12 +23,11 @@
 extern "C" {
 #endif
 
-// System font shared by the menu and Battle spoils. The caller owns the bytes. NULL if no usable face.
-uint8_t *menu_font_read(const char *lang, char *path, size_t cap, uint64_t *size, int *face);
-
 // ---- state, any thread
+int menu_left_stick(float *x, float *y);  // the left stick (up +y); 1 while it holds a D-pad direction, as it does for the whole menu
 int menu_is_open(void);
 void menu_toggle(void);                   // F1 / Esc on the keyboard, Minus+Plus on the pad
+void menu_escape(void);                   // Esc: closes the Feats screen when it is up, else menu_toggle
 int menu_keys_off(void);                  // 1 while the menu's keys (F1, Esc, F10, F2, F3, F5, F6, the screenshot's) do nothing: XCX_FAKE_PAD runs
 int menu_pad_last(void);                  // 1 when the caps show a pad's buttons, 0 the keyboard's keys (the present path)
 void menu_perf_cycle(void);               // F10: the performance overlay off, fps, full

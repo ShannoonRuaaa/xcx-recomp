@@ -68,6 +68,15 @@ void chip(ImDrawList *dl, ImVec2 a, const char *t, float fs, bool on);
 // A button in the menu's look (Continue, Quit, a prompt's answers): a nav item like ImGui::Button.
 bool button(const char *label, ImVec2 size, float scale);
 
+// Text wrapped to the space left on the line's right (as ImGui's PushTextWrapPos(0) + TextUnformatted), in the current
+// text color, but a line may also break between two Chinese, Japanese or Korean characters, not only at a space:
+// ImGui's own wrap breaks only at spaces, so a Chinese line with one space (a mod name, then Chinese) broke there and
+// left the rest of the Chinese run whole. No break before closing punctuation (U+3001, U+3002, U+FF0C, U+FF1A ...) or
+// after an opening bracket. '\n' breaks a line. Text with no CJK in it wraps as ImGui's own does: at spaces, a word
+// longer than the line cut where it overflows.
+void text_wrapped(const char *text);
+// The same into a draw list at o, wrapped to width at a font size; returns the height. dl NULL: only measures.
+float draw_wrapped(ImDrawList *dl, ImVec2 o, float width, float size, ImU32 col, const char *text);
 // Whether a line may break between the characters prev and c (code points) because one of them is Chinese, Japanese or Korean
 // (ImGui's own wrap breaks at spaces only): not before closing punctuation or after an opening bracket. A space is a break of
 // its own (not counted here).

@@ -71,11 +71,15 @@ void rt_watch_dying(uint64_t part);          // game_watch.c: the enemy (its bat
 void rt_field_defeat(Cpu *c);                 // game_field.c: the game reported a defeated enemy (w1 = its row)
 void rt_field_chest(uint32_t enemy, uint32_t rank);   // game_field.c: a defeated enemy (its row) leaves a chest of that rank
 void rt_watch_jump(Cpu *c);                  // game_watch.c: the game asks for a map jump (x0 = the request)
+int rt_feats_row(Cpu *c);                     // feats_tutorial.c: the menu asks the Feats row; 1 = answered
 void rt_chest_roll(Cpu *c);                  // chest_roll.c: before the rank roll of a defeated enemy's chest (w2 = bonus)
 void rt_field_notice(Cpu *c);                 // game_field.c: the game's own notice window updates (x0)
 void rt_battle_music_pick(Cpu *c);             // battle_music.c: before the game picks the music layer to play
 void rt_battle_music_lock(Cpu *c, int start);  // battle_music.c: before a battle lock starts or ends
 int rt_battle_music_overdrive(Cpu *c);         // battle_music.c: before Overdrive's theme plays; 1 = skip it
+void rt_squad_position_step(Cpu *c);           // squad_position.c: a fighter's battle step (x1 its AI object)
+int rt_squad_position_queue(Cpu *c);           // squad_position.c: before the AI's queue-an-action function; 1 = held
+void rt_squad_position_move(uint64_t mover);  // squad_position.c: before the AI mover's update (x0)
 void rt_file_cancel_check(uint64_t holder);   // file_cancel.c: a file holder may only cancel its own read
 void rt_load_menu_update(uint64_t menu);   // load_menu.c: the main menu's Data row (Save and Load)
 int rt_load_menu_handler(Cpu *c);

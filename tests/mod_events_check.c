@@ -18,7 +18,7 @@ static const char *events_key;
 const char *test_key(const char *name) { return !strcmp(name, "XCX_MOD_EVENTS_TEST") ? events_key : NULL; }
 static uint64_t now_ms = 1000;
 uint64_t kern_now_ns(void) { return now_ms * 1000000ull; }
-static int world = 1, current = 1, hud_away, notice_up;
+static int world = 1, current = 1, hud_away, notice_up, feat_up;
 static uint32_t loads = 1, zone;
 int rt_world_loaded(void) { return world; }
 int mod_state_current(void) { return current; }
@@ -30,6 +30,7 @@ int dev_warp_available(void) { return hooked; }
 uint32_t dev_warp_zone(void) { return zone; }
 int field_hud_away(void) { return hud_away; }
 int field_notice_up(void) { return notice_up; }
+int feats_notice(uint64_t *at, uint32_t *tier, uint32_t *value) { (void)at, (void)tier, (void)value; return feat_up ? 0 : -1; }
 
 // one mod declares one 1-bit flag and one 8-bit flag
 static uint32_t flag_hunter, flag_level;
@@ -246,7 +247,10 @@ int main(void) {
     hud_away = 0, notice_up = 1;
     present();
     WANT(!mod_toast_now(text, sizeof text, &at), "waits for the game's notice");
-    notice_up = 0;
+    notice_up = 0, feat_up = 1;
+    present();
+    WANT(!mod_toast_now(text, sizeof text, &at), "waits for a feat's card");
+    feat_up = 0;
     present();
     WANT(mod_toast_now(text, sizeof text, &at) && !strcmp(text, "First") && at == now_ms, "the first is up");
     now_ms += MOD_TOAST_MS - 1;

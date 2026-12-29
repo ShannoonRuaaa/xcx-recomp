@@ -64,6 +64,10 @@ uint32_t mod_game_let_in_generation(void) { return 1; }
 int mod_game_question(const char *name) { return !strcmp(name, "chest-bonus"); }
 int mod_game_answer(const char *o, const char *name, uint32_t v) { return (void)o, (void)v, mod_game_question(name) ? 1 : -1; }
 void mod_game_answers_drop(const char *o) { (void)o; }
+// Feats: a Lua script's alone (tests/mods has them)
+int mod_game_feats_declare(const char *o, const ModFeatSet *s, char *err, size_t cap) { return (void)o, (void)s, (void)err, (void)cap, 0; }
+void mod_game_feats_drop(const char *o) { (void)o; }
+int mod_game_feat(const char *o, const char *id, int raise, uint32_t v) { return (void)o, (void)id, (void)raise, (void)v, 0; }
 
 // ---- The game has started: 0 until the mods have (main)
 

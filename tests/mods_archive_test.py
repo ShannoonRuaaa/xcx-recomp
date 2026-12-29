@@ -287,7 +287,9 @@ class PlanTest(unittest.TestCase):
 
     def test_loose_and_added_files(self):
         p = mod_layout.plan(members('bdat/common.bdat', 'README.md'), self.G)
-        self.assertEqual((p.how, p.top, p.left_out), ('matched', '', [('README.md', 'doc')]))
+        self.assertEqual((p.how, p.top, p.left_out, p.root_files), ('matched', '', [], {'README.md': 'README.md'}))
+        p = mod_layout.plan(members('bdat/common.bdat', 'README.txt'), self.G)   # not the page's file
+        self.assertEqual((p.how, p.top, p.left_out), ('matched', '', [('README.txt', 'doc')]))
         p = mod_layout.plan(members('m/chr/np/a.wimdo', 'm/chr/np/new.wimdo', 'm/preview.png'), self.G)
         self.assertEqual((p.top, p.added, p.left_out), ('m', ['chr/np/new.wimdo'], [('m/preview.png', 'doc')]))
 
@@ -537,13 +539,19 @@ class ManualTest(unittest.TestCase):
             z.writestr('Region Mod v2/Region Mod/mod.json', b'{"regions": ["glacier"]}')
             z.writestr('Region Mod v2/Region Mod/cheats/EC4ED46BBC4A9EBB.txt', b'[cheat]')
             z.writestr('Region Mod v2/readme.txt', b'read me')
+            z.writestr('Region Mod v2/README.md', b'how to unpack')   # above the mod's folder: not its page
+            for name in ('README.md', 'README.zh-Hans.md', 'CHANGELOG.md', 'CHANGELOG.fr.md', 'pictures/cover.png'):
+                z.writestr('Region Mod v2/Region Mod/' + name, name.encode())
         data = path.read_bytes()
         entry = dict(self.entry, id='region', file=path.name, size=len(data), sha256=hashlib.sha256(data).hexdigest())
         mods.install(self.dest, entry, file=path)
         for mid in (mods.add_archive(self.dest, path), 'region'):
             folder = self.dest / 'mods' / mid
             self.assertEqual(sorted(p.relative_to(folder).as_posix() for p in folder.rglob('*') if p.is_file()),
-                             ['cheats/EC4ED46BBC4A9EBB.txt', 'library.ini', 'mod.json', 'romfs/bdat/common.bdat'])
+                             ['CHANGELOG.fr.md', 'CHANGELOG.md', 'README.md', 'README.zh-Hans.md',
+                              'cheats/EC4ED46BBC4A9EBB.txt', 'library.ini', 'mod.json', 'pictures/cover.png',
+                              'romfs/bdat/common.bdat'])
+            self.assertEqual((folder / 'README.md').read_bytes(), b'README.md')   # the mod's, not the note above it
             self.assertEqual((folder / 'mod.json').read_bytes(), b'{"regions": ["glacier"]}')
 
     def test_index_keeps_complete_manual_entries(self):

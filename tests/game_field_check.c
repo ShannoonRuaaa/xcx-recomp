@@ -1,5 +1,5 @@
 // runtime/game_field.c on its own, for tests/game_field_test.py: what hides the field's HUD, how long the game's own notice
-// counts as up, and what enemy.defeated carries. No game files.
+// counts as up, what enemy.defeated carries, and that Feats hears of a defeat. No game files.
 #include <stdio.h>
 #include <string.h>
 #include "../runtime/game_field.c"
@@ -32,6 +32,9 @@ void mod_event_fire(uint32_t kind, const uint32_t *a, int n) {
     fired_kind = kind, fired_n = n;
     for (int i = 0; i < 4 && i < n; i++) fired[i] = a[i];
 }
+int feats_on(void) { return 0; }
+static uint32_t feats_told;
+void feats_defeat(Cpu *c, uint32_t enemy) { (void)c, feats_told = enemy; }
 int mod_toast_pending(void) { return 0; }
 int mod_draw_boxes(void) { return boxes; }
 int mod_tutorials_waiting(void) { return 0; }
@@ -111,6 +114,7 @@ int main(void) {
     rt_field_defeat(&c);
     WANT(fired_kind == MOD_EV_ENEMY_DEFEATED && fired_n == 4 && fired[0] == 0x1234 && fired[1] == 610 && fired[2] == 610,
          "a defeat with a family: %u %u %u", fired[0], fired[1], fired[2]);
+    WANT(feats_told == 0x1234, "a defeat not passed on to Feats");
     family_noted = 0;   // under none: the row is its kind
     rt_field_defeat(&c);
     WANT(fired[0] == 0x1234 && fired[1] == 0 && fired[2] == 0x11234, "a defeat without one: %u %u %u", fired[0], fired[1], fired[2]);
@@ -119,9 +123,10 @@ int main(void) {
     WANT(fired[1] == 0 && fired[2] == 0x11234, "a statistic that is no family");
     // whose it was: alone every defeat is the player's, in a session those the game counted
     for (int i = 0; i < 4; i++) {
-        session = i & 1, counted_noted = i >> 1;
+        session = i & 1, counted_noted = i >> 1, feats_told = 0;
         rt_field_defeat(&c);
         WANT(fired[3] == (i != 1), "session %d, counted %d: own %u", session, counted_noted, fired[3]);
+        WANT((feats_told != 0) == (i != 1), "session %d, counted %d: Feats told of %u", session, counted_noted, feats_told);
     }
     fired_n = 0, rt_field_chest(1988, 0), rt_field_chest(1988, 4);
     WANT(!fired_n, "a chest without a rank was told");

@@ -50,3 +50,14 @@ int cat_media_judge(int kind, uint64_t bytes, int w, int h, char *why, size_t ca
     }
     return CAT_MEDIA_OK;
 }
+
+int cat_media_budget_cut(const int64_t *bytes, const int *kinds, int n) {
+    uint64_t sum = 0;
+    for (int i = 0; i < n; i++) {
+        if (bytes[i] < 0) continue;
+        if ((uint64_t)bytes[i] > cat_media_max_bytes(kinds[i])) continue;   // skipped on its own: never loaded
+        sum += (uint64_t)bytes[i];
+        if (sum > CAT_MEDIA_MOD_BYTES) return i;
+    }
+    return n;
+}
