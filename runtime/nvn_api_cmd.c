@@ -26,6 +26,7 @@
 #include "nvn_hmap.h"
 #include "platform/platform.h"
 #include "test_hooks.h"
+#include "ui_pane.h"
 
 #define CMD_MAGIC MAGIC('C', 'M', 'D', 'B')
 #define COPY_MAGIC 0x59504f43444d43ull     // "CMDCOPY": prefix of a live recording copy
@@ -844,7 +845,7 @@ static int ui_caller(const Cpu *c) {
 // through a depth-sorted draw (main+0xa3cdc0) and have no node. An item whose elements draw as an ordinary subtree
 // (main+0xa3b878) is a node of its own, flagged in ui_list_item: the Skell fuel gauge under the minimap, which stayed at
 // its 16:9 place with no node (#250), but also the pause menu's lower panel, whose character pane goes to the right edge
-// with ui_edge_pane while its Skell box stays in the middle. So ui_shift moves an item only when all of it lies well
+// with ui_edge_pane and takes the Skell box beside it along. So ui_shift moves an item only when all of it lies well
 // to one side of the centre, and one it leaves there goes to ui_edge_pane as before.
 #define UI_ROOT_LR (MOD_MAIN_BASE + 0xa434b4)
 #define UI_EDGE_SIDE 0.33f
@@ -941,7 +942,7 @@ static int ui_side_for(int side, float mid, float lo, float hi) {
 }
 
 // A run-time list item (ui_list_item) goes to a side only if none of its elements in its last whole frame came near the
-// centre: the pause menu's lower panel has its median right of the side line although its Skell box sits in the middle.
+// centre: the pause menu's lower panel has its median right of the side line although its Skell box crosses the middle.
 // While the menu opens, the box's numbers are drawn two frames before the box itself, up to 0.17 right of the centre as
 // they slide in, so an element just past the centre counts as well (#166). The panel itself begins at 0.158, so it is
 // always left to ui_edge_pane; the Skell fuel gauge (#250) lies far beyond the line.
@@ -1011,52 +1012,17 @@ static float ui_shift(uint64_t node, float lo, float hi, float k) {
 // left screen edge with the box, the chart and the panel to the right one (#522). A corner shade (side -1 or 1 from
 // ui_fit) and the list's elements that lie inside it move to that screen edge together, as a node's would; the pane's
 // boxes are drawn before its border, so they are moved once the shade comes later in their recording (ui_edge_pane). A
-// shade over a layer that scrolls past the canvas (the map's tiles, the Affinity Chart's portraits: an element of the
-// list lay wholly off the canvas in this frame or the last) instead
+// pane right inside a run-time list item takes along what that item holds beside it (ui_in_pane), as the pause menu's
+// Skell box. A shade over a layer that scrolls past the canvas (the map's tiles, the Affinity Chart's portraits: an
+// element of the list lay wholly off the canvas in this frame or the last) instead
 // keeps its inner end and reaches out to the screen edge (UI_PANE_STRETCH), as moving it would also move the tiles
 // under it. There too only a corner shade counts: zoomed in, the map's tiles are over half the clip width wide, and a
 // column of them landing on a side edge while the map scrolls was smeared out to the screen edge for that frame (#90).
 // Returns the side to move an element to.
 #define UI_PANE_STRETCH 2
-#define UI_PANE_MAX 4
-#define UI_PANE_SLACK 0.01f  // how far past a shade's inner end its elements may begin
-#define UI_PANE_ABOVE 0.1f   // clip-space height above a shade whose elements still belong to its pane (the name row)
 #define UI_PANE_PENDING 64   // elements of the recording not in a pane yet, kept for a shade that comes later in it
 
-// The elements whose children are being drawn, from the nearest one up: the saved register in each frame of the child
-// loop (ui_node).
-#define UI_GROUPS 6
-typedef struct { uint64_t of[UI_GROUPS]; } ui_groups_t;
-typedef struct { int any; float lo, hi, ylo, yhi; ui_groups_t common; } ui_offscreen_t;
-typedef struct { int n; float lo[UI_PANE_MAX], hi[UI_PANE_MAX], ylo[UI_PANE_MAX], yhi[UI_PANE_MAX];
-                 int side[UI_PANE_MAX]; uint64_t group[UI_PANE_MAX]; ui_offscreen_t off; } ui_panes_t;
-
-static int ui_has_group(const ui_groups_t *g, uint64_t group) {
-    for (int i = 0; i < UI_GROUPS; i++) if (g->of[i] == group) return 1;
-    return 0;
-}
-
-// As the pause pane slides out, its last digits can be wholly off the canvas before its border is
-// drawn (#166). Keep the bounds and shared ancestors of the offscreen elements. They are evidence
-// of a scrolling layer unless the moving border encloses them all under its own parent.
-static void ui_note_offscreen(ui_offscreen_t *o, ui_groups_t g, float lo, float hi, float ylo, float yhi) {
-    if (!o->any) {
-        *o = (ui_offscreen_t){1, lo, hi, ylo, yhi, g};
-        return;
-    }
-    if (lo < o->lo) o->lo = lo;
-    if (hi > o->hi) o->hi = hi;
-    if (ylo < o->ylo) o->ylo = ylo;
-    if (yhi > o->yhi) o->yhi = yhi;
-    for (int i = 0; i < UI_GROUPS; i++)
-        if (o->common.of[i] && !ui_has_group(&g, o->common.of[i])) o->common.of[i] = 0;
-}
-
-static int ui_scrolls(const ui_offscreen_t *o, uint64_t group, float lo, float hi, float ylo, float yhi) {
-    return o->any && (!group || o->lo < lo || o->hi > hi || o->ylo < ylo || o->yhi > yhi ||
-                      !ui_has_group(&o->common, group));
-}
-
+// The parents of the element being drawn (ui_pane.h): the saved register in each frame of the child loop (ui_node).
 static ui_groups_t ui_groups(const Cpu *c) {
     ui_groups_t g = {{0}};
     uint64_t a = c->x[29];
@@ -1070,15 +1036,6 @@ static ui_groups_t ui_groups(const Cpu *c) {
     return g;
 }
 
-// Whether an element belongs to pane i: it hangs off the same parent as the shade, at any depth, and lies on the shade's
-// side of its inner end, level with it or in the row just above. The parent tells the pause menu's character pane from
-// the Skell box beside it, which slides in with its own timing and overlaps the pane's place for a frame or two (#166).
-static int ui_in_pane(const ui_panes_t *p, int i, const ui_groups_t *g, float lo, float hi, float ylo, float yhi) {
-    if (p->group[i] && !ui_has_group(g, p->group[i])) return 0;
-    int in = p->side[i] > 0 ? lo >= p->lo[i] - UI_PANE_SLACK : hi <= p->hi[i] + UI_PANE_SLACK;
-    return in && ylo <= p->yhi[i] + UI_PANE_ABOVE && yhi >= p->ylo[i];
-}
-
 // What an element moved after the fact changes: its uniform block (the GPU reads it when the recording is submitted), or
 // the viewport or scissor record that follows it in the recording, found by offset since the recording may grow and move.
 enum { UI_LATE_NONE, UI_LATE_BLOCK, UI_LATE_VIEWPORT, UI_LATE_SCISSOR };
@@ -1089,9 +1046,7 @@ typedef struct { int kind; float *f, *done; size_t off; float step; } ui_late_t;
 // present, on another thread). Either left the pane's first frame at its 16:9 place on some openings (#166). So an
 // element of the recording that is in no pane yet is kept, and a shade later in the same recording moves the ones inside
 // it, as it would have moved them had it come first. The shade of the frame before is only a stand-in for an element
-// there is no room to keep: while the pane slides it is not where the pane is now. The pause menu's Skell box ends just
-// short of the character pane, 0.04 from its shade, and with last frame's shade and room for a frame's slide its
-// numbers went to the screen edge without it: the insurance count for good, the frame level while the menu closed (#166).
+// there is no room to keep: while the pane slides it is not where the pane is now (#166).
 static int ui_edge_pane(const Cpu *c, float lo, float hi, float ylo, float yhi, int shade, int exact, ui_late_t late) {
     static _Thread_local ui_panes_t cur, last;
     static _Thread_local uint32_t frame;
@@ -1117,17 +1072,18 @@ static int ui_edge_pane(const Cpu *c, float lo, float hi, float ylo, float yhi, 
     if (hi < -1 || lo > 1) ui_note_offscreen(&cur.off, groups, lo, hi, ylo, yhi);
     if (shade && fabsf(yhi - 1) >= UI_EDGE_EXACT && fabsf(ylo + 1) >= UI_EDGE_EXACT) shade = 0;   // not in a corner
     if (shade) {
+        uint64_t layout = ui_list_item && !groups.of[2] ? groups.of[1] : 0;   // the item the pane sits in, or 0
         if (ui_scrolls(&cur.off, groups.of[0], lo, hi, ylo, yhi) ||
             ui_scrolls(&last.off, groups.of[0], lo, hi, ylo, yhi)) return exact ? UI_PANE_STRETCH : 0;
         if (cur.n < UI_PANE_MAX) {
             int i = cur.n++;
             cur.lo[i] = lo, cur.hi[i] = hi, cur.ylo[i] = ylo, cur.yhi[i] = yhi, cur.side[i] = shade;
-            cur.group[i] = groups.of[0];
+            cur.group[i] = groups.of[0], cur.layout[i] = layout;
         }
         if (rec.panes.n < UI_PANE_MAX) {
             int i = rec.panes.n++;
             rec.panes.lo[i] = lo, rec.panes.hi[i] = hi, rec.panes.ylo[i] = ylo, rec.panes.yhi[i] = yhi;
-            rec.panes.side[i] = shade, rec.panes.group[i] = groups.of[0];
+            rec.panes.side[i] = shade, rec.panes.group[i] = groups.of[0], rec.panes.layout[i] = layout;
             size_t used = (size_t)(o->cur - o->seg);
             for (int j = 0; j < rec.n; j++) {
                 if (!rec.el[j].at.kind || !ui_in_pane(&rec.panes, i, &rec.el[j].groups, rec.el[j].lo, rec.el[j].hi, rec.el[j].ylo,
