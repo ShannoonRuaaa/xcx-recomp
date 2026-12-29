@@ -1,10 +1,11 @@
-"""Builds wasm2c, the program that makes C of a mod's .wasm (runtime/wasm_build.c runs it), as one file that needs nothing beside it.
+"""Builds wasm2c, the program that makes C of a mod's .wasm (runtime/wasm_build.c runs it), as one file that needs nothing but the system's
+C library.
 
     python tools/build_wasm2c.py [--cc CLANG++] [--out FILE] [-- EXTRA CLANG FLAGS]
     python tools/build_wasm2c.py --cc CLANG++ --out FILE -- --target=x86_64-linux-gnu --sysroot=DIR -fuse-ld=lld    (for Linux)
 
 WABT's own wasm2c needs OpenSSL's libcrypto and Microsoft's C++ runtime. This one is WABT's code unmodified, with the SHA-256
-WABT carries itself (picosha2) and the C++ library linked in: on Windows it imports only KERNEL32 and the UCRT, on Linux nothing.
+WABT carries itself (picosha2) and the C++ library linked in: on Windows it imports only KERNEL32 and the UCRT, on Linux glibc's libraries.
 The WABT files are in deps/wabt/pristine, each pinned by SHA-256 in deps/wabt/pins.json; deps/wabt/wabt/ is ours. The
 build checks every pin first and stops on a mismatch.
 """
@@ -54,7 +55,7 @@ def commands(cxx, out, objs, extra=()):
         base += ['-fstack-protector-strong', '-D_FORTIFY_SOURCE=2']
     base += ['-include', 'wabt/older_libstdcxx.h']
     made = [(u, objs / f'{i}.o') for i, u in enumerate(units())]
-    link = [str(cxx), *map(str, extra), *(str(o) for _, o in made), '-static', '-Wl,--gc-sections', '-Wl,-s', '-o', str(out)]
+    link = [str(cxx), *map(str, extra), *(str(o) for _, o in made), *(['-static-libstdc++', '-static-libgcc'] if linux else ['-static']), '-Wl,--gc-sections', '-Wl,-s', '-o', str(out)]
     return [base + ['-x', 'c++', '-c', str(u), '-o', str(o)] for u, o in made] + [link]
 
 

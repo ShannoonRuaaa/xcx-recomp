@@ -48,6 +48,13 @@ back to Simulated with this log line:
 `sim online: online mode coop needs the co-op add-on, which is not present: simulated`. The F1 row lists all four
 values; Co-op and Hybrid show "Coming soon" under the value while no add-on has registered.
 
+A mod that isn't for co-op ([mod-catalog-cards.md](../mod-catalog-cards.md#a-mod-that-isnt-for-co-op)) closes both modes to a real session while it runs:
+`online_kept_out(mode)` (`runtime/online_route.c`) is the one place that decides it, for a mode. The row shows the two modes gray with the reason, and
+so does the question at a load. The
+native cards (Create Private Squad, Play in Private Squad, Play with Friends) aren't passed to the add-on: the game's window says "A mod that isn't for
+co-op is on. Turn it off and restart the game.", before a passcode is asked. An add-on that starts a session in any other way must ask
+`online_kept_out(ONLINE_COOP)` first, as the built-in one does where its rooms begin. The rest of the mode goes on as set.
+
 At every start the log prints the mode in effect and who serves each option, for example:
 
 ```text

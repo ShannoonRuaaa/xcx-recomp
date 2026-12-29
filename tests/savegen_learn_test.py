@@ -14,9 +14,11 @@ xs05040000; the numbers of the flags, people, items and missions are made up.
 In chapter 6 either xs06010000 or xs06010010 plays, and xs06020000 is another mission's. In chapter 7 xs07020000 plays
 twice, for steps 50 and 51, each time at the one of two places that is left.
 """
+import gc
 import json
 import sys
 import unittest
+import weakref
 from pathlib import Path
 from unittest import mock
 
@@ -29,6 +31,7 @@ import savegen_points_test as PT  # noqa: E402
 import sb_fixture  # noqa: E402
 import gameconst as K  # noqa: E402
 import learn  # noqa: E402
+import missions  # noqa: E402
 import points  # noqa: E402
 import savegen  # noqa: E402
 
@@ -367,6 +370,45 @@ class StateTest(LearnCase):
 
 
 FILES_SCENES = sorted(Path(p).stem for p in FILES if '/xs' in p)
+
+
+class MemoryTest(LearnCase):
+    def test_a_finished_game_is_freed(self):
+        """Nothing outside a state may keep the game it was made from: one program can make many."""
+        args = savegen.build_parser().parse_args(['--game', str(self.folder), 'state', '--after', '7'])
+        game = savegen.Game(savegen.Tables(self.folder))
+        gone = [weakref.ref(x) for x in (game, game.t)]
+        st = savegen.make_state(game, args)
+        self.assertTrue(st.flags)
+        del game, st
+        gc.collect()
+        self.assertEqual([r() for r in gone], [None, None])
+
+    def test_a_state_leaves_nothing_behind_in_its_game(self):
+        """The scripts and chapters of one state go with it, also when the game is used again."""
+        args = savegen.build_parser().parse_args(['--game', str(self.folder), 'state', '--after', '7'])
+        kept = (missions.Missions, learn.Story, points.Chapter)
+        count = lambda: (gc.collect(), sum(isinstance(x, kept) for x in gc.get_objects()))[1]
+        before = count()
+        for _ in range(2):
+            savegen.make_state(self.game, args)
+        self.assertEqual(count(), before)
+
+    def test_scripts_and_chapters_are_worked_out_once(self):
+        ms = missions.Missions(self.game, self.folder)
+        story = learn.Story(ms)
+        with mock.patch.object(points, 'read_script', side_effect=points.read_script) as read, \
+                mock.patch.object(points, 'Chapter', side_effect=points.Chapter) as chapter, \
+                mock.patch.object(learn.Story, '_scenes_played', autospec=True,
+                                  side_effect=learn.Story._scenes_played) as played:
+            for _ in range(2):
+                self.assertEqual(story.played(5), PLAYED)
+                story.chapter(5)
+                self.assertEqual(points.script(ms, 'no such script'), ({}, {}))
+        names = [c.args[1] for c in read.call_args_list]
+        self.assertEqual((len(names), chapter.call_count, played.call_count), (len({*names}), 1, 1))
+        self.assertIn('no such script', names)
+
 
 if __name__ == '__main__':
     unittest.main()

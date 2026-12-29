@@ -546,6 +546,15 @@ int rt_coop_behaviour_move(Cpu *c) {
     return 0;
 }
 
+int coop_players_elsewhere(uint64_t actor) {
+    if (!atomic_load_explicit(&on, memory_order_acquire) || thread != plat_thread_id()) return 0;
+    const uint64_t holder = coop_u64(actor, ACTOR_HOLDER);
+    if (!holder || coop_u8(actor, ACTOR_TYPE) != TYPE_CHARACTER) return 0;
+    BODY_EACH(b)
+        if (b->object.object == holder) return 1;
+    return 0;
+}
+
 // The AI's Skell events (11f). A Skell a person drives posts its events with main+0x1f0650, which puts each into the
 // Skell's own queue (main+0x1fdbfc) and publishes it as an event record (main+0x1f0700), so its copy on the other games
 // handles the same event. For a Skell its AI drives, the game posts four of them to the local queue alone: the flight

@@ -1022,13 +1022,41 @@ static float ui_shift(uint64_t node, float lo, float hi, float k) {
 #define UI_PANE_SLACK 0.01f  // how far past a shade's inner end its elements may begin
 #define UI_PANE_ABOVE 0.1f   // clip-space height above a shade whose elements still belong to its pane (the name row)
 #define UI_PANE_PENDING 64   // elements of the recording not in a pane yet, kept for a shade that comes later in it
-typedef struct { int n, off; float lo[UI_PANE_MAX], hi[UI_PANE_MAX], ylo[UI_PANE_MAX], yhi[UI_PANE_MAX];
-                 int side[UI_PANE_MAX]; uint64_t group[UI_PANE_MAX]; } ui_panes_t;
 
 // The elements whose children are being drawn, from the nearest one up: the saved register in each frame of the child
 // loop (ui_node).
 #define UI_GROUPS 6
 typedef struct { uint64_t of[UI_GROUPS]; } ui_groups_t;
+typedef struct { int any; float lo, hi, ylo, yhi; ui_groups_t common; } ui_offscreen_t;
+typedef struct { int n; float lo[UI_PANE_MAX], hi[UI_PANE_MAX], ylo[UI_PANE_MAX], yhi[UI_PANE_MAX];
+                 int side[UI_PANE_MAX]; uint64_t group[UI_PANE_MAX]; ui_offscreen_t off; } ui_panes_t;
+
+static int ui_has_group(const ui_groups_t *g, uint64_t group) {
+    for (int i = 0; i < UI_GROUPS; i++) if (g->of[i] == group) return 1;
+    return 0;
+}
+
+// As the pause pane slides out, its last digits can be wholly off the canvas before its border is
+// drawn (#166). Keep the bounds and shared ancestors of the offscreen elements. They are evidence
+// of a scrolling layer unless the moving border encloses them all under its own parent.
+static void ui_note_offscreen(ui_offscreen_t *o, ui_groups_t g, float lo, float hi, float ylo, float yhi) {
+    if (!o->any) {
+        *o = (ui_offscreen_t){1, lo, hi, ylo, yhi, g};
+        return;
+    }
+    if (lo < o->lo) o->lo = lo;
+    if (hi > o->hi) o->hi = hi;
+    if (ylo < o->ylo) o->ylo = ylo;
+    if (yhi > o->yhi) o->yhi = yhi;
+    for (int i = 0; i < UI_GROUPS; i++)
+        if (o->common.of[i] && !ui_has_group(&g, o->common.of[i])) o->common.of[i] = 0;
+}
+
+static int ui_scrolls(const ui_offscreen_t *o, uint64_t group, float lo, float hi, float ylo, float yhi) {
+    return o->any && (!group || o->lo < lo || o->hi > hi || o->ylo < ylo || o->yhi > yhi ||
+                      !ui_has_group(&o->common, group));
+}
+
 static ui_groups_t ui_groups(const Cpu *c) {
     ui_groups_t g = {{0}};
     uint64_t a = c->x[29];
@@ -1046,9 +1074,7 @@ static ui_groups_t ui_groups(const Cpu *c) {
 // side of its inner end, level with it or in the row just above. The parent tells the pause menu's character pane from
 // the Skell box beside it, which slides in with its own timing and overlaps the pane's place for a frame or two (#166).
 static int ui_in_pane(const ui_panes_t *p, int i, const ui_groups_t *g, float lo, float hi, float ylo, float yhi) {
-    int same = !p->group[i];
-    for (int j = 0; j < UI_GROUPS && !same; j++) same = g->of[j] == p->group[i];
-    if (!same) return 0;
+    if (p->group[i] && !ui_has_group(g, p->group[i])) return 0;
     int in = p->side[i] > 0 ? lo >= p->lo[i] - UI_PANE_SLACK : hi <= p->hi[i] + UI_PANE_SLACK;
     return in && ylo <= p->yhi[i] + UI_PANE_ABOVE && yhi >= p->ylo[i];
 }
@@ -1087,11 +1113,12 @@ static int ui_edge_pane(const Cpu *c, float lo, float hi, float ylo, float yhi, 
         rec.o = o, rec.start = o->rec_start, rec.n = 0;
         memset(&rec.panes, 0, sizeof rec.panes);
     }
-    if (hi < -1 || lo > 1) cur.off = 1;
     ui_groups_t groups = ui_groups(c);
+    if (hi < -1 || lo > 1) ui_note_offscreen(&cur.off, groups, lo, hi, ylo, yhi);
     if (shade && fabsf(yhi - 1) >= UI_EDGE_EXACT && fabsf(ylo + 1) >= UI_EDGE_EXACT) shade = 0;   // not in a corner
     if (shade) {
-        if (cur.off || last.off) return exact ? UI_PANE_STRETCH : 0;
+        if (ui_scrolls(&cur.off, groups.of[0], lo, hi, ylo, yhi) ||
+            ui_scrolls(&last.off, groups.of[0], lo, hi, ylo, yhi)) return exact ? UI_PANE_STRETCH : 0;
         if (cur.n < UI_PANE_MAX) {
             int i = cur.n++;
             cur.lo[i] = lo, cur.hi[i] = hi, cur.ylo[i] = ylo, cur.yhi[i] = yhi, cur.side[i] = shade;
@@ -1123,7 +1150,6 @@ static int ui_edge_pane(const Cpu *c, float lo, float hi, float ylo, float yhi, 
         }
         return shade;
     }
-    if (last.off) return 0;
     for (int i = 0; i < rec.panes.n; i++)
         if (ui_in_pane(&rec.panes, i, &groups, lo, hi, ylo, yhi)) return rec.panes.side[i];
     if (rec.n < UI_PANE_PENDING) {
@@ -1132,6 +1158,7 @@ static int ui_edge_pane(const Cpu *c, float lo, float hi, float ylo, float yhi, 
         rec.el[j].lo = lo, rec.el[j].hi = hi, rec.el[j].ylo = ylo, rec.el[j].yhi = yhi;
         return 0;
     }
+    if (last.off.any) return 0;
     for (int i = 0; i < last.n; i++)
         if (ui_in_pane(&last, i, &groups, lo, hi, ylo, yhi)) return last.side[i];
     return 0;

@@ -20,7 +20,7 @@ NAME = re.compile(r'^[a-z0-9][a-z0-9._-]{0,62}$')
 GAME = ('en', 'ja', 'fr', 'de', 'it', 'es', 'ko', 'zh-Hans', 'zh-Hant')   # the game's languages
 MENU = ('en', 'zh-Hans')   # our menu's (runtime/ui_text.c)
 # keys the Mod Catalog will show, a window that comes later (docs/mod-catalog-cards.md); every folder of ours has them already
-CATALOG = {'scope': ('all', 'save'), 'coop': ('shared', 'local'), 'applies': ('live', 'area', 'load', 'restart')}
+CATALOG = {'scope': ('all', 'save'), 'coop': ('shared', 'local', 'never'), 'applies': ('live', 'area', 'load', 'restart')}
 BUTTONS = {'BTN_A', 'BTN_Y', 'BTN_PLUS', 'BTN_MINUS'}
 WORD = re.compile(r'\{([A-Z][A-Z0-9_]*)\}')
 # the conversions of a printf format: flags, width, precision, length and the letter; "%%" is a percent sign. "* " and "%n"
@@ -28,6 +28,7 @@ WORD = re.compile(r'\{([A-Z][A-Z0-9_]*)\}')
 CONVERSION = re.compile(r'%(%|[-+ #0]*[0-9]*(?:\.[0-9]+)?(?:hh|h|ll|l|z)?[diuxXcsfeg])')
 TABS = ('combat', 'field', 'menu', 'system')
 TOP_FILES = re.compile(r'^(mod\.json|library\.ini|(README|CHANGELOG)(\.[a-z]{2}(-[A-Za-z]{2,4})?)?\.md)$')
+SCRIPT_FILES = ('main.c', 'main.wasm')   # a script of ours and its source, always both (tools/wasm_mod/make_ours.py)
 TOP_DIRS = ('pictures', 'text', 'tutorial', 'art')
 PAGE_BYTES, PAGE_LINES, PAGES = 511, 3, 8   # runtime/tutorials_mod.c SHOWN, the game's window, tutorials.h
 
@@ -122,7 +123,13 @@ class Folder:
         for need in ('library.ini', 'README.md', 'CHANGELOG.md'):
             if not (self.path / need).is_file():
                 self.bad(need, 'missing')
+        script = 'main.wasm' in (manifest.get('draw'), manifest.get('script'))
+        for name in SCRIPT_FILES if script else ():
+            if not (self.path / name).is_file():
+                self.bad(name, 'missing: a script of ours is there with its source')
         for p in self.path.iterdir():
+            if script and p.name in SCRIPT_FILES and p.is_file():
+                continue
             if not (p.name in TOP_DIRS + (self.data,) if p.is_dir() else TOP_FILES.match(p.name)):
                 self.bad(p.name, 'not a part of a mod folder')
         self.check_settings(manifest.get('settings'))

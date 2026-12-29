@@ -49,6 +49,8 @@ void fs_host_set_profile(const char *dir);                 // profile directory;
 // Path of a file named name in the profile directory (beside save/ and save-tx/), for host-side data that is not part of
 // the game's journaled save; 1 on success, 0 before the storage roots exist or when it does not fit cap.
 int fs_host_profile_file(const char *name, char *out, size_t cap);
+int32_t fs_save_commits(void);                            // saves of a slot committed since start (the catalog's restart after a save);
+                                                           // the game also commits its settings alone: those don't count
 int fs_save_busy(void);                                    // a save is being written: a save file open for writing,
                                                            // or save data changed in the last 3 s and not committed
 void fs_save_flush(void);                                  // wait for a save Commit still running in the background;

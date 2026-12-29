@@ -1,0 +1,160 @@
+{
+  "id": "battle-spoils",
+  "version": "1.1.0",
+  "all_or_nothing": true,
+  "features": [
+    "battle-spoils"
+  ],
+  "scope": "all",
+  "coop": "local",
+  "applies": "live",
+  "card": {
+    "author": "TechnoOerba",
+    "tagline": "Take the loot and keep going.",
+    "points": [
+      "Takes everything after a fight without stopping on the Battle Spoils window",
+      "A short panel lists what you got: rarity, key items, Intergalactic finds",
+      "Copies over the max are sold as in the game, with the credits shown",
+      "Highlighted gear gets a card: kind, level, Attack or Defense and traits",
+      "Win another fight while the list is up and its loot joins at the bottom"
+    ],
+    "category": [
+      "quality-of-life",
+      "battle"
+    ],
+    "tags": [
+      "loot",
+      "spoils",
+      "drops",
+      "streamlined"
+    ],
+    "hue": 48,
+    "cover": "pictures/cover.jpg",
+    "gallery": [
+      "pictures/1.jpg",
+      "pictures/2.jpg",
+      "pictures/3.jpg"
+    ],
+    "text": {
+      "zh-Hans": {
+        "name": "战利品",
+        "tagline": "拿走战利品，继续前进。",
+        "points": [
+          "战斗后直接拿走全部战利品，不停在战利品窗口",
+          "简短面板列出所得：稀有度、关键物品、星际物品",
+          "超过上限的会像游戏中一样卖出，并显示所得金额",
+          "高亮的装备有卡片：种类、等级、攻击或防御与特性",
+          "列表打开时再赢一场，其战利品会加在末尾"
+        ]
+      }
+    }
+  },
+  "settings": {
+    "version": 2,
+    "id": "options",
+    "title": "Battle Spoils",
+    "fields": [
+      {
+        "id": "time",
+        "type": "enum",
+        "default": "normal",
+        "label": "Time per item",
+        "description": "How long the panel stays on each item. Normal is about 0.8 seconds, and up to 2.4 for gear with its card. Brief is a little over half of that, Long almost twice. Important and Intergalactic items get double time. A big haul goes faster, to fit in 12, 20 or 35 seconds.",
+        "aliases": [
+          "speed",
+          "pace",
+          "duration",
+          "faster",
+          "slower"
+        ],
+        "options": [
+          {
+            "id": "brief",
+            "label": "Brief"
+          },
+          {
+            "id": "normal",
+            "label": "Normal"
+          },
+          {
+            "id": "long",
+            "label": "Long"
+          }
+        ]
+      },
+      {
+        "id": "items",
+        "type": "enum",
+        "default": "all",
+        "label": "Items listed",
+        "description": "What the panel lists. No materials leaves out crafting materials, and a fight that gave nothing else shows no panel. None never shows it. You still get everything, and the counts at the top include what isn't listed.",
+        "aliases": [
+          "materials",
+          "filter",
+          "hide",
+          "loot list"
+        ],
+        "options": [
+          {
+            "id": "none",
+            "label": "None"
+          },
+          {
+            "id": "no_materials",
+            "label": "No materials"
+          },
+          {
+            "id": "all",
+            "label": "All"
+          }
+        ]
+      },
+      {
+        "id": "cards",
+        "type": "enum",
+        "default": "all",
+        "label": "Gear cards",
+        "description": "Highlighted gear gets a card with its level, Attack or Defense and traits. Prime and up keeps the card for Prime and Intergalactic gear. Gear without a card goes by as quickly as any other item.",
+        "aliases": [
+          "card",
+          "traits",
+          "rarity"
+        ],
+        "options": [
+          {
+            "id": "off",
+            "label": "Off"
+          },
+          {
+            "id": "prime",
+            "label": "Prime and up"
+          },
+          {
+            "id": "all",
+            "label": "All gear"
+          }
+        ]
+      }
+    ],
+    "text": {
+      "zh-Hans": {
+        "title": "战利品",
+        "time": "每件物品的时间",
+        "time.desc": "面板在每件物品上停留多久。“普通”约为0.8秒，带卡片的装备最长2.4秒。“短”是它的一半多一点，“长”接近两倍。重要物品和星际物品的时间加倍。战利品很多时会加快，在12、20或35秒内放完。",
+        "time.brief": "短",
+        "time.normal": "普通",
+        "time.long": "长",
+        "items": "列出的物品",
+        "items.desc": "面板列出哪些物品。“不含素材”会略去素材，只得到素材的战斗不显示面板。“无”则从不显示面板。所有物品照样到手，顶部的数量也包括未列出的物品。",
+        "items.none": "无",
+        "items.no_materials": "不含素材",
+        "items.all": "全部",
+        "cards": "装备卡片",
+        "cards.desc": "高亮的装备会有一张卡片，显示等级、攻击或防御以及特性。“Prime及以上”只为Prime和星际装备显示卡片。没有卡片的装备和其他物品一样很快略过。",
+        "cards.off": "关闭",
+        "cards.prime": "Prime及以上",
+        "cards.all": "全部装备"
+      }
+    }
+  }
+}

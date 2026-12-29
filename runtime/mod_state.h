@@ -119,6 +119,7 @@ void mod_state_setting_source(ModSettingValue value);
 // at most 95 bytes, no quote, backslash or control character. Setting one for an owner that is off does nothing.
 int mod_state_value(const char *owner, const char *name, uint32_t *v);
 void mod_state_set_value(const char *owner, const char *name, uint32_t v);
+int mod_state_count_values(const char *owner, const char *prefix);   // how many it has whose names begin so
 // A flag a mod's mod.json declares, by its owner and name (runtime/mod_events.c): its type (bits), 0 when the owner is
 // off or declares none such; and setting it, as the game's flag set would (1 when it is declared and on).
 uint32_t mod_state_flag_type(const char *owner, const char *name);
@@ -138,11 +139,22 @@ uint32_t mod_state_switches(void);
 uint32_t mod_state_save_loads(void);
 // 1 when owner's values are read: an enabled mod with a mod.json, or a runtime owner.
 int mod_state_owner_on(const char *owner);
+int mod_state_read(uint32_t generation);   // 1 when the enabled mods were read at this romfs_mods_generation (or never are: XCX_MOD_STATE=0)
 int mod_state_current(void);
 // As mod_state_current, and also 1 while the game has moved its own save time in the world (a fast travel, a wipe, a jump
 // into another zone, a save) and the state is yet to follow it, two seconds later or at the save's Commit: the same play
 // goes on, with the same values. 0 for a save time that moved at the title or while the in-game Load screen is up.
 int mod_state_same_play(void);
+// The mod catalog's "Forget this save's data" (ui/catalog_settings.cpp): mod_state_has says how many entries the state of
+// the save the game holds keeps for owner, the "id" of a mod's mod.json (its flags, rewards and values, a section kept
+// while it is off, the FrontierNav sites found); mod_state_forget drops them all and returns how many went, so the next
+// save writes the save's mod file without them, its sites as not found. The map shows a site until that save is loaded.
+// A mod with rules goes through mod_rules_forget (runtime/mod_rules.h), which starts them over too. 0 while no save is held (mod_state_current) or with XCX_MOD_STATE=0.
+int mod_state_has(const char *owner);
+int mod_state_forget(const char *owner);
+// Bumped by each mod_state_forget, whoever's data it was. A reader that keeps copies of its values reads them again when it
+// moves, and writes none until then, or they would go back into the state.
+uint32_t mod_state_forgets(void);
 
 // ---- Answered and heard flags (docs/mod-flag-answers.md)
 // A runtime feature can answer flags itself and hear when the game sets them, so a mod's tables and scripts ask the

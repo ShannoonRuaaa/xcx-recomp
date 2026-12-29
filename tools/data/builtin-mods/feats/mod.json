@@ -1,0 +1,77 @@
+{
+  "id": "feats",
+  "version": "1.0.0",
+  "all_or_nothing": true,
+  "features": [
+    "feats"
+  ],
+  "scope": "save",
+  "coop": "local",
+  "applies": "live",
+  "card": {
+    "author": "TechnoOerba",
+    "tagline": "A record book of your big moments, with tiers to chase.",
+    "points": [
+      "Counts what the Achievements don't: Tyrants, distance, Overdrives",
+      "Four tiers for each record, with a card when you reach one",
+      "Its own screen in the game's menu, under Intel > Feats",
+      "Other mods can add feats of their own"
+    ],
+    "category": "quality-of-life",
+    "tags": [
+      "records",
+      "tiers",
+      "achievements",
+      "stats"
+    ],
+    "hue": 44,
+    "cover": "pictures/cover.jpg",
+    "gallery": [
+      {
+        "file": "pictures/menu.jpg",
+        "caption": "Where to open it: the game's menu, Intel > Feats",
+        "text": {
+          "zh-Hans": "打开方式：游戏菜单中的“列表 > 功绩”"
+        }
+      },
+      {
+        "file": "pictures/1.jpg",
+        "caption": "The card when you reach a tier, here 500 km traveled",
+        "text": {
+          "zh-Hans": "达成阶段时弹出的卡片，这里是移动距离达到500公里"
+        }
+      }
+    ],
+    "text": {
+      "zh-Hans": {
+        "name": "功绩",
+        "tagline": "记录你的高光时刻，还有阶段目标可追。",
+        "points": [
+          "统计游戏成就不记录的内容：超规体、移动距离、超频齿轮",
+          "每项纪录分四个阶段，达成时弹出卡片",
+          "游戏菜单中有专属页面：列表 > 功绩",
+          "其他模组也可以加入自己的功绩"
+        ]
+      }
+    }
+  },
+  "tutorial": {
+    "id": "feats",
+    "tab": "menu",
+    "title": "tutorial.title",
+    "pages": [
+      {
+        "picture": "tutorial/1.jpg",
+        "text": "tutorial.1"
+      },
+      {
+        "picture": "tutorial/2.jpg",
+        "text": "tutorial.2"
+      },
+      {
+        "picture": "tutorial/3.jpg",
+        "text": "tutorial.3"
+      }
+    ]
+  }
+}

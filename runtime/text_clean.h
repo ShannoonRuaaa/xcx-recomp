@@ -1,5 +1,5 @@
 // A text someone else wrote (a mod's name on its card), made fit to show and to write in a line of its own:
-// runtime/mod_catalog_card.c.
+// runtime/mod_catalog_card.c, runtime/mod_catalog_docs.c.
 #pragma once
 #include <stddef.h>
 #include <string.h>
@@ -20,14 +20,14 @@ static inline size_t text_utf8_len(const char *s, size_t n) {
     return len;
 }
 
-// In place. Line breaks and tabs become spaces (with lines, "\n" stays: a description of several paragraphs). Characters that
+// The len bytes at s, in place; returns the bytes left. Line breaks and tabs become spaces (with lines, "\n" stays: a description of several paragraphs). Characters that
 // show nothing and change how what stands around them reads go: the other control characters, zero-width spaces, and
 // those that turn the writing direction around, with which "gpj.exe" shows as "exe.jpg". So do bytes that are no
 // character. Everything else stays as it is, letters of every script, their joiners and marks, emoji.
-static inline void text_clean(char *s, int lines) {
+static inline size_t text_clean_n(char *s, size_t len, int lines) {
     char *o = s;
-    for (const char *p = s; *p;) {
-        const size_t n = text_utf8_len(p, 4);
+    for (const char *p = s, *e = s + len; p < e;) {
+        const size_t n = text_utf8_len(p, (size_t)(e - p));
         const unsigned char *u = (const unsigned char *)p;
         if (!n) {
             p++;
@@ -45,5 +45,7 @@ static inline void text_clean(char *s, int lines) {
         }
         p += n;
     }
-    *o = 0;
+    return (size_t)(o - s);
 }
+
+static inline void text_clean(char *s, int lines) { s[text_clean_n(s, strlen(s), lines)] = 0; }

@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "texts": {
+    "tutorial.1": "Defeat enemies of the same family one after another to build a kill chain.\nFrom five in a row, its length shows below the minimap.",
+    "tutorial.2": "The longer the chain, the more likely an enemy leaves a better chest.\nThe odds rise at 5, 10, 20 and 35 in a row.",
+    "tutorial.3": "The counter lights up while your target would add to the chain.\nDefeating an enemy of another family starts a new chain.",
+    "tutorial.4": "These end the chain: {TRAVEL}, coming into {NLA},\na door to another area, or your whole party falling.\nCrossing into another region on your own keeps it.",
+    "tutorial.title": "Kill Chain"
+  }
+}

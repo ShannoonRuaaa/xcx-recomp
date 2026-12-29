@@ -115,9 +115,14 @@ static int make_c(const Bench *b, const WasmChecked *m, char *why, size_t cap) {
     free(c);
     if (!limited) return mine(why, cap, "This mod's code can't be used: %s.", no);
     size_t at = 0;
+    int draws = 0, screen = 0;
+    at += (size_t)snprintf(heard, sizeof heard, "#define MOD_HANDLERS");
     for (int i = 0; wasm_export_names[i]; i++)
-        if (m->exports >> i & 1) at += (size_t)snprintf(heard + at, sizeof heard - at, "%s X(%s)", at ? "" : "#define MOD_HANDLERS", wasm_export_names[i]);
-    at += (size_t)snprintf(heard + at, sizeof heard - at, "\n");   // a checked module has one at least
+        if (!(m->exports >> i & 1)) continue;
+        else if (!strcmp(wasm_export_names[i], "draw")) draws = 1;
+        else if (!strncmp(wasm_export_names[i], "screen_", 7)) screen = 1;
+        else at += (size_t)snprintf(heard + at, sizeof heard - at, " X(%s)", wasm_export_names[i]);
+    at += (size_t)snprintf(heard + at, sizeof heard - at, "%s%s\n", draws ? "\n#define MOD_DRAWS" : "", screen ? "\n#define MOD_SCREEN" : "");
     const int ok = write_in(b, "mod.c", limited, made) && write_in(b, "handlers.h", heard, at);
     free(limited);
     return ok ? 1 : cannot_write(b, why, cap);

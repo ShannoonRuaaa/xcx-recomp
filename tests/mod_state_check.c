@@ -27,10 +27,13 @@
 //   present <n>              n presents, each 1/fps seconds on the clock mod_state.c reads
 //   fps <n>                  the presents' rate (60 at the start)
 //   sync                     prints "sync" (the test waits for it before it changes the mods folder)
+//   reload                   the mods' files are read again, the enabled list as it was (romfs_mods_reload)
 //   pos                      the party's positions in the game data: "pos x y z" (the first; all four must agree)
 //   owner <id>               a runtime owner (mod_state_owner)
 //   vset <owner> <name> <v>  a runtime value set (mod_state_set_value)
 //   vget <owner> <name>      a runtime value: "vget <found> <value>"
+//   has <owner>              "has <n>": entries the held save keeps for the owner (mod_state_has)
+//   forget <owner>           "forget <n>": drops them (mod_state_forget)
 //   feature <name>           "feature <found> <owner>" (mod_state_feature)
 //   cap <name> <0|1>         registers or switches a capability: "cap <name> <on>" (mod_capability_set)
 //   needs <folder>           "needs <unmet> <what it lacks, or ->" (mod_requires_unmet)
@@ -212,6 +215,7 @@ int romfs_mods_at_title(void) { return at_title; }
 uint32_t romfs_mods_world_loads(void) { return world_loads; }
 uint32_t romfs_mods_scene(void) { return world_loads * 2 + (at_title ? 1u : 0u); }
 void romfs_mods_load_started(void) { at_title = 1; }
+int rt_world_loaded(void) { return world_loads && !at_title; }
 
 // The guest addresses mod_state.c reads: the game data pointer, the region pointer and the leader's position, in one
 // mapping at their real addresses; the game data and the region object are host memory they point to.
@@ -360,6 +364,38 @@ static int t_game_get(uint32_t type, uint32_t id, uint32_t *v) {
 }
 static void t_game_set(uint32_t type, uint32_t id, uint32_t v) { printf("heard game %u:%u %u\n", type, id, v); }
 
+// ---- a mod's store and what its parts share (runtime/mod_store.c)
+#include "mod_store.h"
+static ModStore *store_of(const char *id) {   // each open once, as by one part of the mod
+    static struct { char id[65]; ModStore *s; } open[8];
+    int i = 0;
+    while (open[i].id[0] && strcmp(open[i].id, id)) i++;
+    if (!open[i].id[0]) snprintf(open[i].id, sizeof open[i].id, "%s", id), open[i].s = mod_store_open(id);
+    return open[i].s;
+}
+static uint32_t keep(const char *id, uint32_t what, const char *name, uint32_t value, const void *from, void *to, uint32_t n) {
+    const WasmKeepAsk k = {.what = what, .side = WASM_MOD_SCRIPT, .len = (uint32_t)strlen(name), .value = value, .name = name, .from = from, .to = to, .n = n};
+    uint32_t out = what == WASM_ASK_STORE_GET ? value : 0;
+    mod_store_answer(store_of(id), &k, &out);
+    return out;
+}
+// Two parts of a mod at once: each sets 1,500 keys of its own, and one shares blocks the other reads, all of one byte.
+static uint32_t race_kept[2], race_torn;
+static void race(void *part) {
+    const int me = (int)(intptr_t)part;
+    static uint8_t bytes[2][WASM_KEEP_BYTES];
+    char name[32];
+    for (int i = 0; i < 1500; i++) {
+        snprintf(name, sizeof name, "race%d/%d", me, i);
+        race_kept[me] += keep("isle", WASM_ASK_STORE_SET, name, (uint32_t)i, NULL, NULL, 0);
+        if (!me) memset(bytes[0], i & 0xff, sizeof bytes[0]), keep("isle", WASM_ASK_SHARE, "race", 0, bytes[0], NULL, (uint32_t)(1000 + i));
+        else {
+            const uint32_t n = keep("isle", WASM_ASK_SHARED, "race", 0, NULL, bytes[1], sizeof bytes[1]);
+            for (uint32_t k = 0; k < n; k++) race_torn += bytes[1][k] != (uint8_t)(n - 1000);
+        }
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc < 3) return 2;
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -495,12 +531,43 @@ int main(int argc, char **argv) {
                 gamedata[GD_FN_SITES + 3 * n] = 0xfe;
                 gamedata[GD_FN_SITES + 3 * n + 1] = gamedata[GD_FN_SITES + 3 * n + 2] = 0;
             }
+        } else if (!strcmp(cmd, "reload")) {   // the mods' files are read again, the enabled list as it was
+            romfs_mods_reload();
         } else if (!strcmp(cmd, "sync")) {
             printf("sync\n");
         } else if (!strcmp(cmd, "owner") && sscanf(line, "%*s %127s", a) == 1) {
             mod_state_owner(a);
         } else if (!strcmp(cmd, "vset") && sscanf(line, "%*s %127s %127s %lu", a, b, &u1) == 3) {
             mod_state_set_value(a, b, (uint32_t)u1);
+        } else if (!strcmp(cmd, "sget") && sscanf(line, "%*s %127s %127s %lu", a, b, &u1) == 3) {
+            printf("sget %u\n", keep(a, WASM_ASK_STORE_GET, b, (uint32_t)u1, NULL, NULL, 0));
+        } else if (!strcmp(cmd, "sset") && sscanf(line, "%*s %127s %127s %lu", a, b, &u1) == 3) {
+            printf("sset %u\n", keep(a, WASM_ASK_STORE_SET, b, (uint32_t)u1, NULL, NULL, 0));
+        } else if (!strcmp(cmd, "sfill") && sscanf(line, "%*s %127s %lu", a, &u1) == 2) {   // so many keys k/0, k/1...: how many were taken
+            uint32_t kept = 0;
+            for (unsigned long i = 0; i < u1; i++) snprintf(b, sizeof b, "k/%lu", i), kept += keep(a, WASM_ASK_STORE_SET, b, (uint32_t)i, NULL, NULL, 0);
+            printf("sfill %u\n", kept);
+        } else if (!strcmp(cmd, "share") && sscanf(line, "%*s %127s %127s %lu %lu", a, b, &u1, &u2) == 4) {   // so many bytes of this value
+            static uint8_t bytes[2 * WASM_KEEP_BYTES];
+            memset(bytes, (int)u2, sizeof bytes);
+            const uint32_t before = mod_store_shares();
+            const uint32_t did = keep(a, WASM_ASK_SHARE, b, 0, bytes, NULL, (uint32_t)u1);
+            printf("share %u %u\n", did, mod_store_shares() - before);
+        } else if (!strcmp(cmd, "shared") && sscanf(line, "%*s %127s %127s %lu", a, b, &u1) == 3) {   // into room for so many: how many, the last one, the one after it
+            static uint8_t bytes[WASM_KEEP_BYTES + 1];
+            memset(bytes, 0xee, sizeof bytes);
+            const uint32_t n = keep(a, WASM_ASK_SHARED, b, 0, NULL, bytes, (uint32_t)u1);
+            printf("shared %u %u %u\n", n, n ? bytes[n - 1] : 0, bytes[n]);
+        } else if (!strcmp(cmd, "sclose") && sscanf(line, "%*s %127s", a) == 1) {   // its only part ends, and another starts
+            ModStore *s = store_of(a);
+            mod_store_close(s);
+            printf("sclose %d\n", mod_store_open(a) == s);
+        } else if (!strcmp(cmd, "race")) {
+            store_of("isle");
+            PlatThread *t[2];
+            for (int i = 0; i < 2; i++) t[i] = plat_thread_new(race, (void *)(intptr_t)i, "part");
+            for (int i = 0; i < 2; i++) plat_thread_join(t[i]);
+            printf("race %u %u\n", race_kept[0] + race_kept[1], race_torn);
         } else if (!strcmp(cmd, "saved") && sscanf(line, "%*s %127s", a) == 1) {   // save.loaded's saved_version
             char v[32] = "-";
             int ok = mod_state_saved_version(a, v, sizeof v);
@@ -509,6 +576,12 @@ int main(int argc, char **argv) {
             uint32_t v = 0;
             int ok = mod_state_value(a, b, &v);
             printf("vget %d %u\n", ok, v);
+        } else if (!strcmp(cmd, "has") && sscanf(line, "%*s %127s", a) == 1) {
+            printf("has %d\n", mod_state_has(a));
+        } else if (!strcmp(cmd, "forget") && sscanf(line, "%*s %127s", a) == 1) {
+            const uint32_t before = mod_state_forgets();
+            printf("forget %d\n", mod_state_forget(a));
+            printf("forgets %u\n", mod_state_forgets() - before);
         } else if (!strcmp(cmd, "cap") && sscanf(line, "%*s %127s %lu", a, &u1) == 2) {
             mod_capability_set(a, (int)u1);
             printf("cap %s %d\n", a, mod_capability_on(a));

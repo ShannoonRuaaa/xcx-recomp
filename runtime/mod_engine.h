@@ -21,6 +21,8 @@ typedef struct ModEngine {
     int (*settings_changed)(void *script);   // 1 when a setting of the mod's page is another than at the last call
     size_t (*memory)(void *script);
     void (*close)(void *script);
+    // Whether open has what it needs, which may be made while the game runs: 1 yes, 0 not yet, -1 it can't be made (open says why).
+    int (*made)(const ModPackage *package);
 } ModEngine;
 
 void mod_runtime_engine(const ModEngine *wasm);   // before mod_runtime_start; without it a mod with a .wasm script does not start

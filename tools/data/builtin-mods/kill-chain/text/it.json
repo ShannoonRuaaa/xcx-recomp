@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "texts": {
+    "tutorial.1": "Sconfiggi di fila nemici della stessa famiglia per creare una catena.\nDa cinque in poi, la sua lunghezza appare sotto la minimappa.",
+    "tutorial.2": "Più lunga è la catena, più è facile che un nemico lasci un forziere\nmigliore. Le probabilità salgono a 5, 10, 20 e 35 di fila.",
+    "tutorial.3": "Il contatore si illumina quando il tuo bersaglio allungherebbe la catena.\nSconfiggere un nemico di un'altra famiglia ne inizia una nuova.",
+    "tutorial.4": "Questo chiude la catena: {TRAVEL}, l'arrivo a {NLA}, una porta\nverso un'altra zona o la sconfitta di tutta la squadra.\nPassare da soli in un'altra regione non la interrompe.",
+    "tutorial.title": "Kill Chain"
+  }
+}

@@ -186,6 +186,38 @@ class FindTest(unittest.TestCase):
             self.assertEqual(play.find(lay)[0], dest)
 
 
+    def test_the_record_names_the_setup_that_starts_the_game(self):
+        dest = fake_install(self.base / 'g')
+        lay = layout(self.setup)
+        self.assertEqual(play.setup_place(lay), self.setup)
+        state.note_setup(dest, play.setup_place(lay))
+        self.assertEqual(state.load(dest)['setup'], str(self.setup))
+        self.assertTrue(play.playable(dest, '1.0'))   # the rest of the record stays
+        with mock.patch.object(state, 'save') as save:   # the same again: not written
+            state.note_setup(dest, play.setup_place(lay))
+            save.assert_not_called()
+        image = self.base / 'XCX-Setup.AppImage'
+        with mock.patch.dict(os.environ, {'APPIMAGE': str(image), 'APPDIR': str(self.setup)}):   # the file, not the mount it runs from
+            state.note_setup(dest, play.setup_place(lay))
+        self.assertEqual(state.load(dest)['setup'], str(image))
+        # left by the program that started this Setup
+        with mock.patch.dict(os.environ, {'APPIMAGE': '/x/Launcher.AppImage', 'APPDIR': str(self.base)}):
+            self.assertEqual(play.setup_place(lay), self.setup)
+        with mock.patch.dict(os.environ, {'APPIMAGE': '/x/Launcher.AppImage'}):
+            os.environ.pop('APPDIR', None)
+            self.assertEqual(play.setup_place(lay), self.setup)
+        with mock.patch.object(lay, 'root', Path(f'{self.setup}\udcff')):   # no UTF-8: a build goes on without it
+            self.assertIsNone(play.setup_place(lay))
+        lay.dev = True
+        self.assertIsNone(play.setup_place(lay))
+        state.note_setup(dest, None)
+        self.assertEqual(state.load(dest)['setup'], str(image))
+        state.note_setup(self.base / 'missing', image)   # nothing to write in: no error, no folder
+        self.assertFalse((self.base / 'missing').exists())
+        with mock.patch.object(state, 'save', side_effect=OSError):
+            state.note_setup(dest, self.setup)
+
+
 @unittest.skipIf(os.name == 'nt', 'the Linux location of the remembered install')
 class RecentLinuxTest(unittest.TestCase):
     """installer/recent.py on Linux writes nothing outside the install folder unless asked (XCX_SETUP_RECENT)."""

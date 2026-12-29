@@ -1,0 +1,17 @@
+{
+  "id": "zone-tally",
+  "name": "Zone Tally",
+  "version": "1.0.0",
+  "card": {
+    "author": "TechnoOerba"
+  },
+  "scope": "save",
+  "coop": "local",
+  "requires": [
+    "game-events",
+    "wasm-mods",
+    "wasm-draw"
+  ],
+  "script": "main.wasm",
+  "draw": "main.wasm"
+}

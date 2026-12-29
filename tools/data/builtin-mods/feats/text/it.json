@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "texts": {
+    "menu.row": "Feats",
+    "tutorial.title": "Feats",
+    "tutorial.1": "I Feats sono record che il gioco non tiene ({AWARDS}):\ni Tyrant sconfitti, la distanza percorsa e altro.\nOgni salvataggio ha i suoi, contati anche quando Feats è disattivato.",
+    "tutorial.2": "Ognuno ha quattro livelli.\nQuando ne raggiungi uno, in alto a sinistra appare una scheda.",
+    "tutorial.3": "Spostati su uno per vedere il tuo record, l'obiettivo del livello\nsuccessivo e il giorno in cui hai raggiunto ogni livello.\nNEW indica un livello che non hai ancora guardato."
+  }
+}

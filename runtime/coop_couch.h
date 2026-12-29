@@ -32,8 +32,8 @@ int coop_couch_failed(void);   // how the last try to add a player went (the men
 // Split, and the second player's game has ended: starts it again, with no restart of this one. 1 when it started.
 int coop_couch_reopen(void);
 // Why a player can't be added now: COUCH_OK when one can.
-enum { COUCH_OK, COUCH_NO_SPLIT, COUCH_GAME, COUCH_IN_ROOM, COUCH_THERE };   // no split window on this system; another
-                                                                          // game version; in a room; added already
+enum { COUCH_OK, COUCH_NO_SPLIT, COUCH_GAME, COUCH_IN_ROOM, COUCH_THERE, COUCH_KEPT_OUT };   // no split window on this system; another
+                                // game version; in a room; added already; a mod that is on is not for co-op (mod_catalog_running.h)
 int coop_couch_blocked(void);
 // Who plays with which controller, as pad_choice.h writes them. The first game alone decides (ui/menu.cpp asks): it
 // keeps them in the second player's folder, where the restarted game and the second copy read them, the copy also while

@@ -122,6 +122,39 @@ float cap(ImDrawList *dl, float x, float cy, const char *t, float scale, bool ro
     return w;
 }
 
+float stick_cap_width(const char *t, float scale) { return cap_width(t, scale, true); }
+
+float stick_cap(ImDrawList *dl, float x, float cy, const char *t, float scale) {
+    const float w = cap(dl, x, cy, t, scale, true);
+    const float mx = x + w * 0.5f, r = w * 0.5f + fmaxf(roundf(2 * scale), 1), k = roundf(w * 0.2f);
+    dl->AddTriangleFilled(ImVec2(mx, cy - r - k), ImVec2(mx + k, cy - r), ImVec2(mx - k, cy - r), kCap);
+    dl->AddTriangleFilled(ImVec2(mx, cy + r + k), ImVec2(mx - k, cy + r), ImVec2(mx + k, cy + r), kCap);
+    return w;
+}
+
+// a chip's parts: half its slant, the space beside the content, the gap before the arrowhead, the arrowhead (as wide as
+// half its height) and the label's width
+struct ChipParts { float half, pad, gap, arrow, label; };
+static ChipParts chip_parts(const char *t, float fs) {
+    return {roundf(fs * 0.2f), roundf(fs * 0.6f), roundf(fs * 0.3f), roundf(fs * 0.32f),
+            ceilf(ImGui::GetFont()->CalcTextSizeA(fs, FLT_MAX, 0, t).x)};
+}
+
+ImVec2 chip_size(const char *t, float fs) {
+    const ChipParts p = chip_parts(t, fs);
+    return ImVec2(2 * (p.half + p.pad) + p.label + p.gap + p.arrow, 2 * roundf(fs * 0.85f));
+}
+
+void chip(ImDrawList *dl, ImVec2 a, const char *t, float fs, bool on) {
+    const ChipParts p = chip_parts(t, fs);
+    const ImVec2 size = chip_size(t, fs);
+    a = ImVec2(roundf(a.x), roundf(a.y));
+    slant(dl, a, ImVec2(a.x + size.x, a.y + size.y), 2 * p.half, on ? kRim : kLabel);
+    const float x = a.x + p.half + p.pad, cy = a.y + size.y * 0.5f, ax = x + p.label + p.gap;
+    dl->AddText(ImGui::GetFont(), fs, ImVec2(x, roundf(cy - fs * 0.5f)), kCapText, t);
+    dl->AddTriangleFilled(ImVec2(ax, cy - p.arrow), ImVec2(ax + p.arrow, cy), ImVec2(ax, cy + p.arrow), kCapText);
+}
+
 bool button(const char *label, ImVec2 size, float scale) {
     ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));   // the plate itself shows the selection
     ImVec2 a = ImGui::GetCursorScreenPos();
@@ -135,6 +168,88 @@ bool button(const char *label, ImVec2 size, float scale) {
     ImVec2 ts = ImGui::CalcTextSize(label, end);
     dl->AddText(ImVec2(roundf(a.x + (size.x - ts.x) * 0.5f), roundf(a.y + (size.y - ts.y) * 0.5f)), kText, label, end);
     return clicked;
+}
+
+// ---- where a line of CJK text may break
+
+static bool is_cjk(unsigned c) {
+    return (c >= 0x2E80 && c <= 0x9FFF) || (c >= 0xAC00 && c <= 0xD7AF) || (c >= 0xF900 && c <= 0xFAFF) ||
+           (c >= 0xFF00 && c <= 0xFFEF) || (c >= 0x20000 && c <= 0x2FA1F);
+}
+// No line starts with these (closing punctuation, full width and Western), and none ends with an opening bracket.
+static bool no_line_start(unsigned c) {
+    static const unsigned k[] = {0x3001, 0x3002, 0xFF0C, 0xFF0E, 0xFF1A, 0xFF1B, 0xFF01, 0xFF1F, 0xFF09, 0x300D, 0x300F,
+                                 0x3011, 0x3009, 0x300B, 0x201D, 0x2019, 0x30FC, ',', '.', ':', ';', '!', '?', ')'};
+    for (unsigned x : k)
+        if (c == x) return true;
+    return false;
+}
+static bool no_line_end(unsigned c) { return c == 0xFF08 || c == 0x300C || c == 0x300E || c == 0x3010 || c == 0x3008 || c == 0x300A || c == 0x201C || c == '('; }
+
+static unsigned next_char(const char *s, const char *end, const char **next) {
+    unsigned c = 0;
+    const int n = ImTextCharFromUtf8(&c, s, end);
+    *next = s + (n > 0 ? n : 1);
+    return c;
+}
+
+bool cjk_break(unsigned prev, unsigned c) {
+    return c != ' ' && prev != ' ' && (is_cjk(c) || is_cjk(prev)) && !no_line_start(c) && !no_line_end(prev);
+}
+
+static float wrap_text(ImDrawList *dl, ImVec2 o, float width, float size, ImU32 col, const char *text, float *widest_out) {
+    ImFont *f = ImGui::GetFont();
+    const float scale = size / f->FontSize;
+    const char *s = text, *end = text + strlen(text);
+    int lines = 0;
+    float widest = 0;
+    if (s == end) lines = 1;
+    while (s < end) {
+        // one line: walk on while it fits, remembering the last place a break may go
+        const char *p = s, *brk = NULL, *brk_next = NULL;   // the line ends at brk; the next starts at brk_next
+        float w = 0;
+        unsigned prev = 0;
+        bool hard = false;
+        while (p < end) {
+            const char *q;
+            const unsigned c = next_char(p, end, &q);
+            if (c == '\n') { brk = p, brk_next = q, hard = true; break; }
+            if (c == ' ') brk = p, brk_next = q;   // at a space: the space goes with neither line
+            else if (p > s && cjk_break(prev, c))
+                brk = p, brk_next = p;               // between two characters, one of them CJK
+            const float cw = f->GetCharAdvance((ImWchar)(c <= 0xFFFF ? c : 0xFFFD)) * scale;
+            if (w + cw > width && p > s && c != ' ') {
+                if (!brk || brk <= s) brk = brk_next = p;   // nothing to break at: cut the word here
+                break;
+            }
+            w += cw, prev = c, p = q;
+        }
+        if (p >= end && !hard) brk = brk_next = end;
+        const char *le = brk;
+        while (le > s && le[-1] == ' ') le--;
+        if (dl) dl->AddText(f, size, ImVec2(o.x, o.y + lines * size), col, s, le);
+        widest = fmaxf(widest, f->CalcTextSizeA(size, FLT_MAX, 0, s, le).x);
+        lines++;
+        if (hard && brk_next >= end) lines++;   // a text ending in '\n' has an empty last line
+        s = brk_next;
+        if (!hard) while (s < end && *s == ' ') s++;   // a line never starts with the space it broke at
+    }
+    if (widest_out) *widest_out = widest;
+    return lines * size;
+}
+
+float draw_wrapped(ImDrawList *dl, ImVec2 o, float width, float size, ImU32 col, const char *text) {
+    return text ? wrap_text(dl, o, fmaxf(width, size), size, col, text, NULL) : 0;
+}
+
+void text_wrapped(const char *text) {
+    if (!text) return;
+    const float size = ImGui::GetFontSize(), width = fmaxf(ImGui::GetContentRegionAvail().x, size);
+    float widest = 0;
+    // one item, as ImGui's own wrapped text (lines a font height apart, no item spacing between them)
+    const float h = wrap_text(ImGui::GetWindowDrawList(), ImGui::GetCursorScreenPos(), width, size,
+                              ImGui::GetColorU32(ImGuiCol_Text), text, &widest);
+    ImGui::Dummy(ImVec2(widest, h));
 }
 
 }   // namespace look

@@ -13,6 +13,7 @@
 #include "kernel.h"
 #include "screenshot.h"
 #include "vk.h"
+#include "mod_catalog_source.h"
 #include "update_get.h"
 #include "platform/platform.h"
 
@@ -226,6 +227,7 @@ static void svc_body(Cpu *c, uint32_t imm, uint64_t pc) {
         prof_write();
         fflush(NULL);
         if (svc_test_exit_hook) return svc_test_exit_hook(0);
+        cat_at_quit();
         upg_at_quit();   // as gfx_window_closed: a ready in-game update starts its helper
         plat_exit(0);
     }

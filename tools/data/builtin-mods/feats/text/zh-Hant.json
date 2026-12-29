@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "texts": {
+    "menu.row": "Feats",
+    "tutorial.title": "Feats",
+    "tutorial.1": "Feats是遊戲本身（{AWARDS}）不記錄的紀錄，\n例如擊敗的超規體、移動的距離等。\n各存檔分別統計，關閉Feats時也會繼續。",
+    "tutorial.2": "每項有四個階段。\n達成階段時，畫面左上方會出現卡片。",
+    "tutorial.3": "將游標移到項目上，可查看紀錄、下一階段的目標\n以及達成各階段的日期。\nNEW表示尚未查看的階段。"
+  }
+}

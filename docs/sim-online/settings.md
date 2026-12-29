@@ -40,7 +40,8 @@ mode row (and `xcx.ini`) and applies at that load, but for the stand-in session 
 into a simulated squad, Co-op hands what the co-op add-on serves to it (the connection too, when it serves that),
 Offline loads offline. With an add-on, Co-op opens the squad screen on the first card the add-on serves (Create
 Private Squad with the built-in one, which makes a room friends join with its passcode; Play in Private Squad joins
-one). Without an add-on, Co-op is grayed and the message says "coming soon", as the F1 row does.
+one). Without an add-on, Co-op is grayed and the message says "coming soon", as the F1 row does. While a mod that isn't for
+co-op runs ([coop.md](coop.md)), Co-op and Hybrid are grayed too, and the message gives that reason.
 
 The game's next question, whether to show the box at every load, keeps its meaning: Hide after an online choice
 connects at every load in the mode the row holds. Hybrid is set in the F1 menu; the box offers it (third, before

@@ -4,8 +4,8 @@ In a busy fight it is hard to tell who is attacking whom. Target Lines draw an a
 attacking, colored by side, so a crowded fight reads at a glance. The game has nothing like it. The arcs are drawn into
 the game's picture under its interface: speech bubbles, damage numbers and names cover them.
 
-**Target Lines** is a mod that comes with XCX Recomp, off by default: turn it on in the F1 menu's **Mods** tab. Its one
-setting, **Arcs shown**, is there too:
+**Target Lines** is a mod that comes with XCX Recomp, off by default: turn it on in the [Mod Catalog](mod-catalog.md) (F1,
+**Mods**). Its page has one setting, **Arcs shown**:
 
 | Value | What it shows |
 |---|---|

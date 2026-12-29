@@ -24,6 +24,7 @@
 #include "platform/platform.h"
 #include "romfs_mods.h"
 #include "test_hooks.h"
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -377,7 +378,7 @@ static const struct { int slot; const char *name; GuestFn fn; } fns[] = {
 // choice sets the Online mode row (xcx.ini, as the F1 menu does) and applies it at once (apply_mode: the load comes
 // before any squad; only the wait for the next start holds here too). The game's own steps go on: an online choice
 // connects for the mode now set, Offline loads offline, and the game's Show / Hide box after it keeps its meaning.
-// Co-op is grayed while no co-op add-on is present (the message says why: sim_text.c). Hybrid is a fourth row only
+// Co-op is grayed while no co-op add-on is present or a mod that runs is not for co-op (the message says why: sim_text.c). Hybrid is a fourth row only
 // while the row already says Hybrid, so a Hybrid player who keeps the box stays in it; anyone else sets Hybrid in the
 // F1 menu. Without our text (the text file couldn't be made) the set is off and the game's two choices stay.
 // Patch page words in the place of slots 25 and 26 (no host function may use those slots: sim_online_init checks):
@@ -394,10 +395,12 @@ void sim_online_prompt_off(const char *why) {
     rt_log("sim online: load prompt: the game's own (%s)", why);
 }
 
+// Co-op and Hybrid can't be picked in the box: no add-on, or a mod that runs is not for co-op.
+static int coop_closed(void) { return !online_coop_available() || online_kept_out(ONLINE_COOP); }
 static void prompt_page(void) {
     uint8_t *page = rt_patch_page();
     if (!page) return;
-    uint32_t no_coop = !online_coop_available(), hybrid = online_mode_setting() == ONLINE_HYBRID;
+    uint32_t no_coop = (uint32_t)coop_closed(), hybrid = online_mode_setting() == ONLINE_HYBRID;
     memcpy(page + PROMPT_NO_COOP, &no_coop, 4);
     memcpy(page + PROMPT_HYBRID, &hybrid, 4);
 }
@@ -410,13 +413,19 @@ static void prompt_page(void) {
 static int pick_mode(unsigned pick) {
     return pick == 1 ? ONLINE_SIMULATED : pick == 2 ? ONLINE_COOP : pick == 3 ? ONLINE_HYBRID : ONLINE_OFF;
 }
+// The load's own squad screen: an online choice at the prompt has the game open the squad screen before the field, and
+// the next one built is that one (sim_squad_card). Any later one is opened in the field. The details screen's Start
+// button says what it does from that (native_ui_adapter.c, details_start_label).
+static int load_squad_due;
+static _Atomic uint64_t load_squad;
+uint64_t sim_online_load_squad(void) { return atomic_load_explicit(&load_squad, memory_order_relaxed); }
 static void sim_prompt_answer(Cpu *c) {
     static const char *const modes[] = {NULL, "simulated", "coop", "hybrid", "off"};
     uint32_t hybrid = 0;
     memcpy(&hybrid, rt_patch_page() + PROMPT_HYBRID_SHOWN, 4);   // as the box was built
     unsigned pick = (unsigned)c->x[20];
     if (!hybrid && pick == 3) pick = 4;   // no Hybrid row: the third is Offline
-    if ((pick == 2 || pick == 3) && !online_coop_available()) pick = 4;   // grayed, so not picked; never without one
+    if ((pick == 2 || pick == 3) && coop_closed()) pick = 4;   // grayed, so not picked; never while closed
     if (pick >= 1 && pick <= 4) {
         if (cfg_from_env("XCX_ONLINE_MODE")) {
             rt_log("sim online: load prompt: %s picked, but the environment sets XCX_ONLINE_MODE: left as it is", modes[pick]);
@@ -430,6 +439,7 @@ static void sim_prompt_answer(Cpu *c) {
                    now ? "" : GET(waiting) == WAIT_START ? " (applies at the next start)" : " (waits for the title)");
         }
     }
+    load_squad_due = pick == 2 || pick == 3;   // Co-op or Hybrid with an add-on: the squad screen opens next
     c->x[0] = pick >= 1 && pick <= 4 ? (pick == 4 ? 2 : 1) : (uint32_t)c->x[20];
 }
 
@@ -439,6 +449,8 @@ static void sim_prompt_answer(Cpu *c) {
 static void sim_squad_card(Cpu *c) {
     uint32_t card = rt_native_ui_first_card();
     *(uint32_t *)(uintptr_t)(c->x[19] + 0x90) = card;   // the instruction the site replaced: str wzr, [x19, #0x90]
+    atomic_store_explicit(&load_squad, load_squad_due ? c->x[19] : 0, memory_order_relaxed);   // a later screen may reuse the address
+    load_squad_due = 0;
     if (card) rt_log("sim online: squad screen: the cursor starts on card %u (the add-on's)", card);
 }
 
@@ -680,6 +692,12 @@ void sim_online_poll(void) {
     }
     was_loaded = loaded;
     if (sim_set < 0) return;
+    static int seen_closed = -1;
+    const int closed = coop_closed();
+    if (closed != seen_closed) {   // a mod that is not for co-op started or ended: the prompt's Co-op row and its message
+        if (seen_closed >= 0) prompt_page(), sim_text_refresh();
+        seen_closed = closed;
+    }
     static unsigned seen_version;
     unsigned v = cfg_version();
     if (v != seen_version) {   // a setting changed: the prompt's page words, then the Online mode row

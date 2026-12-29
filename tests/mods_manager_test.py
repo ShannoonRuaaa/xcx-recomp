@@ -38,6 +38,10 @@ HAND_PLACED = ('Unburger Patch/romfs/bdat/a.bdat',
                'Loader Mod/Loader Mod/Mod.JSON', 'Loader Mod/Loader Mod/Cheats/EC4ED46BBC4A9EBB.txt',   # any case
                'Loader Mod/Loader Mod/Minimap/1_2.dds', 'Loader Mod/Loader Mod/MapScreen/1_2.dds',
                'Loader Mod/Loader Mod/Collectopedia/items/a.dds', 'Loader Mod/Loader Mod/Card/cover.webp',
+               # its page, two languages of one file, and a name that is no language's
+               'Loader Mod/Loader Mod/README.md', 'Loader Mod/Loader Mod/README.fr.md',
+               'Loader Mod/Loader Mod/README.zh-Hans.md', 'Loader Mod/Loader Mod/CHANGELOG.md',
+               'Loader Mod/Loader Mod/Pictures/1.png', 'Loader Mod/Loader Mod/README.example.md',
                'atmosphere/contents/0100453019AA8000/mod.json', 'good/mod.json',
                # a name already at the top stays; the one beside the romfs folder is left where it was
                'Keep Top/mod.json', 'Keep Top/Keep Top/romfs/k.bin', 'Keep Top/Keep Top/mod.json')
@@ -300,7 +304,10 @@ class ModsTest(unittest.TestCase):
         mods_dir = self.dest / 'mods'
         for rel in ('uncensor/mod.json', 'loader-mod/mod.json', 'loader-mod/cheats/EC4ED46BBC4A9EBB.txt',
                     'loader-mod/minimap/1_2.dds', 'loader-mod/mapscreen/1_2.dds',
-                    'loader-mod/collectopedia/items/a.dds', 'loader-mod/card/cover.webp', 'romfs-mod-2/mod.json', 'good/mod.json'):
+                    'loader-mod/collectopedia/items/a.dds', 'loader-mod/card/cover.webp',
+                    'loader-mod/README.md', 'loader-mod/README.fr.md', 'loader-mod/README.zh-Hans.md',
+                    'loader-mod/CHANGELOG.md', 'loader-mod/pictures/1.png',
+                    'loader-mod/Loader Mod/README.example.md', 'romfs-mod-2/mod.json', 'good/mod.json'):
             self.assertTrue((mods_dir / rel).is_file(), rel)
         self.assertFalse((mods_dir / 'loader-mod' / 'Loader Mod' / 'mod.json').exists())
         self.assertEqual((mods_dir / 'keep-top' / 'mod.json').read_bytes(), b'top')
@@ -1033,7 +1040,7 @@ class ModsTest(unittest.TestCase):
         out = self.library([full2, script2], 'remove full;off script;remove script;remove rules')
         self.assertFalse([l for l in out if l.startswith(('message 1', 'after full lua 1', 'after rules'))], out)
         self.assertEqual(lists(), ([], []))
-        self.assertEqual([p.name for p in mod.iterdir() if p.is_dir()], [])
+        self.assertEqual([p.name for p in mod.iterdir() if p.is_dir() and p.name not in ('.queue', '.versions')], [])
 
     def test_the_library_cannot_bring_other_files(self):
         base = {'mod.ini': b'x', 'main.lua': b'x'}
@@ -1271,7 +1278,7 @@ class ModsTest(unittest.TestCase):
         self.assertEqual((mods_dir / 'romfs-enabled.txt').read_text(), 'rules\n')
         self.assertFalse((mods_dir / 'enabled.txt').is_file() and (mods_dir / 'enabled.txt').read_text())
 
-    def test_a_mod_json_that_names_a_script_is_a_lua_mod(self):
+    def test_a_mod_json_that_names_a_script_is_a_script_mod(self):
         # runtime/mod_package.c reads a folder with no mod.ini whose mod.json names a script as a Lua mod; both mods
         # managers list it as one, leave its folder where it is, and switch its script and its data together
         mods_dir = self.dest / 'mods'
@@ -1279,7 +1286,7 @@ class ModsTest(unittest.TestCase):
             (mods_dir / folder).mkdir(parents=True)
             (mods_dir / folder / 'mod.json').write_text('{"script": "main.lua", "flags": []}', encoding='utf-8')
             (mods_dir / folder / 'main.lua').write_text('return {}', encoding='utf-8')
-        (mods_dir / 'compiled').mkdir()   # WebAssembly
+        (mods_dir / 'compiled').mkdir()   # WebAssembly, which the game makes ready
         (mods_dir / 'compiled' / 'mod.json').write_text('{"script": "main.wasm", "requires": ["wasm-mods"]}', encoding='utf-8')
         (mods_dir / 'compiled' / 'main.wasm').write_bytes(b'\0asm')
         for folder, script in (('no-name', '.wasm'), ('other', 'main.dll')):   # these name no script, so they are data alone
@@ -1326,6 +1333,8 @@ class ModsTest(unittest.TestCase):
         mods.set_enabled(self.dest, 'compiled', True)
         self.assertEqual((mods_dir / 'enabled.txt').read_text(), 'compiled\n')
         self.assertEqual((mods_dir / 'romfs-enabled.txt').read_text(), 'compiled\n')
+        (mods_dir / 'mod-status.txt').write_text("compiled\tnot applied\tThis mod's code can't be used: too short.\n", encoding='utf-8')
+        self.assertEqual([m['unfit'] for m in mods.installed(self.dest) if m['id'] == 'compiled'], ["This mod's code can't be used: too short."])
         mods.set_enabled(self.dest, 'compiled', False)
         self.assertEqual((mods_dir / 'enabled.txt').read_text(), '')
         self.assertEqual((mods_dir / 'romfs-enabled.txt').read_text(), '')
@@ -1344,6 +1353,29 @@ class ModsTest(unittest.TestCase):
         self.assertTrue(any('"two"' in n and 'more than one' in n for n in game_notes), game_notes)
         self.assertTrue(any('Bad Script' in n and 'script mod' in n for n in game_notes), game_notes)
         self.assertTrue(any('Bad Data' in n and 'script mod' not in n for n in game_notes), game_notes)
+
+    def test_a_mod_that_only_draws_or_only_has_a_page_has_a_row(self):
+        for card in ('{"id": "draws", "draw": "main.wasm"}', '{"id": "draws", "menu": {"screen": "main.wasm"}}'):
+            with self.subTest(card=card):
+                self.module_row(card)
+
+    def module_row(self, card):
+        # a mod.json with "draw" and no script, romfs folder or mod.ini (docs/wasm-mods.md), as the example that draws: data alone
+        game, mods_dir = Path(self.tmp.name) / 'game', self.dest / 'mods'
+        for root in (game, mods_dir):
+            shutil.rmtree(root, ignore_errors=True)
+            (root / 'draws').mkdir(parents=True)
+            (root / 'draws' / 'mod.json').write_text(card, encoding='utf-8')
+        out = subprocess.run([str(self.scan_exe())], env=dict(os.environ, XCX_MOD_DIR=str(game), XCX_MOD_SCAN_ON='draws'),
+                             capture_output=True, text=True, encoding='utf-8', check=True).stdout
+        self.assertNotIn('is not read', out)
+        self.assertIn('draws', (game / 'romfs-enabled.txt').read_text(encoding='utf-8'), out)
+        notes = []   # and in Setup's
+        self.assertEqual([(m['id'], m['kind'], m['enabled']) for m in mods.installed(self.dest, notes)], [('draws', 'romfs', False)])
+        self.assertEqual(notes, [])
+        mods.set_enabled(self.dest, 'draws', True)
+        self.assertEqual((mods_dir / 'romfs-enabled.txt').read_text(), 'draws\n')
+        self.assertFalse((mods_dir / 'enabled.txt').is_file() and (mods_dir / 'enabled.txt').read_text())
 
     def test_no_more_than_64_lua_mods_are_on(self):
         # the game runs the first 64 Lua mods in enabled.txt (runtime/mod_package.c); both mods managers refuse a 65th

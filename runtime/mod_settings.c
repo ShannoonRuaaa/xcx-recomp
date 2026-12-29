@@ -33,7 +33,16 @@ void mod_ui_publish(const ModView *view) {
     take(); int slot=-1;
     for (int i=0;i<snapshot.count;++i) if (!strcmp(view->id,snapshot.mods[i].id)) slot=i;
     if (slot<0 && snapshot.count<MOD_UI_MAX) slot=snapshot.count++;
+    for (int i=0;slot<0 && i<snapshot.count;++i) if (snapshot.mods[i].status==MOD_DISABLED) slot=i;   // full: that of one that is off
     if (slot>=0 && !stopped) {snapshot.mods[slot]=*view;++snapshot.changes;}
+    release();
+}
+void mod_ui_only(int (*known)(void *of,const char *id),void *of) {
+    take();
+    for (int i=0;i<snapshot.count && !stopped;++i) {
+        ModView *v=&snapshot.mods[i];
+        if ((v->status==MOD_STARTING || v->status==MOD_INCOMPATIBLE) && !known(of,v->id)) {v->status=MOD_DISABLED;v->at_start=0;v->diagnostic[0]=0;++snapshot.changes;}
+    }
     release();
 }
 // Copies the header and the views in use only: the Mods tab takes a snapshot every frame.
@@ -51,6 +60,15 @@ int mod_ui_loaded(const char *id,const char *page) {
     take();int ok=0;
     for(int i=0;i<snapshot.count&&!ok;++i)ok=!strcmp(id,snapshot.mods[i].id)&&snapshot.mods[i].status==MOD_LOADED&&(!page||!strcmp(page,snapshot.mods[i].page_id));
     release();return ok;
+}
+uint64_t mod_ui_changes(void) { take();const uint64_t n=snapshot.changes;release();return n; }
+int mod_ui_running(char (*ids)[65],int cap) {
+    take();int n=0;
+    for(int i=0;i<snapshot.count&&n<cap;++i) {
+        const int status=snapshot.mods[i].status;
+        if(status==MOD_LOADED||status==MOD_STARTING||status==MOD_FAULTED)memcpy(ids[n++],snapshot.mods[i].id,sizeof ids[0]);
+    }
+    release();return n;
 }
 void mod_ui_interaction(int enabled) {
     take(); if (active!=enabled) {active=enabled;++snapshot.session;if (!active) queued=intent_count=0;} release();

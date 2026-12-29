@@ -18,7 +18,7 @@ In release 0.2.0 and later:
 In builds newer than release 0.2.0, for a mod that sets `api=2` in its `mod.ini`:
 
 - React when an enemy is defeated, a save loads, the party enters another area or New LA, fast travels or is wiped out.
-- Give the player items, show a short notice on the field, and set flags of its own that are remembered for each save. A mod with flags lists them in a `mod.json` file, which it has instead of `mod.ini`; `api=2` is the default there.
+- Give the player items, show a short notice on the field, add records to the [Feats](../mod-logic.md#feats) screen, and set flags of its own that are remembered for each save. A mod with flags lists them in a `mod.json` file, which it has instead of `mod.ini`; `api=2` is the default there.
 
 Release 0.2.0 refuses a mod with `api=2`, so tell your players which build they need. The Online menu shortcut, the squad screen, and the game events and actions need game version 2.0.0.
 

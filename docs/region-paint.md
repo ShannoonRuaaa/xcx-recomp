@@ -68,8 +68,8 @@ log says so. Paint files are the way to change some cells, and the only way for 
 
 ## The report
 
-The map's report (`<profile>/bdat-merge/<32 hex digits>-zone_zone0001.atr.txt`) lists, per mod, the lines below. In the
-Mods tab's **Mod priority** list a mod that painted cells has a tag after its name ("6400 cells painted", with any
+The map's report (`<profile>/bdat-merge/<32 hex digits>-zone_zone0001.atr.txt`) lists, per mod, the lines below. On the
+**Load order** tab of F1 > Mods a mod that painted cells has a tag after its name ("6400 cells painted", with any
 left-out count); selecting the tag shows its lines.
 
 - `raster: <mod>: N cell(s) painted`: cells the mod painted that no higher mod painted again.

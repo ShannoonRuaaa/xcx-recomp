@@ -1,7 +1,9 @@
-// The rule for the picture paths a card gives (mod_catalog_card.h, cat_card_path_ok): inside the mod's own folder, forward
-// slashes, lower case [a-z0-9_./-], no "..", no leading '/', no file or folder Windows would take for a device, ending in
-// .png or .jpg (there is no WebP decoder). Whether the file is there is not looked at.
-#include "mod_catalog_card.h"
+// Where a row's pictures are on disk (mod_catalog.h, cat_picture_path), and the rule for the picture paths a card gives
+// (mod_catalog_card.h, cat_card_path_ok): inside the mod's own folder, forward slashes, lower case [a-z0-9_./-], no "..", no
+// leading '/', no file or folder Windows would take for a device, ending in .png or .jpg (there is no WebP decoder). Plain C:
+// the rows' source looks for the file itself (mod_catalog_source.c), so a test builds this alone.
+#include "mod_catalog_remote.h"
+#include "mod_catalog_source.h"
 
 #include <string.h>
 
@@ -29,4 +31,14 @@ int cat_card_path_ok(const char *s) {
         if (device(p)) return 0;
     }
     return ends(s, ".png") || ends(s, ".jpg");
+}
+
+int cat_picture_path(int row, const char *rel, char *out, size_t cap) {
+    if (out && cap) out[0] = 0;
+    if (!out || !cap || !cat_card_path_ok(rel)) return 0;
+    const CatRow *r = cat_row(row);
+    if (r && (r->flags & CAT_F_AVAILABLE)) return cat_remote_path(r->id, rel, out, cap);   // the library's URLs
+    if (cat_source_file(row, rel, out, cap)) return 1;
+    // an installed mod without a page of its own shows the library's (mod_catalog_source.c, installed_library_page)
+    return r && !(r->flags & CAT_F_BUILTIN) && cat_remote_path(r->id, rel, out, cap);
 }

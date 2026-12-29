@@ -156,6 +156,20 @@ class Serve(unittest.TestCase):
         made, of = next(x for x in lines if x.startswith('ahead ')).split()[1::2]
         self.assertEqual(made, of, lines)
 
+    def test_a_lone_files_merge_stays_beside_merges_made_ahead(self):
+        a, b = bm.mod_of(self.game), bm.mod_of(self.game)
+        del a[0].rows[100:120]                            # merged, so what is served is a file of the cache folder
+        bm.edit(b[0], 2, 1, 9)
+        own, other = self.put('a.bdat', a), self.put('b.bdat', b)
+        merged = self.served(f'a={own}')[0]
+        self.assertNotEqual(merged, own)
+        lines = self.ask('--beside', '--times=30', f'a={own}', f'b={other}')
+        self.assertEqual({Path(x[7:]) for x in lines if x.startswith('served ')}, {merged})
+        self.assertFalse([x for x in lines if x.startswith('gone ')], lines)
+        made, of = next(x for x in lines if x.startswith('ahead ')).split()[1::2]
+        self.assertEqual(made, of, lines)
+        self.assertTrue(merged.exists())                  # a merge made ahead deletes others, not what this run serves
+
     def test_what_cant_be_put_back_is_said_for_a_lone_mod_too(self):
         m = bm.mod_of(self.game)
         del m[1].rows[2]

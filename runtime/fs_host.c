@@ -112,6 +112,8 @@ static char *join(const char *dir, const char *name) {
 // (XCX writes a slot's files back to back and then commits; between the files nothing is open for a moment).
 static volatile int32_t save_writers, save_dirty;
 static volatile int32_t commit_pending;   // the save commit thread runs (section "save transactions")
+static volatile int32_t save_commits;     // commits with a save slot in them since start (fs_save_commits)
+static volatile int32_t slot_dirty;       // a slot's data file was opened for writing since the last snapshot
 static volatile int64_t save_changed_ns;
 static void save_wait_commit(void);
 // A save call that held its caller (the game) for 10 ms or more is logged, the first 60 of them: a freeze on saving
@@ -126,6 +128,7 @@ static void save_touched(void) {
     plat_xchg64(&save_changed_ns, (int64_t)plat_now_ns());
     plat_xchg32(&save_dirty, 1);
 }
+int32_t fs_save_commits(void) { return plat_cas32(&save_commits, 0, 0); }
 int fs_save_busy(void) {
     if (plat_cas32(&save_writers, 0, 0) > 0 || plat_cas32(&commit_pending, 0, 0)) return 1;
     return plat_cas32(&save_dirty, 0, 0) &&
@@ -521,6 +524,7 @@ static void work_create(void) {
 // The last save unmount: changes no Commit took are dropped.
 static void work_discard(void) {
     if (plat_xchg32(&save_dirty, 0)) rt_log("fs: save unmounted without Commit; changes discarded");
+    plat_xchg32(&slot_dirty, 0);
     if (remove_tree(work_root)) rt_log("fs: save working copy not fully deleted (a file still open?)");
 }
 
@@ -556,7 +560,7 @@ static int flush_tree(const char *dir) {
 // crash before (1) ended loses it).
 static PlatMutex pend_lock = PLAT_MUTEX_INIT;
 static PlatCond pend_cv = PLAT_COND_INIT;
-static int have_next, next_files, next_linked;   // pend_lock
+static int have_next, next_files, next_linked, next_slot;   // pend_lock; next_slot: a slot's data is in it or in one it replaced
 static uint64_t next_bytes, next_ns;
 
 static void save_wait_commit(void) {
@@ -605,7 +609,7 @@ static uint32_t commit_run(void) {
     for (;;) {
         plat_mutex_lock(&tx_lock);
         plat_mutex_lock(&pend_lock);
-        int take = have_next && !tx_dead, nfiles = next_files, linked = next_linked;   // a probe crash: nothing more
+        int take = have_next && !tx_dead, nfiles = next_files, linked = next_linked, slot = next_slot;   // a probe crash: nothing more
         uint64_t bytes = next_bytes, t0 = next_ns;
         if (take && exists(ready_path) && (!exists(new_root) || swap_in_new()))
             clear_ready();   // a Commit that could not finish: one more try, else this snapshot replaces it
@@ -617,14 +621,17 @@ static uint32_t commit_run(void) {
         }
         have_next = 0;
         if (!take) {
+            next_slot = 0;
             commit_pending = 0;
             plat_mutex_unlock(&pend_lock);
             plat_mutex_unlock(&tx_lock);
             plat_cond_broadcast(&pend_cv);
             return r;
         }
+        next_slot = 0;
         plat_mutex_unlock(&pend_lock);
         r = save_commit_locked(nfiles, linked, bytes, t0);
+        if (!r && slot) plat_inc32(&save_commits);
         plat_mutex_unlock(&tx_lock);
     }
 }
@@ -653,11 +660,13 @@ static uint32_t save_commit(void) {
         rt_log("fs: save commit: copying the working copy failed (system error %u); committed save unchanged",
                plat_fs_os_error());
         remove_tree(next_root);
-        have_next = 0;
+        have_next = 0, next_slot = 0;
+        plat_xchg32(&slot_dirty, 0);   // a slot that failed never counts: a later commit of the settings is not the player's save
         plat_mutex_unlock(&pend_lock);
         return FS_R_INVALID_ARGUMENT;
     }
     plat_xchg32(&save_dirty, 0);
+    if (plat_xchg32(&slot_dirty, 0)) next_slot = 1;
     have_next = 1, next_files = nfiles, next_linked = linked, next_bytes = bytes, next_ns = t0;
     int start = !commit_pending && !crashed();
     if (start) commit_pending = 1;
@@ -1055,7 +1064,7 @@ static uint32_t open_file(uint64_t *out, const char *path, int mode) {
             if (save_writer) {
                 plat_inc32(&save_writers);
                 save_touched();
-                if (slot) mod_state_slot_written(base);
+                if (slot) plat_xchg32(&slot_dirty, 1), mod_state_slot_written(base);
             }
             return 0;
         }
@@ -1881,7 +1890,21 @@ static void probe_storage(void) {
     CHECK(fs_save_busy(), "a save file open for writing does not count as a save in progress");
     CALL(S_CLOSE_FILE, h);
     CHECK(fs_save_busy(), "closed but uncommitted save data does not count as a save in progress");
-    CHECK(tx_commit() == 0 && !fs_save_busy(), "Commit");
+    const int32_t commits = fs_save_commits();
+    CHECK(tx_commit() == 0 && !fs_save_busy() && fs_save_commits() == commits, "Commit of a file that is no save slot");
+    CHECK(RES(S_CREATE_FILE, U("save:/gamedata01"), 0) == 0 && RES(S_OPEN_FILE, U(&h), U("save:/gamedata01"), FS_OPEN_WRITE) == 0,
+          "a save slot's file");
+    CALL(S_CLOSE_FILE, h);
+    CHECK(tx_commit() == 0 && !fs_save_busy() && fs_save_commits() == commits + 1, "Commit of a save slot counts");
+    CHECK(RES(S_DELETE_FILE, U("save:/gamedata01")) == 0 && tx_commit() == 0 && fs_save_commits() == commits + 1, "and is counted once");
+    CHECK(RES(S_CREATE_FILE, U("save:/gamedata01"), 0) == 0 && RES(S_OPEN_FILE, U(&h), U("save:/gamedata01"), FS_OPEN_WRITE) == 0,
+          "a save slot's file, not committed");
+    CALL(S_CLOSE_FILE, h);
+    CALL(S_UNMOUNT, U("save"));
+    CHECK(RES(S_MOUNT_SAVE, U("save"), U(uid)) == 0 && RES(S_OPEN_FILE, U(&h), U("save:/probe.sav"), FS_OPEN_WRITE) == 0,
+          "MountSaveData again");
+    CALL(S_CLOSE_FILE, h);
+    CHECK(tx_commit() == 0 && fs_save_commits() == commits + 1, "a slot dropped by Unmount does not count with the next Commit");
     CHECK(RES(S_COMMIT, U("nomount")) == FS_R_PATH_NOT_FOUND, "Commit of an unknown mount");
 
     // paths

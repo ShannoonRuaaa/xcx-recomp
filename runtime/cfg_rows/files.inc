@@ -1,6 +1,6 @@
 // Game files and mods: RomFS, ExeFS, the Mods tab.
 // Rows: runtime/cfg_rows/README.md.
-CFG_ROW("BDAT_MERGE_AUTO", "files", "0", "0|1", LIVE)   // the Mods tab's "merge automatically" (romfs_mods.c)
+CFG_ROW("BDAT_MERGE_AUTO", "files", "0", "0|1", LIVE)   // read by no one any more: the open Mod Catalog always merges ahead (romfs_mods_next)
 CFG_CREDIT("BDAT_MERGE_AUTO", NULL, "TechnoOerba", NULL)
 CFG_KEY("EXEFS")
 CFG_KEY("ROMFS")

@@ -5,11 +5,14 @@
   "requires": [
     "answer-chest-bonus",
     "ask-chest-bonus",
+    "chest-events",
     "creator-facial-hair",
     "creator-hairstyles",
     "flag-answers",
     "game-events",
     "mod-rules",
+    "mod-screens",
+    "mod-tutorials",
     "patch-names",
     "row-keys",
     "row-like",
@@ -17,6 +20,7 @@
     "setting-flags",
     "setting-variants",
     "settings-pages",
+    "wasm-draw",
     "wasm-mods"
   ]
 }
