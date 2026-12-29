@@ -306,6 +306,22 @@ static int mask_mode(void) {
     return m;
 }
 
+// How strongly the bias mask favours the current frame on things that move on their own
+// (XCX_DLSS_CHAR_MASK, percent, live; 0 off). 100 preserves the original full-strength mask.
+static float char_bias(void) {
+    static float v = -1; static unsigned seen = 0;
+    unsigned version = cfg_version();
+    if (v < 0 || seen != version) {
+        const char *s = cfg_get("XCX_DLSS_CHAR_MASK");
+        char *end = NULL;
+        long n = s && *s ? strtol(s, &end, 10) : 100;
+        if (end && (end == s || *end)) n = 100;
+        v = n <= 0 ? 0.0f : n >= 100 ? 1.0f : (float)n / 100.0f;
+        seen = version;
+    }
+    return v;
+}
+
 static int mk_init(void) {
     if (D.mk_ok >= 0) return D.mk_ok;
     D.mk_ok = 0;
@@ -316,7 +332,7 @@ static int mk_init(void) {
     VkDescriptorSetLayoutCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
                                            .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR,
                                            .bindingCount = 3, .pBindings = b};
-    VkPushConstantRange pr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 16};
+    VkPushConstantRange pr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 20};
     VkShaderModuleCreateInfo mi = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof dlss_mask_spv,
                                    .pCode = dlss_mask_spv};
     VkShaderModule m = VK_NULL_HANDLE;
@@ -368,7 +384,7 @@ static void mask_pass(VkExec *ex, struct Size *e) {
         const char *v = cfg_get("XCX_DLSS_MASK_PX");
         px = v && *v ? (float)atof(v) : 0.5f;
     }
-    float pc[4] = {(float)e->w, (float)e->h, px, mask_mode() == 1 ? 1.0f : mask_mode() == 3 ? 2.0f : 0.0f};
+    float pc[5] = {(float)e->w, (float)e->h, px, mask_mode() == 1 ? 1.0f : mask_mode() == 3 ? 2.0f : 0.0f, char_bias()};
     vkCmdPushConstants(cb, D.mk_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, pc);
     vkCmdDispatch(cb, (e->w + 7) / 8, (e->h + 7) / 8, 1);
     full_barrier(cb);
@@ -447,7 +463,7 @@ static int mv_pass(VkExec *ex, struct Size *e, VkImageView zv, float jx, float j
     *wrote_r32 = want_z;
     if (!have) return 0;   // wrote zero motion and depth_r32; caller still resets history when !no_mv
     vk_mvcheck_camera(cb, e->mv, e->w, e->h, jx, jy);   // XCX_MV_CHECK (test)
-    int mask = mask_mode() && mk_init();
+    int mask = mask_mode() && char_bias() > 0.0f && mk_init();
     if (mask) mask_begin(cb, e);
     D.mask_frame = mask;
     // the characters' own motion over the camera's (vk_exec_draw.c, per-object motion)
