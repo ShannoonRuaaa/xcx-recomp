@@ -794,6 +794,20 @@ int main(void) {
     WANT(battle_actor_row(it, &row) && row == 1900, "row %u", row);
     w32(foe.at + 0x28c, 0);
     WANT(!battle_actor_row(it, &row) && row == 1900, "no row");
+    uint32_t fam = 7;
+    enum { FOE_PART = 0x40000 };   // free: the table above ends before it
+    uint64_t kept;
+    memcpy(&kept, heap + foe.at + 0x200, 8);
+    WANT(battle_actor_family(me, &fam) && !fam, "a party member has no family: %u", fam);
+    heap[foe.at + 0xb4] = 5, w64(foe.at + 0x200, 0), fam = 7;
+    WANT(!battle_actor_family(it, &fam) && !battle_actor_family(0, &fam) && fam == 7, "a family that can't be read");
+    w64(foe.at + 0x200, HEAP + FOE_PART);
+    static const uint16_t given[] = {512, 610, 1023, 0, 511, 1024}, says[] = {512, 610, 1023, 0, 0, 0};
+    for (int i = 0; i < 6; i++) {
+        memcpy(heap + FOE_PART + 0x3d66, &given[i], 2);
+        WANT(battle_actor_family(it, &fam) && fam == says[i], "family %u: %u", given[i], fam);
+    }
+    heap[foe.at + 0xb4] = 0, w64(foe.at + 0x200, kept);
     const float at_me[3] = {10, 0, 10}, at_it[3] = {13, 90, 6};
     memcpy(heap + cross.at + 0x50, at_me, 12), memcpy(heap + foe.at + 0x50, at_it, 12);
     WANT(battle_actor_dist(me, it, &m) && m == 5, "5 m, heights left out: %g", m);

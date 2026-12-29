@@ -54,6 +54,21 @@ def setup_folder(layout):
     return image.parent if image else layout.root
 
 
+def setup_place(layout):
+    """What the game's record names as the Setup (state.py, "setup"): the .AppImage file, else the release's folder; None for a checkout,
+    whose tools lie elsewhere, and for a path the record can't hold. APPIMAGE can be left from another program that started this
+    Setup (a launcher that is an AppImage itself): it counts when APPDIR, which comes with it, is the folder Setup runs in."""
+    if layout.dev:
+        return None
+    ours = os.environ.get('APPDIR') and os.path.realpath(os.environ['APPDIR']) == os.path.realpath(layout.root)
+    path = os.path.abspath(appimage() if appimage() and ours else layout.root)
+    try:
+        path.encode('utf-8')
+    except UnicodeEncodeError:   # a folder name that isn't UTF-8, on Linux
+        return None
+    return Path(path)
+
+
 def candidates(layout, dest=None, last=None):
     """The folders to look in, in order, without repeats; last: the remembered install folder."""
     if dest:

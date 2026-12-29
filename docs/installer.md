@@ -95,6 +95,9 @@ the paths live outside it:
   any system: set it to make the AppImage remember. Under RecompLauncher (`RECOMPLAUNCHER=1` with
   `RECOMPLAUNCHER_DATA` set) it is `setup.json` in the launcher's data folder for the game, on every system, so the
   launcher keeps it with the game.
+- The install folder's `xcx-install.json` records `"setup"`, the Setup that last built the game or started it with Play: its folder, or the
+  `.AppImage` file. The game takes Clang and `wasm2c` from there to make mods with a `.wasm` ready ([wasm-mods.md](wasm-mods.md)). A
+  Setup that was moved is found again once Play in it has started the game.
 - The install folder's `xcx-install.json` records `"paths"`, the game the last run named (a run given only `--dest`
   keeps it). The CLI writes them, so a run from RecompLauncher or a script
   counts too, and picking another install folder in the window fills an empty game field from that folder.
@@ -137,9 +140,10 @@ what is in `mods/`:
   Nothing installs over a mod the build ships: an archive named like one gets a free id.
 - Game-file mods are listed by link: the manager downloads the archive from the author's page (GameBanana), checks
   its size and SHA-256, and unpacks its `romfs/` (or `romfs/mod/`) folder into `mods/<id>/romfs/`; `exefs/` is left
-  out. **Add archive...** does the same for a zip or RAR the player downloaded. An archive of a Lua mod (`main.lua`
-  beside a `mod.ini`, or the script beside the `mod.json` that names it) is refused with how to add it by hand
-  ([lua-mods.md](lua-mods.md)), also when it brings game files, since its script would be left out. A Lua mod in
+  out. **Add archive...** does the same for a zip or RAR the player downloaded. An archive of a script mod (`main.lua`
+  beside a `mod.ini`, or the `.lua` or `.wasm` script beside the `mod.json` that names it) is refused with how to add it
+  by hand ([lua-mods.md](lua-mods.md), [wasm-mods.md](wasm-mods.md)), also when it brings game files, since its script
+  would be left out. A script mod in
   another folder than the game files' (`mod/bdat/` and `extra/main.lua`, or one beside `romfs/`) is left out and named,
   like other files. A copy that an older Setup added as game files has to be removed in Setup first: its record in
   `mods/library.json` would still list the mod as game files. Game-file mods are on when listed in
@@ -151,8 +155,9 @@ what is in `mods/`:
   cheat that changes code is built in at the next Setup run, like any cheat file put in `mods/`), its `minimap/`
   tiles for the field minimap and `mapscreen/` tiles for the map screen ([regions.md](regions.md), "The minimap's
   picture"), its `collectopedia/` pictures for its collectibles
-  ([collectopedia-pictures.md](collectopedia-pictures.md)), and the `text/`, `tutorial/` and `art/` of a feature whose
-  code is part of XCX Recomp ([mod-folders.md](mod-folders.md)). The names match in any case and are installed as the game
+  ([collectopedia-pictures.md](collectopedia-pictures.md)), its page's `README.md`, `CHANGELOG.md` (each also per
+  language: `README.fr.md`) and `pictures/` ([mod-page.md](mod-page.md)), and the `text/` and `tutorial/` of its
+  [tutorial](tutorials.md#from-any-mod), with `art/` also those of a feature whose code is part of XCX Recomp ([mod-folders.md](mod-folders.md)). The names match in any case and are installed as the game
   spells them. An archive with two `romfs/` folders has no one folder of the mod, so nothing is taken from beside them.
   The game's F1 Mods tab does the same for the zips it installs. Releases up to 0.1.23, Setup and game alike, unpack
   only `romfs/`, so a mod installed with them loses these files; the library's lists do not tell such zips apart. The
@@ -205,7 +210,7 @@ what is in `mods/`:
   same for the liblzma files in `deps/xz/`, and `tools/libarchive_units.py` lists what the game's own archive reader is
   built from (both libraries).
 - An archive with one `mod.json` and no game files (a mod of settings or rules) goes to `mods/<id>/` as it is. Texts and
-  pictures beside it are left out. A `mod.json` that names a script stops the install. With anything else beside it the
+  pictures beside it are left out. A `mod.json` that names a script, a module that draws or a page stops the install. With anything else beside it the
   game refuses the zip, and Setup reads it as below, which ends in a guess the player confirms.
 - Any other archive without a `romfs/` folder is read by `installer/mod_layout.py`: with the install's game files at hand
   (`installer/game_paths.py`: the loose files of `romfs/index.json` and the path hashes of `sts.arh`, XXH64 of
@@ -235,12 +240,13 @@ what is in `mods/`:
   page says so beside the mod in the F1 Mods tab's words, from what the game wrote at its last start
   (`mods/capabilities.txt`), or says what the mod needs when that file is missing or older than the game: [mod-state.md](mod-state.md),
   "Mods that need a capability".
-- An enabled mod that is all or nothing and doesn't fit the game, or is made for another game version, shows "On, not
-  applied at the last start" with the game's reason, from `mods/mod-status.txt`: [mod-all-or-nothing.md](mod-all-or-nothing.md).
+- An enabled mod that is all or nothing and doesn't fit the game, is made for another game version, or has a `.wasm` the
+  game can't use, shows "On, not applied at the last start" with the game's reason, from `mods/mod-status.txt`:
+  [mod-all-or-nothing.md](mod-all-or-nothing.md), [wasm-mods.md](wasm-mods.md).
 - Up to 256 game-file mods can be on at once: the first 256 of `mods/romfs-enabled.txt`. One below them stays on the
   list and is not loaded; the log, `mods/mod-status.txt` and its row in the Mods tab say so.
 - When two game-file mods have the same file, the one higher in `mods/romfs-enabled.txt` wins; a mod turned on goes
-  last, and the F1 Mods tab's **Mod priority** list moves mods up and down. Data tables (`bdat/*.bdat`) are
+  last, and the **Load order** tab of F1 > Mods moves mods up and down. Data tables (`bdat/*.bdat`) are
   merged instead, also a single mod's that lacks something of the game's (`runtime/bdat_merge.c`), table by table and
   row by row against the game's own copy, the higher mod winning where two change the same thing; the rules are in [bdat-merge.md](bdat-merge.md). The
   merged file and a report of every change left out or settled by priority go to `<profile>/bdat-merge/`, and the
@@ -286,6 +292,10 @@ An install or update on the game's tab happens whole or not at all, also when th
   matches is replaced without a question. The tab asks before it replaces one that was put there by hand, was changed
   since, belongs to another mod with the same id, or has no such record because an older version installed it. After a yes,
   the old folder is kept in `mods/.previous/`, which nothing deletes.
+- The new version of a mod that runs waits in `mods/.queue/` and takes its place at the next start of the game, before anything reads
+  the mods (`mod_journal.c`). Mods installed together change together or not at all. A start checks a waiting version against its
+  `content` first, and leaves it out when it is damaged or when the copy it was for was changed or replaced meanwhile.
+- The version an update replaces is kept in `mods/.versions/`, one for each mod and 2 GB in all, so a mod can go back to it.
 - **Remove** turns the mod off, renames its folder and deletes it, also one that was changed by hand; none is kept. When the
   game ends before the rename, the mod can still be there, turned off, or with only its script on.
   When a list can't be written or the folder can't be renamed, the mod stays on as it was.
@@ -565,7 +575,8 @@ llvm/                 llvm-mingw, x86_64-only subset (Apache-2.0 with LLVM excep
 mods/                 the folders of our mods as the setup installs them, from tools/data/builtin-mods
 runtime/              libxcxrt.a, libxcxrt-v2.a (CPUs without AVX2) and the headers the generated code and
                       modules.c/romfs.c/patches.c include
-bin/                  xcx_xlate.exe, SDL3.dll, libopus-0.dll, ninja.exe, xcx-unpack.exe (RAR mods)
+bin/                  xcx_xlate.exe, SDL3.dll, libopus-0.dll, ninja.exe, xcx-unpack.exe (RAR mods),
+                      wasm2c.exe (the game runs it to make mods with a .wasm ready, wasm-mods.md)
 data/                 expected hashes; no shader list (XCX's seed is the census, tools/shader_census.py)
 THIRD_PARTY_NOTICES.md
 xcx.ini.example, VERSION  the default ini; the release string (the repository's VERSION plus the commit)
@@ -606,7 +617,7 @@ llvm/                 LLVM 23 (clang, lld, llvm-ar) and llvm/sysroot: the files 
                       step's C++ build of fsr4up-vk
 runtime/              libxcxrt.a, libxcxrt-v2.a, headers, the install-side sources, xcx.png; deps/ with
                       the Vulkan headers, VMA and a static zstd
-bin/                  xcx_xlate, ninja, libSDL3.so.0, xcx-unpack (RAR mods), libffx_fsr3_vk.so (FSR 3.1, built
+bin/                  xcx_xlate, ninja, libSDL3.so.0, xcx-unpack (RAR mods), wasm2c (mods with a .wasm), libffx_fsr3_vk.so (FSR 3.1, built
                       from AMD's open source by tools/fsr3lib/build.py; CI runs tests/fsr3_lib_check.c on it)
 ```
 

@@ -19,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 RT = ROOT / 'runtime'
 SOURCES = ['mod_notes', 'mod_catalog_notes', 'mod_catalog_card', 'mod_catalog_paths', 'mod_catalog_version', 'mod_catalog_category', 'mod_page', 'mod_was', 'folder_json', 'ui_text', 'wasm_check']
-Note = namedtuple('Note', 'severity code effect file line col times key a b fix text')
+Note = namedtuple('Note', 'severity code effect file line col times key a b fix place text')
 
 
 def clang():
@@ -99,6 +99,8 @@ class NotesTest(unittest.TestCase):
             for name, (_, _, notes) in self.read(*folders, mods=mods).items():
                 if (mods / name / 'main.c').is_file():   # an example's source: its author builds the .wasm (docs/wasm-mods.md)
                     notes = [n for n in notes if (n.code, n.a) != ('script-missing', 'main.wasm')]
+                if mods.name == 'builtin-mods':   # what we measured: the page shows it for our own mods alone
+                    notes = [n for n in notes if (n.code, n.a) not in (('unknown-key', 'perf'), ('unknown-key', 'perf_deck'))]
                 self.assertEqual(notes, [], name)
 
     def test_broken_json(self):
@@ -131,7 +133,7 @@ class NotesTest(unittest.TestCase):
                 n = [x for x in self.notes(text) if x.effect == 'file']
                 self.assertEqual([(x.severity, x.code, x.line, x.col) for x in n], [('2', code, line, col)])
                 self.assertIn(words, n[0].text)
-                self.assertIn('may leave out everything in this file', n[0].text)
+                self.assertIn("the mod's own card doesn't show", n[0].text)
                 if code != 'file-big':   # the check reads the file whole; the game stops at the size (mod_page.c)
                     self.assertNotEqual(self.card, 1)
 
@@ -140,7 +142,7 @@ class NotesTest(unittest.TestCase):
         text = '{"id": "reef", "api": 2, "coop": "shared", "script": "main.lua",}'
         n = self.one(text)
         self.assertEqual((n.severity, n.code, n.effect), ('2', 'json-last-comma', 'all-but-script'))
-        self.assertIn("runs all the same, but without the mod's settings page", n.text)
+        self.assertIn("runs all the same, but without the mod's card, settings page", n.text)
         self.assertEqual(self.one('{"name": "a" "script": "main.lua"}').effect, 'all-but-script')   # broken before the key
         for a, b in (('main.lua', 'Main.lua'), ('main.lua', 'main.txt'), ('"reef"', '"other"'), ('2', '3'), ('2', '"2"'), ('shared', 'both'), ('"script"', '"scrip"')):
             with self.subTest(b):
@@ -151,6 +153,7 @@ class NotesTest(unittest.TestCase):
     def test_unknown_and_misplaced_keys(self):
         n = self.one('{\n "name": "Reef",\n "card": {\n  "taglin": "x"\n }\n}')
         self.assertEqual((n.code, n.effect, n.line, n.col, n.key, n.a, n.fix), ('misspelled-key', 'none', 4, 3, 'card', 'taglin', 'tagline'))
+        self.assertEqual(n.place, 'mod.json, line 4: card')
         self.assertIn('Did you mean "tagline"? The game skips it.', n.text)
         n = self.one({'name': 'Reef', 'wallpaper': 1})
         self.assertEqual((n.code, n.effect, n.fix), ('unknown-key', 'none', ''))
@@ -161,6 +164,18 @@ class NotesTest(unittest.TestCase):
         self.assertEqual((n.code, n.line, n.text), ('key-twice', 2, '"name" is here twice.'))
         n = self.one({'card': {'text': {'zh-hans': {'tagline': 'x'}}}})
         self.assertEqual((n.code, n.a, n.fix), ('misspelled-key', 'zh-hans', 'zh-Hans'))
+
+    def test_the_keys_of_the_mods_page(self):
+        self.assertEqual(self.notes({'saves_need': {'which': 'none'},
+                                     'credits': [{'group': 'testers', 'names': ['Ann'], 'line': 'All of it', 'text': {'fr': 'Tout'}}]}), [])
+        n = self.one({'credits': [{'names': ['Ann']}]})
+        self.assertEqual((n.code, n.effect), ('key-missing', 'entry'))
+        self.assertEqual(self.one({'credits': [{'group': 'art', 'names': ['A'] * 17}]}).effect, 'cut')
+        n = self.one({'saves_need': {'which': 'never'}})
+        self.assertEqual((n.code, n.effect), ('unknown-word', 'value'))
+        # a word of our own folders (docs/mod-folders.md): the page shows nothing of it for another mod, and the author hears it
+        self.assertEqual(self.one({'card': {'perf_deck': '0.1 ms'}}).code, 'unknown-key')
+        self.assertEqual(self.notes({'tutorial': {'tab': 'menu'}}), [])   # any mod may have one; the game's log says what is wrong in it
 
     def test_an_unknown_key_says_what_it_costs(self):
         """Inside "logic" the game drops every rule for one unknown part, "x-" too, and on the settings page the page."""
@@ -244,6 +259,9 @@ class NotesTest(unittest.TestCase):
                 self.assertEqual((n.code, n.effect, n.key), ('json-escape', 'value', 'card.tagline'))
         self.assertEqual(self.one('{"card": {"hue": 012}}').effect, 'file')
         self.assertEqual(self.one({'coop': 'both'}).code, 'unknown-word')
+        self.assertEqual(self.notes({'coop': 'never'}), [])
+        self.assertEqual(self.notes({'coop': 'never', 'script': 'main.lua', 'version': '1.0.0'}), [])
+        self.assertEqual(self.one('{"id": "reef", "api": 2, "coop": "never", "script": "main.lua",}').effect, 'all-but-script')
         self.assertEqual(self.notes({'depends': [f'm{i}' for i in range(16)]}), [])
         self.assertEqual(self.one({'depends': [f'm{i}' for i in range(17)]}).code, 'too-many')
 
@@ -372,8 +390,8 @@ class NotesTest(unittest.TestCase):
             n = self.notes(text)
             self.assertTrue(0 < len(n) <= 32)
             for x in n:
-                self.assertTrue(len(x.key) < 96 and len(x.text) < 900)
-                self.assertIsNone(re.search(r'[\x00-\x1f\x7f]', x.key + x.text))
+                self.assertTrue(len(x.place) < 220 and len(x.text) < 900)
+                self.assertIsNone(re.search(r'[\x00-\x1f\x7f]', x.place + x.text))
         self.notes(json.dumps(many))
         self.assertIn('more=', self.run_check('en', 'reef')[0])
         d = self.mods / 'reef'
@@ -402,6 +420,7 @@ class NotesTest(unittest.TestCase):
         self.assertIn('tagline', zh.text)
         if os.name == 'nt':   # the menus stay English where the system has no Chinese font, as in the Linux test container
             self.assertNotEqual(en.text, zh.text)
+            self.assertNotEqual(en.place, zh.place)
 
 
 if __name__ == '__main__':

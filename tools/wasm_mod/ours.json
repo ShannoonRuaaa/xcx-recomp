@@ -1,0 +1,6 @@
+{
+  "kill-chain": {
+    "main.c": "fd23c701ccbc79b60a8b168f853b82144d8afcedb6071f6d49749d1f775b7e67",
+    "main.wasm": "9262b8a3c9b18aa38f420e53e511d37a3fba43bc38eda6318aed91062ead50b5"
+  }
+}

@@ -4,6 +4,7 @@
 typedef struct {char owner[65],entry[65],page[65],label[33];uint64_t epoch;} ModMenuEntry;
 void mod_menu_reset(void);
 void mod_menu_support(int available);
+int rt_mod_menu_capable(void);   // mod_menu_adapter.c: this build has the menu's hooks and runs the game they are for
 const char *mod_menu_register(const ModMenuEntry *entry);
 int mod_menu_snapshot(ModMenuEntry *entry);
 int mod_menu_request(void);

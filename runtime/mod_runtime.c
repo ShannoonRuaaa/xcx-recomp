@@ -39,12 +39,16 @@ typedef struct {
     int game_fault;                  // it stopped in a game event (phase 12): back at the next save load (revive)
     int cut;                         // its call was stopped for the shared budget, within its own share (budget_cut)
     unsigned missed, crowded;        // events it missed for the shared budget; events others missed while it led
+    int feats;                       // it declared its feats (host.feats.register)
     uint32_t let_gen; int let_ok;    // mod_game_let_in's answer for it, and the generation it holds for (let_in)
     char needs[48];                  // the first event it listens for that this build doesn't have (newer_note)
     int restart;                     // author mode: its init runs again in a new state (registered_before)
     void *script;                    // run by an engine and not Lua (package->wasm, mod_engine.h): L is NULL and game_refs only say what it hears
     int unknown;                     // names it asked for that its mod.json does not have: the first is in the log
     uint32_t seq_skew[MOD_GAME_KINDS];   // author mode: the seq numbers it was made to skip, per kind (gaps)
+    int at_start;                    // it registered a part that lives from start to end (a menu entry, an online add-on)
+    int unmade;                      // its library was not there: started again when it is
+    int late, too_late;              // started while the game runs; it then tried to register such a part
 } ModState;
 struct ModRuntime {
     ModPlan *plan;
@@ -164,7 +168,8 @@ static int provider_status(lua_State *L);
 static int provider_submit(lua_State *L);
 static int ui_status(lua_State *L);
 static int ui_enable(lua_State *L);
-static void newer_note(ModState *m);static int flag_get(lua_State *L);static int value_get(lua_State *L);static int host_has(lua_State *L);static void push_limits(lua_State *L);static int answer_set(lua_State *L);static int action_flag(lua_State *L);static int action_give(lua_State *L);static int action_toast(lua_State *L);
+static int feats_register(lua_State *L);static int feats_report_add(lua_State *L);static int feats_report_raise(lua_State *L);
+static void newer_note(ModState *m);static int flag_get(lua_State *L);static int value_get(lua_State *L);static int host_has(lua_State *L);static void push_limits(lua_State *L);static int answer_set(lua_State *L);static int action_flag(lua_State *L);static int action_give(lua_State *L);static int action_toast(lua_State *L);static int action_tutorial(lua_State *L);
 static void sync_view(ModState *m) {
     ModServiceView v;mod_provider_view(m->runtime->providers,(uint64_t)(m->package-m->runtime->plan->mods)+1,&v);
     m->view.provider_available=v.available;m->view.provider_pending=v.pending;snprintf(m->view.provider_note,sizeof m->view.provider_note,"%s",v.text);
@@ -196,8 +201,9 @@ static int setup(lua_State *L) {
     lua_newtable(L);lua_pushcfunction(L,online_register_addon);lua_setfield(L,-2,"register_addon");lua_setfield(L,-2,"online");
     if(owner(L)->package->api>=2){ // api=2: actions on the game, all checked and queued (mod_game.h), and the package's own flags
         lua_newtable(L);lua_pushcfunction(L,answer_set);lua_setfield(L,-2,"set");lua_setfield(L,-2,"answer");
-        lua_newtable(L);lua_pushcfunction(L,action_flag);lua_setfield(L,-2,"flag");lua_pushcfunction(L,action_give);lua_setfield(L,-2,"give");lua_pushcfunction(L,action_toast);lua_setfield(L,-2,"toast");lua_setfield(L,-2,"action");
+        lua_newtable(L);lua_pushcfunction(L,action_flag);lua_setfield(L,-2,"flag");lua_pushcfunction(L,action_give);lua_setfield(L,-2,"give");lua_pushcfunction(L,action_toast);lua_setfield(L,-2,"toast");lua_pushcfunction(L,action_tutorial);lua_setfield(L,-2,"tutorial");lua_setfield(L,-2,"action");
         lua_pushcfunction(L,flag_get);lua_setfield(L,-2,"flag");lua_pushcfunction(L,value_get);lua_setfield(L,-2,"value");
+        lua_newtable(L);lua_pushcfunction(L,feats_register);lua_setfield(L,-2,"register");lua_pushcfunction(L,feats_report_add);lua_setfield(L,-2,"add");lua_pushcfunction(L,feats_report_raise);lua_setfield(L,-2,"raise");lua_setfield(L,-2,"feats");
         lua_pushcfunction(L,host_has);lua_setfield(L,-2,"has");push_limits(L);lua_setfield(L,-2,"limits");
     }
     lua_pushinteger(L,owner(L)->package->api>=2?2:1); lua_setfield(L,-2,"api"); lua_pushstring(L,owner(L)->package->id); lua_setfield(L,-2,"id"); lua_setglobal(L,"host");
@@ -303,10 +309,11 @@ static int engine_start(ModState *m) {   // its script from the beginning, up to
     return engine->start(m->script,why,sizeof why)?engine_call(m,5):engine_failed(m,why);
 }
 static const char *host_ask(void *mod,const WasmModAsk *k,uint32_t *out);
+int mod_runtime_made(const ModPackage *p) { return p->wasm && engine ? engine->made(p) : 1; }
 static int engine_open(ModState *m) {
     char why[200]="this build does not run .wasm scripts"; m->phase=2;
     if (engine) m->script=engine->open(m->package,host_ask,m,why,sizeof why);
-    if (!m->script) return engine_failed(m,why);
+    if (!m->script) { m->unmade=mod_runtime_made(m->package)<=0; return engine_failed(m,why); }
     for (int k=1;k<MOD_GAME_KINDS;++k) if (engine->hears(m->script,MOD_ON_GAME+k)) { m->game_refs[k]=0; mod_game_want(k); }
     mod_game_want(mod_game_kind("save.loaded"));   // where a stopped one starts again
     if (engine_start(m)) return 1;
@@ -315,6 +322,48 @@ static int engine_open(ModState *m) {
 static int unavailable(ModRuntime *rt,ModState *m) {
     for (int i=0;i<rt->plan->count;++i) if (mod_set_has(&m->package->dependencies,i) && (!rt->states[i].initialized || rt->states[i].failed)) return 1;
     return 0;
+}
+static void no_refs(ModState *m) {
+    for (int r=0;r<6;++r) m->refs[r]=LUA_NOREF;
+    for (int r=0;r<MOD_GAME_KINDS;++r) m->game_refs[r]=LUA_NOREF;
+}
+// The view and handlers of a package about to start (runtime, package and failed are set).
+static void state_reset(ModState *m) {
+    snprintf(m->view.id,sizeof m->view.id,"%s",m->package->id);snprintf(m->view.version,sizeof m->view.version,"%s",m->package->version);
+    snprintf(m->view.name,sizeof m->view.name,"%s",m->package->name[0]?m->package->name:m->package->id);
+    m->view.status=m->failed?MOD_INCOMPATIBLE:MOD_STARTING; m->view.at_start=!m->package->in_play;
+    no_refs(m);
+}
+// Its script from the first line to the end of init. 1: ready, and the Mods tab shows it.
+static void feats_drop(ModState *m) { if (m->feats) mod_game_feats_drop(m->package->id),m->feats=0; }   // its records stay with the save
+static int state_open(ModState *m) {
+    int ok;
+    if (m->package->wasm) ok=engine_open(m);
+    else {
+        m->L=lua_newstate(allocate,m,0);
+#ifdef XCX_MOD_TESTING
+        char state_line[160]; snprintf(state_line,sizeof state_line,"alloc %s state attempts=%zu denied=%zu",m->package->id,m->attempts,m->denied); m->runtime->log(state_line);
+#endif
+        if (!m->L) { fail(m,"state allocation failed"); return 0; }
+        *(ModState **)lua_getextraspace(m->L)=m;
+        ok=call(m,setup,0,0,1) && call(m,load,0,1,2) && call(m,NULL,0,1,3) && call(m,discover,1,0,4) && call(m,invoke,0,0,5);
+    }
+    if (!ok) { feats_drop(m); return 0; }   // it may have declared them before it failed
+    m->initialized=1; m->view.status=MOD_LOADED; m->view.at_start|=m->at_start; sync_view(m); mod_ui_publish(&m->view);
+    message(m,"ready",m->package->version,strlen(m->package->version));
+    return 1;
+}
+// Its shutdown handler, then everything its script holds.
+static void state_close(ModState *m) {
+    m->initialized=0;
+    if (m->L) {
+        if (m->refs[2]!=LUA_NOREF) call(m,invoke,0,0,7);
+        m->phase=8; m->attempts=m->denied=0; lua_close(m->L); m->L=NULL;
+    }
+    if (m->script) { engine->close(m->script); m->script=NULL; }
+    no_refs(m);
+    char line[192]; snprintf(line,sizeof line,"mods: %s closed bytes=%zu callbacks=0 peak=%zu",m->package->id,m->used,m->peak); m->runtime->log(line);
+    if (m->used) m->runtime->log("mods: allocator accounting violation");
 }
 ModRuntime *mod_runtime_start(ModPlan *plan,ModLog log,ModCancelled cancelled) {
     ModRuntime *rt=calloc(1,sizeof *rt); if (!rt) { log("mods: runtime allocation failed"); mod_ui_start_failed("Native mod runtime allocation failed; restart to retry."); return NULL; }
@@ -325,10 +374,7 @@ ModRuntime *mod_runtime_start(ModPlan *plan,ModLog log,ModCancelled cancelled) {
     ModSet processed={0};
     for (int i=0;i<plan->count;++i) {
         ModState *m=&rt->states[i]; m->runtime=rt; m->package=&plan->mods[i]; m->failed=m->package->rejected;
-        strcpy(m->view.id,m->package->id);strcpy(m->view.version,m->package->version);snprintf(m->view.name,sizeof m->view.name,"%s",m->package->name[0]?m->package->name:m->package->id);
-        m->view.status=m->failed?MOD_INCOMPATIBLE:MOD_STARTING;
-        for (int r=0;r<6;++r) m->refs[r]=LUA_NOREF;
-        for (int r=0;r<MOD_GAME_KINDS;++r) m->game_refs[r]=LUA_NOREF;
+        state_reset(m);
         if (m->failed) mod_set_add(&processed,i);
     }
     for (int step=0;step<plan->count;++step) {
@@ -337,19 +383,7 @@ ModRuntime *mod_runtime_start(ModPlan *plan,ModLog log,ModCancelled cancelled) {
         if (chosen<0 || (cancelled && cancelled())) break;
         mod_set_add(&processed,chosen); rt->order[rt->count++]=chosen; ModState *m=&rt->states[chosen];
         if (unavailable(rt,m)) { fail(m,"dependency unavailable"); continue; }
-        if (m->package->wasm) {
-            if (engine_open(m)) { m->initialized=1; m->view.status=MOD_LOADED; sync_view(m); mod_ui_publish(&m->view); message(m,"ready",m->package->version,strlen(m->package->version)); }
-            continue;
-        }
-        m->L=lua_newstate(allocate,m,0);
-#ifdef XCX_MOD_TESTING
-        char state_line[160]; snprintf(state_line,sizeof state_line,"alloc %s state attempts=%zu denied=%zu",m->package->id,m->attempts,m->denied); log(state_line);
-#endif
-        if (!m->L) { fail(m,"state allocation failed"); continue; }
-        *(ModState **)lua_getextraspace(m->L)=m;
-        if (call(m,setup,0,0,1) && call(m,load,0,1,2) && call(m,NULL,0,1,3) && call(m,discover,1,0,4) && call(m,invoke,0,0,5)) {
-            m->initialized=1; m->view.status=MOD_LOADED;sync_view(m);mod_ui_publish(&m->view); message(m,"ready",m->package->version,strlen(m->package->version));
-        }
+        state_open(m);
     }
     return rt;
 }
@@ -510,6 +544,105 @@ int mod_runtime_actions(ModRuntime *rt,ModCancelled cancelled) {
         }if(!work)break;++processed;
     }return processed;
 }
+// ---- The player turned mods on or off while the game runs (mod_internal.h)
+// What only a start can set up: a mod started later is told so, and waits for the next start as a whole.
+static int too_late(ModState *m) { if (m->late) m->too_late=1; return m->late; }
+static ModPackage *listed(ModPlan *now,const char *id) {
+    for (int i=0;i<now->count;++i) if (!strcmp(now->mods[i].id,id)) return &now->mods[i];
+    return NULL;
+}
+static ModState *running(ModRuntime *rt,const char *id) {
+    for (int n=0;n<rt->count;++n) if (!strcmp(rt->states[rt->order[n]].package->id,id)) return &rt->states[rt->order[n]];
+    return NULL;
+}
+static void drop(ModRuntime *rt,ModState *m) {   // out of the order: no event, action or budget knows it any more
+    int at=0;
+    state_close(m); mod_game_answers_drop(m->package->id); feats_drop(m);   // started again, it has none until it gives them
+    while (rt->order[at]!=(int)(m-rt->states)) ++at;
+    --rt->count; if (at<rt->event_cursor) --rt->event_cursor;
+    for (;at<rt->count;++at) rt->order[at]=rt->order[at+1];
+    if (rt->top==m) rt->top=NULL;
+}
+static void off_view(const ModPackage *p,int status,int at_start) {   // the row of a mod whose script does not run
+    ModView *v=calloc(1,sizeof *v); if (!v) return;
+    snprintf(v->id,sizeof v->id,"%s",p->id);snprintf(v->name,sizeof v->name,"%s",p->name[0]?p->name:p->id);snprintf(v->version,sizeof v->version,"%s",p->version);
+    snprintf(v->diagnostic,sizeof v->diagnostic,"%s",status==MOD_INCOMPATIBLE?p->diagnostic:at_start?"The script starts with the game: turned on, it runs from the next start.":""); v->status=status; v->at_start=at_start;
+    mod_ui_publish(v); free(v);
+}
+// A place for one more: the one it had, a new one, or that of a mod that does not run and that nothing refers to.
+static int place(ModRuntime *rt,const char *id) {
+    ModPlan *plan=rt->plan; int spare=-1;
+    for (int i=0;i<plan->count;++i) {
+        if (!strcmp(plan->mods[i].id,id)) return i;
+        ModProviderToken token; int used=rt->states[i].initialized || mod_providers_token(rt->providers,(uint64_t)i+1,&token);
+        for (int n=0;n<rt->count;++n) used|=rt->order[n]==i;
+        for (int j=0;j<plan->count;++j) used|=mod_set_has(&plan->mods[j].dependencies,i);
+        if (!used) spare=i;
+    }
+    return plan->count<MOD_LIMIT?plan->count++:spare;
+}
+static void deliver(ModRuntime *rt,ModState *m,const ModGameEvent *e) {   // one event to one mod, with a budget of its own
+    if (!hears(m,e->kind)) return;
+    m->game_event=*e;m->phase=12;budget_start(rt,1);
+    if (m->script) engine_call(m,12); else {rt->aggregate-=100;call(m,invoke,0,0,12);}
+}
+static int start_late(ModRuntime *rt,ModPackage *p) {
+    const int i=place(rt,p->id);
+    if (i<0) {
+        snprintf(p->diagnostic,sizeof p->diagnostic,"Only %d script mods can run at once.",MOD_LIMIT); off_view(p,MOD_INCOMPATIBLE,1); return 0;
+    }
+    ModState *m=&rt->states[i]; free(rt->plan->mods[i].source);
+    rt->plan->mods[i]=*p; p->source=NULL; memset(m,0,sizeof *m);
+    m->runtime=rt; m->package=&rt->plan->mods[i]; m->late=1; state_reset(m); rt->order[rt->count++]=i; rt->event_cursor=rt->count;
+    const int ready=state_open(m);
+    if (m->too_late) {   // never half on
+        char line[160]; snprintf(line,sizeof line,"mods: %s adds parts that a start sets up; it runs from the next one",m->package->id); rt->log(line);
+        drop(rt,m); off_view(m->package,MOD_DISABLED,1); m->package->in_play=0; return 0;
+    }
+    if (!ready) return 1;   // stays listed with its reason, as one that fails at the start
+    m->phase=6; budget_start(rt,1);
+    if (m->script) engine_call(m,6); else {rt->aggregate-=100;call(m,invoke,0,0,6);}
+    char line[160]; snprintf(line,sizeof line,"mods: %s started in play",m->package->id); rt->log(line);
+    ModGameEvent e;   // it missed the load of the save being played
+    if (mod_game_loaded(&e) && !(rt->holding && rt->held.kind==e.kind)) deliver(rt,m,&e);
+    return 1;
+}
+struct Known { ModRuntime *rt; ModPlan *now; };
+static int known(void *of,const char *id) {
+    const struct Known *k=of; const ModPackage *p=listed(k->now,id);
+    return (p && p->enabled) || running(k->rt,id);
+}
+int mod_runtime_switch(ModRuntime *rt,ModPlan *now,int wait) {
+    if (!rt || !now || rt->stopping || (rt->cancelled && rt->cancelled())) return 0;
+    int waiting=0;
+    for (int n=rt->count-1;n>=0;--n) {
+        ModState *m=&rt->states[rt->order[n]]; const ModPackage *p=listed(now,m->package->id);
+        const int on=p && p->enabled && !p->rejected;
+        if (on && !p->source) continue;   // started from this very plan, which gave its source away
+        // an update of the mod is a stop and a start; its version alone changes nothing that runs. One that now has a part for the start
+        // only is stopped until then: the script would run beside data that is not its own
+        const int parts=on && p->at_start && m->package->in_play && !m->at_start;
+        if (on && !parts && p->source_size==m->package->source_size && !memcmp(p->source,m->package->source,p->source_size) && !(m->unmade && mod_runtime_made(p)>0)) continue;
+        if (!m->package->in_play || m->at_start) continue;
+        drop(rt,m); if (!on || p->in_play) off_view(p&&p->rejected&&p->enabled?p:m->package,p&&p->rejected&&p->enabled?MOD_INCOMPATIBLE:MOD_DISABLED,0);
+        if (m->unmade) continue;   // it never ran
+        char line[160]; snprintf(line,sizeof line,"mods: %s stopped in play",m->package->id); rt->log(line);
+    }
+    for (int i=0;i<now->count && !(rt->cancelled && rt->cancelled());++i) {
+        ModPackage *p=&now->mods[i];
+        if (!p->enabled || running(rt,p->id)) continue;
+        if (p->rejected) { off_view(p,MOD_INCOMPATIBLE,0); continue; }
+        for (int k=0;k<rt->plan->count;++k) if (!strcmp(rt->plan->mods[k].id,p->id) && rt->plan->mods[k].enabled && !rt->plan->mods[k].rejected && !rt->plan->mods[k].in_play && p->in_play) p->in_play=0;   // it was too late for it before
+        if (!p->in_play) { off_view(p,MOD_DISABLED,1); continue; }
+        int there=mod_game_there(p->id);   // below 0: its library is being made, and the end of that brings us here again
+        if (there>0 && !mod_runtime_made(p)) there=0;
+        // before the game has said which features it has, a mod that needs one is left out for that alone
+        if (there<0 || (!there && (wait || !mod_game_features_known()))) { ++waiting; off_view(p,MOD_STARTING,0); continue; }
+        start_late(rt,p);
+    }
+    struct Known k={rt,now}; mod_ui_only(known,&k);
+    return waiting;
+}
 void mod_runtime_stop(ModRuntime *rt) {
     if (!rt) return;
     if (rt->author) { char line[256]; snprintf(line,sizeof line,"mods: author mode: %u events shuffled between mods, %u held back (%llu ms in all), %u scripts started again, %u seq numbers skipped",rt->shuffled,rt->held_events,(unsigned long long)rt->held_ms,rt->restarts,rt->gaps); rt->log(line); }
@@ -518,17 +651,7 @@ void mod_runtime_stop(ModRuntime *rt) {
     if(!mod_providers_stop(rt->providers)){rt->log("providers: fatal cleanup failure; Lua states not closed");abort();}
     mod_providers_free(rt->providers);rt->providers=NULL;
     for (int n=rt->count-1;n>=0;--n) {
-        ModState *m=&rt->states[rt->order[n]];
-        m->initialized=0;
-        if (m->L) {
-            if (m->refs[2]!=LUA_NOREF) call(m,invoke,0,0,7);
-            m->phase=8; m->attempts=m->denied=0; lua_close(m->L); m->L=NULL;
-        }
-        if (m->script) { engine->close(m->script); m->script=NULL; }
-        for (int r=0;r<6;++r) m->refs[r]=LUA_NOREF;
-        for (int r=0;r<MOD_GAME_KINDS;++r) m->game_refs[r]=LUA_NOREF;
-        char line[192]; snprintf(line,sizeof line,"mods: %s closed bytes=%zu callbacks=0 peak=%zu",m->package->id,m->used,m->peak); rt->log(line);
-        if (m->used) rt->log("mods: allocator accounting violation");
+        state_close(&rt->states[rt->order[n]]);
     }
     free(rt);
 }
@@ -609,7 +732,7 @@ static int settings_register_v2(lua_State *L,ModState *m) {
     m->view=candidate;mod_ui_text_set(m->view.id,text);return 0;
 }
 // Author mode starts a state again with init (restart_state): what init registered the first time (settings, a menu
-// entry, an online add-on) stands, so a second registration is answered as the first was, and nothing changes.
+// entry, an online add-on, feats) stands, so a second registration is answered as the first was, and nothing changes.
 static int registered_before(lua_State *L,int results){if(results)lua_pushboolean(L,1);return results;}
 static int settings_register(lua_State *L) {
     ModState *m=owner(L);
@@ -703,7 +826,7 @@ static int ui_status(lua_State *L){ModState *m=owner(L);luaL_checktype(L,1,LUA_T
 static int ui_enable(lua_State *L){ModState *m=owner(L);luaL_checktype(L,1,LUA_TSTRING);luaL_checktype(L,2,LUA_TBOOLEAN);size_t n;const char *id=lua_tolstring(L,1,&n);for(int i=0;i<m->view.button_count;++i)if(strlen(m->view.buttons[i].id)==n&&!memcmp(id,m->view.buttons[i].id,n)){m->view.buttons[i].enabled=lua_toboolean(L,2);if(m->initialized)mod_ui_publish(&m->view);return 0;}return luaL_error(L,"unknown action ID");}
 
 static int menu_register(lua_State *L){
- ModState *m=owner(L);if(m->restart)return registered_before(L,1);if(m->phase!=5){lua_pushnil(L);lua_pushliteral(L,"unavailable");return 2;}
+ ModState *m=owner(L);if(m->restart)return registered_before(L,1);if(m->phase!=5||too_late(m)){lua_pushnil(L);lua_pushliteral(L,"unavailable");return 2;}
  luaL_checktype(L,1,LUA_TTABLE);lua_getfield(L,1,"version");lua_Integer version=lua_isinteger(L,-1)?lua_tointeger(L,-1):0;lua_pop(L,1);
  lua_getfield(L,1,"location");size_t n;const char *location=lua_tolstring(L,-1,&n);int supported=version==1&&location&&n==6&&!memcmp(location,"online",6);lua_pop(L,1);
  if(!supported){lua_pushnil(L);lua_pushliteral(L,"unsupported");return 2;}
@@ -711,7 +834,7 @@ static int menu_register(lua_State *L){
  const char *keys[]={"id","page","label"};char *dest[]={e.entry,e.page,e.label};size_t caps[]={sizeof e.entry,sizeof e.page,sizeof e.label};
  for(int i=0;i<3;++i){lua_getfield(L,1,keys[i]);luaL_checktype(L,-1,LUA_TSTRING);const char *v=lua_tolstring(L,-1,&n);if(!n||n>=caps[i]||memchr(v,0,n))return luaL_error(L,"invalid menu string");for(size_t j=0;j<n;++j)if(i==2?!((v[j]>='a'&&v[j]<='z')||(v[j]>='A'&&v[j]<='Z')||(v[j]>='0'&&v[j]<='9')||v[j]==' '||v[j]=='-'||v[j]=='_'||v[j]=='.'||v[j]=='('||v[j]==')'):!((v[j]>='a'&&v[j]<='z')||(j&&((v[j]>='0'&&v[j]<='9')||v[j]=='.'||v[j]=='_'||v[j]=='-'))))return luaL_error(L,"invalid menu label or ID");memcpy(dest[i],v,n);lua_pop(L,1);}
  if(!m->view.page_id[0]||strcmp(e.page,m->view.page_id)){lua_pushnil(L);lua_pushliteral(L,"unavailable");return 2;}
- const char *error=mod_menu_register(&e);if(error){lua_pushnil(L);lua_pushstring(L,error);return 2;}lua_pushboolean(L,1);return 1;
+ const char *error=mod_menu_register(&e);if(error){lua_pushnil(L);lua_pushstring(L,error);return 2;}m->at_start=1;lua_pushboolean(L,1);return 1;
 }
 
 // A field of the report's table: read raw (no __index runs, whatever the table is) and copied, since a pointer from lua_tostring is not
@@ -802,7 +925,7 @@ static int native_ui_toast(lua_State *L){
 // startup), "full" (another mod holds the registration, or this one already registered an add-on) or "refused" (the Online
 // routing took no add-on: a late call, or one already registered). Only copied strings enter the registry.
 static int online_register_addon(lua_State *L){
- ModState *m=owner(L);if(m->restart)return registered_before(L,1);if(m->phase!=5){lua_pushnil(L);lua_pushliteral(L,"unavailable");return 2;}
+ ModState *m=owner(L);if(m->restart)return registered_before(L,1);if(m->phase!=5||too_late(m)){lua_pushnil(L);lua_pushliteral(L,"unavailable");return 2;}
  luaL_checktype(L,1,LUA_TTABLE);
  lua_getfield(L,1,"version");lua_Integer version=lua_isinteger(L,-1)?lua_tointeger(L,-1):0;lua_pop(L,1);
  if(version!=1){lua_pushnil(L);lua_pushliteral(L,"unsupported");return 2;}
@@ -833,6 +956,7 @@ static int online_register_addon(lua_State *L){
  if(!r.action[MOD_NATIVE_PLAY_WITH_FRIENDS][0]&&!r.action[MOD_NATIVE_CREATE_PRIVATE][0]&&!r.action[MOD_NATIVE_PLAY_PRIVATE][0])return luaL_error(L,"online add-on names no handler");
  r.features=MOD_NATIVE_ADDON|(details?MOD_NATIVE_DETAILS:0);
  const char *error=mod_native_ui_register_addon(&r);
+ if(!error)m->at_start=1;
  char line[128];snprintf(line,sizeof line,"mods: %s online add-on %s",m->package->id,error?error:"accepted");m->runtime->log(line);
  if(error){lua_pushnil(L);lua_pushstring(L,error);return 2;}
  lua_pushboolean(L,1);return 1;
@@ -852,20 +976,84 @@ static int answer_set(lua_State *L){ModState *m=owner(L);const char *name=luaL_c
 static int action_flag(lua_State *L){ModState *m=owner(L);const char *name=luaL_checkstring(L,1);uint32_t v=whole(L,2);lua_pushboolean(L,let_in(m)&&mod_game_flag(m->package->id,name,v));return 1;}
 static int action_give(lua_State *L){ModState *m=owner(L);uint32_t t=whole(L,1),id=whole(L,2),n=whole(L,3);lua_pushboolean(L,let_in(m)&&mod_game_give(m->package->id,t,id,n));return 1;}
 static int action_toast(lua_State *L){ModState *m=owner(L);size_t n;const char *text=luaL_checklstring(L,1,&n);if(!n||n>MOD_GAME_TOAST_BYTES||!mod_text_valid(text,n))return luaL_error(L,"a toast is 1 to 95 bytes of text");lua_pushboolean(L,let_in(m)&&mod_game_toast(m->package->id,text));return 1;}
+static int action_tutorial(lua_State *L){ModState *m=owner(L);lua_pushboolean(L,let_in(m)&&mod_game_tutorial(m->package->id));return 1;}
+// api=2: the package's feats on the Feats screen (mod_feats.h). register{title=, compact=, records={{id=, name=, desc=, goals=}}},
+// once, in init; a text is a string (English) or a table of languages with "en" among them.
+static void feats_string(lua_State *L,ModFeatText *t,const char *lang,size_t lang_len,size_t max,const char *what){
+    size_t n=0;const char *s=lua_type(L,-1)==LUA_TSTRING?lua_tolstring(L,-1,&n):NULL;
+    if(!s||!mod_feats_text(t,lang,lang_len,s,n,max))luaL_error(L,"feats: %s is 1 to %d bytes of text, or a table of languages (%d at most)",what,(int)max,(int)MOD_FEAT_LANGS);
+}
+static void feats_text(lua_State *L,int table,const char *what,ModFeatText *t,size_t max){
+    lua_getfield(L,table,what);memset(t,0,sizeof *t);
+    if(!lua_istable(L,-1))feats_string(L,t,"en",2,max,what);
+    else{int at=lua_gettop(L);lua_pushnil(L);
+        while(lua_next(L,at)){
+            size_t n=0;const char *lang=lua_type(L,-2)==LUA_TSTRING?lua_tolstring(L,-2,&n):NULL;
+            if(!lang)luaL_error(L,"feats: %s: a table of languages is {en=\"...\"}",what);
+            feats_string(L,t,lang,n,max,what);lua_pop(L,1);
+        }
+    }
+    lua_pop(L,1);
+}
+static void feats_keys(lua_State *L,int table,const char *const *keys,const char *where){
+    lua_pushnil(L);
+    while(lua_next(L,table)){
+        const char *k=lua_type(L,-2)==LUA_TSTRING?lua_tostring(L,-2):NULL;int i=0;
+        while(k&&keys[i]&&strcmp(k,keys[i]))++i;
+        if(!k||!keys[i])luaL_error(L,"feats: %s has no such key: %s",where,k?k:"(not a name)");
+        lua_pop(L,1);
+    }
+}
+static int feats_register(lua_State *L){
+    static ModFeatSet set;   // large, and the mod worker's alone
+    static const char *const page[]={"title","compact","records",NULL},*const record[]={"id","name","desc","goals",NULL};
+    ModState *m=owner(L);if(m->restart)return registered_before(L,0);
+    if(m->phase!=5)return luaL_error(L,"host.feats.register is for init");
+    if(m->feats)return luaL_error(L,"this mod has registered its feats");
+    luaL_checktype(L,1,LUA_TTABLE);memset(&set,0,sizeof set);feats_keys(L,1,page,"the registration");
+    feats_text(L,1,"title",&set.title,MOD_FEAT_NAME_MAX);
+    lua_getfield(L,1,"compact");
+    if(!lua_isnil(L,-1)){if(!lua_isboolean(L,-1))return luaL_error(L,"feats: compact is true or false");set.compact=lua_toboolean(L,-1)?1:-1;}
+    lua_pop(L,1);
+    lua_getfield(L,1,"records");if(!lua_istable(L,-1))return luaL_error(L,"feats: records is a list");
+    const int records=lua_gettop(L);const lua_Integer n=(lua_Integer)lua_rawlen(L,records);
+    if(n<1||n>MOD_FEATS_PER_MOD)return luaL_error(L,"feats: a mod has 1 to %d records",(int)MOD_FEATS_PER_MOD);
+    for(set.n=0;set.n<n;++set.n){
+        ModFeat *f=&set.feat[set.n];
+        lua_rawgeti(L,records,set.n+1);if(!lua_istable(L,-1))return luaL_error(L,"feats: a record is a table");
+        const int at=lua_gettop(L);feats_keys(L,at,record,"a record");
+        lua_getfield(L,at,"id");size_t len=0;const char *id=lua_type(L,-1)==LUA_TSTRING?lua_tolstring(L,-1,&len):NULL;
+        if(!id||len>MOD_FEAT_ID_MAX||strlen(id)!=len)return luaL_error(L,"feats: a record's id is 1 to %d letters",(int)MOD_FEAT_ID_MAX);
+        memcpy(f->id,id,len+1);lua_pop(L,1);
+        feats_text(L,at,"name",&f->name,MOD_FEAT_NAME_MAX);feats_text(L,at,"desc",&f->desc,MOD_FEAT_DESC_MAX);
+        lua_getfield(L,at,"goals");if(!lua_istable(L,-1)||lua_rawlen(L,-1)!=FEAT_TIERS)return luaL_error(L,"feats: goals are %d whole numbers",(int)FEAT_TIERS);
+        for(int g=0;g<FEAT_TIERS;++g){lua_rawgeti(L,-1,g+1);f->goals[g]=whole(L,-1);lua_pop(L,1);}
+        lua_pop(L,2);
+    }
+    lua_pop(L,1);
+    char err[200];
+    if(!mod_game_feats_declare(m->package->id,&set,err,sizeof err))return luaL_error(L,"feats: %s",err);
+    m->feats=1;return 0;
+}
+// host.feats.add(id, n) and host.feats.raise(id, value): false when the package has no such feat.
+static int feats_report(lua_State *L,int raise){ModState *m=owner(L);const char *id=luaL_checkstring(L,1);uint32_t v=whole(L,2);lua_pushboolean(L,let_in(m)&&mod_game_feat(m->package->id,id,raise,v));return 1;}
+static int feats_report_add(lua_State *L){return feats_report(L,0);}
+static int feats_report_raise(lua_State *L){return feats_report(L,1);}
 // api=2: the package's own flags (declared in its mod.json), read back; nil when it has no such one.
 static int flag_get(lua_State *L){ModState *m=owner(L);uint32_t v;if(!mod_game_flag_get(m->package->id,luaL_checkstring(L,1),&v))lua_pushnil(L);else lua_pushinteger(L,v);return 1;}
 // api=2: a value of the package's own rules (its mod.json "logic", runtime/mod_rules.c) by name; nil when its rules have none.
 static int value_get(lua_State *L){ModState *m=owner(L);uint32_t v;if(!mod_game_value_get(m->package->id,luaL_checkstring(L,1),&v))lua_pushnil(L);else lua_pushinteger(L,v);return 1;}
 // api=2: what this build has, by name (docs/lua-mods.md, "Capabilities"): "game.<event>", "host.<call>" (dotted for
 // the tables: "host.action.give") and the event fields added after api=2 ("event.seq", "event.time",
-// "save.loaded.saved_version"). A script asks before it uses something newer than the build it was written for.
+// "save.loaded.saved_version", "enemy.defeated.own"). A script asks before it uses something newer than the build it was written for.
 static int has_name(const char *s,size_t n,int lua){
     static const char *const alone[]={"host.api","host.id","host.settings.register","host.provider.status",
         "host.provider.submit","host.ui.status","host.ui.enable","host.menu.register","host.native_ui.report",
         "host.native_ui.details_status","host.native_ui.toast","host.online.register_addon",
-        "host.answer.set","save.loaded.saved_version",NULL};   // what a .wasm script can't ask for
-    static const char *const names[]={"host.has","host.settings.get","host.log","host.limits","host.flag","host.value","host.action.flag","host.action.give","host.action.toast",
-        "event.seq","event.time",NULL};
+        "host.answer.set","host.feats.register","host.feats.add","host.feats.raise",
+        "save.loaded.saved_version",NULL};   // what a .wasm script can't ask for
+    static const char *const names[]={"host.has","host.settings.get","host.log","host.limits","host.flag","host.value","host.action.flag","host.action.give","host.action.toast","host.action.tutorial",
+        "event.seq","event.time","enemy.defeated.own",NULL};
     int has=(n>5&&n<29&&!memcmp(s,"game.",5)&&mod_game_kind(s+5))||(lua&&n>7&&!memcmp(s,"answer.",7)&&mod_game_question(s+7));
     for(int i=0;!has&&names[i];++i)has=!strcmp(s,names[i]);
     for(int i=0;lua&&!has&&alone[i];++i)has=!strcmp(s,alone[i]);
@@ -894,6 +1082,7 @@ static const char *host_ask(void *mod,const WasmModAsk *k,uint32_t *out){
         if(m->logs++<16)message(m,"log",k->text,k->len);
         return NULL;
     }
+    if(k->what==WASM_ASK_TUTORIAL){*out=let_in(m)&&mod_game_tutorial(id);return NULL;}
     if(k->what==WASM_ASK_GIVE){*out=let_in(m)&&mod_game_give(id,k->a,k->b,k->c);return NULL;}
     const int fits=k->len<sizeof text&&!memchr(k->text,0,k->len);
     if(fits)memcpy(text,k->text,k->len),text[k->len]=0;else text[0]=0;   // too long or with a 0 in it: a name nothing has

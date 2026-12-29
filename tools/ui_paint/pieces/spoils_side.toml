@@ -5,7 +5,7 @@ what = "spoils: side line down the left edge (cropped from the bottom)"
 size = [8, 142]
 color = [79, 94, 114]
 blend = "add"
-ship = true
+mod = "battle-spoils"
 
 [[shape]]
 kind = "rect"

@@ -4,10 +4,13 @@ and in Lua does the same, a broken one is stopped alone and comes back at the ne
     python tests/mod_wasm_test.py    (needs clang with lld, or XCX_CLANG=<path>, and a clang for wasm32: the same one, or XCX_WASM_CC=<clang or
                                       zig>; it skips without clang, unless XCX_REQUIRE_CLANG=1. Builds wasm2c first, or takes XCX_WASM2C)
 """
+import ctypes
+import hashlib
 import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -21,6 +24,7 @@ sys.path[:0] = [str(ROOT / 'tests'), str(ROOT / 'tools'), str(ROOT / 'tools' / '
 import build_mod   # noqa: E402
 import build_wasm2c   # noqa: E402
 from prepare_lua import prepare   # noqa: E402
+import wasm_mod_build_test as L   # noqa: E402  (a library's api)
 from wasm_mod_build_test import own_key, signed   # noqa: E402
 
 
@@ -62,7 +66,7 @@ class ModWasm(unittest.TestCase):
         core = [p for p in lua.glob('*.c') if p.name not in ('lua.c', 'luac.c', 'linit.c') and (not p.name.endswith('lib.c') or p.name in libs)]
         R = ROOT / 'runtime'
         cls.exe = cls.root / 'check.exe'
-        names = ('mod_package', 'mod_wasm', 'wasm_lib', 'wasm_key', 'wasm_kit', 'mod_page', 'mod_menu', 'mod_native_ui', 'mod_provider', 'mod_provider_platform', 'sha256',
+        names = ('mod_package', 'mod_wasm', 'mod_store', 'wasm_lib', 'wasm_key', 'wasm_kit', 'mod_page', 'mod_feats_text', 'mod_menu', 'mod_native_ui', 'mod_provider', 'mod_provider_platform', 'sha256',
                  'mod_settings', 'platform/common', 'platform/win32' if WIN else 'platform/linux')
         env = dict(os.environ, PATH=str(Path(CC).parent) + os.pathsep + os.environ['PATH'])
         wasm2c = os.environ.get('XCX_WASM2C') or build_wasm2c.build(Path(CC).with_name('clang++' + build_wasm2c.EXE), cls.root / ('wasm2c' + build_wasm2c.EXE))
@@ -72,12 +76,23 @@ class ModWasm(unittest.TestCase):
             to_wasm(source or HERE / 'bad.c', wasm, env, *defines)
             build_mod.build(wasm, cls.root / 'mods-built', CC, wasm2c, os.environ.get('XCX_SYSROOT'))
             return wasm
+
+        def shipped(mod):
+            wasm = ROOT / 'tools' / 'data' / 'builtin-mods' / mod / 'main.wasm'
+            build_mod.build(wasm, cls.root / 'mods-built', CC, wasm2c, os.environ.get('XCX_SYSROOT'))
+            return wasm
         with ThreadPoolExecutor(4) as pool:
             host = pool.submit(subprocess.run, [CC, '-O2', '-std=gnu11', '-Wall', '-Wextra', '-Wno-sign-compare', '-Wno-missing-field-initializers', '-I', R, '-I', lua,
                                                 HERE / 'check.c', *(R / f'{n}.c' for n in names), *core, ROOT / 'tests' / 'online_addon_stub.c', '-o', cls.exe,
                                                 *(['-static', '-lbcrypt', '-lwinmm'] if WIN else ['-lm', '-lpthread', '-ldl'])], check=True, env=env)
-            made = {'calls': pool.submit(built, 'calls', (), HERE / 'calls.c'),
+            made = {'kill-chain': pool.submit(shipped, 'kill-chain'),
+                    'calls': pool.submit(built, 'calls', (), HERE / 'calls.c'),
                     'early': pool.submit(built, 'early', (), HERE / 'early.c'),
+                    'show': pool.submit(built, 'show', (), HERE / 'show.c'),
+                    'show-stops': pool.submit(built, 'show-stops', ('-DSTOPS',), HERE / 'show.c'),
+                    'counter': pool.submit(built, 'counter', (), ROOT / 'examples' / 'mods' / 'draw-counter' / 'main.c'),
+                    'zone-tally': pool.submit(built, 'zone-tally', (), ROOT / 'examples' / 'mods' / 'zone-tally' / 'main.c'),
+                    'same-kind': pool.submit(built, 'same-kind', (), ROOT / 'examples' / 'mods' / 'same-kind' / 'main.c'),
                     'tally': pool.submit(built, 'tally', (), ROOT / 'examples' / 'mods' / 'tally-c' / 'main.c')}
             made |= {f'bad{k}': pool.submit(built, f'bad{k}', (f'-DBAD={k}',)) for k in range(7)}
             host.result()
@@ -124,6 +139,132 @@ class ModWasm(unittest.TestCase):
         print('\n' + '\n'.join(x for x in out.splitlines() if x.startswith(('did', 'time'))))
         self.assertEqual(re.findall('calls-c log settings: (.*)', out), ['power is 2'])   # once, when the page's value changed
 
+    def test_on_and_off_in_play(self):
+        self.three()
+        out = self.run_mods(1000, SWITCHES='60')
+        self.assertNotIn(' error ', out)
+        self.assertNotIn('switches: some', out)
+        self.assertNotIn('switches: heard', out)
+        self.assertRegex(out, 'switches: all on 60 times, all off 60 times')
+
+    def test_a_library_made_after_the_start(self):
+        self.three()
+        sha = hashlib.sha256(self.wasm['calls'].read_bytes()).hexdigest()
+        note = str(next((self.root / 'mods-built').glob(sha + '-*.json')))
+        out = self.run_mods(0, LATE=note)
+        self.assertEqual(re.findall('^late: (.*)', out, re.M), ['calls-c held back', 'being made: 1 wait', 'made: 0 wait'])
+        self.assertNotIn(' error ', out)
+        self.assertEqual(set(self.did), {'calls-c', 'calls-l', 'tally-c'})
+        out = self.run_mods(0, LATE=note, LATE_FAILS='1')
+        self.assertIn("late: can't be made: 0 wait", out)
+        self.assertRegex(out, 'calls-c.*the reason')
+        self.assertEqual(set(self.did), {'calls-l', 'tally-c'})
+
+    def test_what_a_script_shows(self):
+        self.add('show', 'show')
+        self.add('show-stops', 'show-stops')
+        out = self.run_mods(3000)
+        shown = {tuple(x.split()[1:3]): [int(n) for n in x.split()[3:]] for x in out.splitlines() if x.startswith('shown')}
+        size, heard, again = shown['show', '0']
+        self.assertEqual((size, again), (4, 0))   # the same bytes are not given twice
+        self.assertGreater(heard, 100)
+        self.assertEqual([shown[m, '1'][0] for m in ('show', 'show-stops') if (m, '1') in shown], [0, 0])   # turned off: nothing is left
+        size, count = shown['show-stops', '0'][:2]   # stopped, and it comes back at a save load, counting from none
+        self.assertTrue(size == 4 and 0 < count <= 100, count)
+        self.assertRegex(out, 'show-stops.*stopped')
+        state = struct.pack('<I', heard)
+        api = self.library('show')
+        self.assertEqual((api.start_side(L.DRAWS, 1000000), *self.draw(api, state)[:2]), (0, 0, 1))
+        self.assertEqual([s.v[2] for s in self.draw(api, state)[2]], [heard])
+        self.assertEqual(self.draw(api, b'')[:2], (0, 0))
+
+    def library(self, name):
+        note = json.loads(next((self.root / 'mods-built').glob(hashlib.sha256(self.wasm[name].read_bytes()).hexdigest() + '-*.json')).read_text())
+        lib = ctypes.CDLL(str(self.root / 'mods-built' / note['library']))
+        lib.wasm_mod_api.restype = ctypes.POINTER(L.Api)
+        return lib.wasm_mod_api().contents
+
+    @staticmethod
+    def draw(api, state=b'', target=0, ms=1, **values):
+        names, n = b''.join(k.encode().ljust(48, b'\0') for k in values), len(values)
+        feed = L.Feed(n, 0, target, names, (L.U * max(n, 1))(*values.values()), None, None)
+        stay, box, shapes = ctypes.c_int(), ctypes.POINTER(L.Box)(), ctypes.POINTER(L.Shape)()
+        code = api.draw(ms, feed, state, len(state), 10000, stay)
+        return code, stay.value, [shapes[i] for i in range(api.shapes(box, shapes))]
+
+    def test_the_example_that_draws(self):
+        api = self.library('counter')
+        self.assertEqual((api.start_side(L.DRAWS, 1000000), self.draw(api, defeated=0)), (0, (0, 0, [])))
+        code, stay, shapes = self.draw(api, defeated=12345)
+        self.assertEqual((code, stay, [bytes(s.text[:s.len]) for s in shapes]), (0, 1, [b'', b'{label}', b'12345']))
+        self.assertLess(api.steps_of(L.DRAWS), 1000)
+
+    def test_the_example_that_keeps_and_shares(self):
+        """Its script counts by zone in the store and shares what the box shows; with a load every now and then, and beside another mod."""
+        self.add('zone-tally', 'zone-tally')
+        self.add('calls-c', 'calls')
+        out = self.run_mods(20000, SWITCHES='3')
+        self.assertNotIn(' error ', out)
+        held = {k: int(v) for who, k, v in re.findall(r'^held: (\S+) store/(\S+) (\d+)$', out, re.M) if who == 'zone-tally'}
+        everything = held.pop('all')
+        self.assertAlmostEqual(everything, 0.8 * 20600, delta=300)   # every defeat: 8 of 10 events, of 20,000 and the 3 x 200 between the switches
+        self.assertLess(sum(held.values()), everything)   # after a load the zone comes with an event of its own
+        self.assertEqual(set(held), {f'zone/{1500 + k}' for k in range(7)})
+        self.assertGreater(min(held.values()), 100)
+        self.assertRegex(out, rf'tally: 0 8 \d+ {everything}\b')   # what its script shared last
+        self.assertRegex(out, r'tally: 1 0 0 0')   # its script is gone, and what it shared
+        api, size, asked = self.library('zone-tally'), 8, []
+
+        def keep(mod, ask, got):
+            k = ask.contents
+            asked.append((mod, k.what, k.side, ctypes.string_at(k.name, k.len), k.n))
+            ctypes.memmove(k.to, struct.pack('<II', 12, 345), size)
+            got[0] = size
+        keep = L.KEEP(keep)
+        api.keep_host(L.DRAWS, keep, 5)
+        self.assertEqual(api.start_side(L.DRAWS, 1000000), 0)
+        code, stay, shapes = self.draw(api)
+        self.assertEqual((code, stay, [bytes(s.text[:s.len]) for s in shapes]), (0, 1, [b'', b'Beaten here', b'12', b'In all', b'345']))
+        self.assertEqual(asked, [(5, L.SHARED, L.DRAWS, b'tally', 8)])
+        size = 0
+        self.assertEqual(self.draw(api)[:2], (0, 0))
+
+    def test_the_example_with_a_target(self):
+        api = self.library('same-kind')
+        self.assertEqual((api.start_side(L.DRAWS, 1000000), self.draw(api, row=1, family=600)), (0, (0, 0, [])))
+        PANEL, QUAD, TEXT = range(3)
+        for target, family, lit in ((0, 600, False), (601, 600, False), (600, 600, True), (0, 0, False)):
+            code, stay, shapes = self.draw(api, target=target, row=37, family=family)
+            self.assertEqual((code, stay, [s.what for s in shapes]), (0, 1, [PANEL] + [QUAD] * lit + [TEXT, TEXT]))
+            self.assertEqual((bytes(shapes[-1].text[:2]), shapes[-1].style), (b'37', 2 | 4 | 8))
+        self.assertLess(api.steps_of(L.DRAWS), 1000)
+
+    def test_kill_chain(self):
+        """Our own mod as it ships: its counter from 5 in a row, lit by its family, each level said for 4 s, the break for 0.75 s."""
+        api, (PANEL, QUAD, TEXT, BAR) = self.library('kill-chain'), range(4)
+        self.assertEqual(api.start_side(L.DRAWS, 1000000), 0)
+        ms, last = 10000, 0
+        for chain, bonus, top in ((0, 0, 0), (1, 0, 0), (4, 0, 0), (5, 5, 0), (9, 5, 0), (10, 10, 0), (20, 15, 0), (34, 15, 0), (35, 20, 1), (1000, 20, 1)):
+            for target in (610, 600, 0):
+                code, stay, shapes = self.draw(api, target=target, ms=ms, chain=chain, kind=610, breaks=0, broke=0)
+                texts = [bytes(s.text[:s.len]) for s in shapes if s.what == TEXT]
+                if not bonus:
+                    self.assertEqual((code, stay, shapes), (0, 0, []))
+                    continue
+                self.assertEqual((code, stay), (0, 1), chain)
+                self.assertEqual([s.what for s in shapes[:2]], [PANEL, QUAD if target == 610 else TEXT], (chain, target))
+                said = [b'{level-up} +%d%%' % bonus] * 2 if bonus != last else []   # a shadow and the words
+                self.assertEqual(texts, [b'{counter}'] + [b'%d' % chain] * (1 + top) + said, chain)
+                self.assertEqual([s.what for s in shapes].count(BAR), 1)
+                last, ms = bonus, ms + 5000
+        gone = {'target': 600, 'chain': 1, 'kind': 600, 'breaks': 1, 'broke': 1000}
+        for past, seen in ((0, True), (100, True), (749, True), (750, False), (900, False)):
+            code, stay, shapes = self.draw(api, ms=ms + past, **gone)
+            self.assertEqual((code, stay, bool(shapes)), (0, int(seen), seen), past)
+            self.assertEqual(any(bytes(s.text[:s.len]) == b'1000' for s in shapes), seen, past)
+        self.assertEqual(self.draw(api, ms=ms + 1000, **{**gone, 'breaks': 2, 'broke': 7})[:2], (0, 1))
+        self.assertEqual(self.draw(api, ms=ms + 1100, chain=0, kind=0, breaks=0, broke=0), (0, 0, []))   # another save
+
     def test_the_list_of_calls(self):
         listed = json.loads((ROOT / 'tools' / 'data' / 'mod_calls.json').read_text(encoding='utf-8'))
         events = set(re.findall(r'^\s*\[MOD_EV_\w+\] = "([\w.]+)"', (ROOT / 'runtime' / 'mod_events.c').read_text(encoding='utf-8'), re.M))
@@ -133,9 +274,9 @@ class ModWasm(unittest.TestCase):
         self.assertEqual({n.strip().lower().replace('wasm_field_', 'event_'): i for i, n in enumerate(enum.split(','))}, fields)
         # every call of Lua's api=2 host is there for WebAssembly too, but for these
         lua = set(re.findall(r'"host\.([\w.]+)"', (ROOT / 'runtime' / 'mod_runtime.c').read_text(encoding='utf-8')))
-        alone = {'started', 'answer.set', 'api', 'id', 'limits', 'settings.register', 'settings.get', 'provider.status', 'provider.submit', 'ui.status', 'ui.enable', 'menu.register',
+        alone = {'started', 'answer.set', 'feats.add', 'feats.raise', 'feats.register', 'api', 'id', 'limits', 'settings.register', 'settings.get', 'provider.status', 'provider.submit', 'ui.status', 'ui.enable', 'menu.register',
                  'native_ui.report', 'native_ui.details_status', 'native_ui.toast', 'online.register_addon'}
-        self.assertEqual({x.replace('.', '_') for x in lua - alone}, {c['name'] for c in listed['calls']} - {'limit', 'setting', 'event_get'})
+        self.assertEqual({x.replace('.', '_') for x in lua - alone}, {c['name'] for c in listed['calls'] if not c['say'].startswith(('draw', 'screen:'))} - {'show', 'limit', 'setting', 'event_get', 'store_get', 'store_set', 'share', 'shared'})
 
     def test_author_mode(self):
         self.three()
@@ -172,7 +313,7 @@ class ModWasm(unittest.TestCase):
                 self.assertEqual(out.count('before the game has started'), 1 if early else 0)
                 self.assertEqual(out.count('asks for "no such", which its mod.json does not have'), 1)
                 self.assertNotIn('nor this', out)   # said once a mod
-                self.assertTrue(self.did['early'].startswith('1 calls' if early else '8 calls'), self.did)
+                self.assertTrue(self.did['early'].startswith('1 calls' if early else '10 calls'), self.did)
 
     def test_lua_mods_share_among_themselves(self):
         """What two Lua mods that ask for too much get is the same with WebAssembly mods beside them."""
@@ -225,7 +366,7 @@ class ModWasm(unittest.TestCase):
         self.add('refused', 'bad4')   # left out as a data mod: hears nothing
         out = self.run_mods(2000)
         for text in ('no-requires: a .wasm script needs "requires"', 'word-only: a .wasm script needs "requires"', 'old-api: a .wasm script is api 2', "twin-b error load: its script is the same file as twin-a's",
-                     'unbuilt error load: the game had not made it ready for this PC yet', 'calls-c ready'):
+                     'unbuilt error load: the game has not made it ready for this PC yet', 'calls-c ready'):
             self.assertIn(text, out)
         self.assertNotIn('refused', self.did)
         self.assertNotIn('refused error', out)   # it would divide by zero at the fifth
@@ -239,7 +380,7 @@ class ModWasm(unittest.TestCase):
         was = note.read_text()
         self.addCleanup(note.write_text, was)
         self.add('bad0', 'bad0')
-        for change, why in (({'sha256': '0' * 64}, 'not the one that was built'), ({'builder': '0' * 64}, 'had not made it ready'),
+        for change, why in (({'sha256': '0' * 64}, 'not the one that was built'), ({'builder': '0' * 64}, 'has not made it ready'),
                             ({'library': '../' + 'a' * 61 + Path(note.stem).suffix}, 'note of its build is damaged')):
             with self.subTest(change=change):
                 note.write_text(was)
@@ -252,7 +393,7 @@ class ModWasm(unittest.TestCase):
                            ('another key', signed(note, b'k' * 32)), ('of another module', other.read_text()), ('more behind it', was + ' '), ('empty', '')):
             with self.subTest(name):
                 note.write_text(text)
-                self.assertRegex(self.run_mods(100), 'bad0 error load: .*had not made it ready')
+                self.assertRegex(self.run_mods(100), 'bad0 error load: .*has not made it ready')
                 self.assertNotIn('bad0', self.did)
         note.write_text(was)
         self.assertNotIn('bad0 error load', self.run_mods(100))   # and as it was, it loads

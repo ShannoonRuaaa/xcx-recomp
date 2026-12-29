@@ -1,1 +1,154 @@
-{ "id": "classic.enemy-index", "version": "1", "features": ["enemy-index-stages"], "all_or_nothing": true }
+{
+  "id": "classic.enemy-index",
+  "version": "1.0.0",
+  "features": [
+    "enemy-index-stages"
+  ],
+  "options": {
+    "enemy-index-stages": {
+      "enemies": "@setting:enemies",
+      "tyrants": "@setting:tyrants"
+    }
+  },
+  "all_or_nothing": true,
+  "scope": "all",
+  "coop": "local",
+  "applies": "live",
+  "card": {
+    "author": "TechnoOerba",
+    "tagline": "Enemy entries fill in as you defeat them, like on Wii U.",
+    "points": [
+      "Meet an enemy for the basics; defeats reveal the rest",
+      "First EXP and HP, then the stats, then time, weather and materials",
+      "Set how many defeats that takes, with a choice of its own for Tyrants",
+      "Story bosses are complete after one defeat",
+      "Your past defeats count, so you don't start from zero"
+    ],
+    "category": "classic",
+    "tags": [
+      "wii-u",
+      "bestiary",
+      "enemy-index"
+    ],
+    "hue": 96,
+    "cover": "pictures/cover.jpg",
+    "gallery": [
+      {
+        "file": "pictures/1.jpg",
+        "caption": "An enemy you have met but not defeated",
+        "text": {
+          "zh-Hans": "已遇到但尚未击败的敌人"
+        }
+      },
+      {
+        "file": "pictures/2.jpg",
+        "caption": "The same enemy after three defeats",
+        "text": {
+          "zh-Hans": "同一敌人，击败三次之后"
+        }
+      }
+    ],
+    "text": {
+      "zh-Hans": {
+        "tagline": "像 Wii U 版一样，击败敌人才逐步解锁图鉴。",
+        "points": [
+          "相遇只显示基本信息，其余靠击败解锁",
+          "先是经验与 HP，然后是能力值，最后是时间、天气和素材",
+          "可设置所需的击败次数，超规体有单独的选项",
+          "剧情首领击败一次即全部解锁",
+          "以往的击败次数照常计算，不必从零开始"
+        ]
+      }
+    }
+  },
+  "settings": {
+    "version": 2,
+    "id": "options",
+    "title": "Classic: Enemy Index",
+    "fields": [
+      {
+        "id": "enemies",
+        "type": "enum",
+        "default": "one-two-three",
+        "label": "Defeats for normal enemies",
+        "description": "How many defeats fill in a normal enemy's entry. Change it whenever you like: entries always go by the defeats you have.",
+        "aliases": [
+          "enemy",
+          "kills",
+          "defeats",
+          "bestiary",
+          "enemy index"
+        ],
+        "options": [
+          {
+            "id": "one",
+            "label": "1",
+            "description": "The whole entry after one defeat."
+          },
+          {
+            "id": "one-two-three",
+            "label": "1 / 2 / 3",
+            "description": "EXP and max HP after one defeat, the other stats and resistances after two, time, weather and materials after three."
+          },
+          {
+            "id": "one-three-ten",
+            "label": "1 / 3 / 10",
+            "description": "EXP and max HP after one defeat, the other stats and resistances after three, time, weather and materials after ten."
+          }
+        ]
+      },
+      {
+        "id": "tyrants",
+        "type": "enum",
+        "default": "one",
+        "label": "Defeats for Tyrants",
+        "description": "How many defeats fill in a Tyrant's entry. Story bosses and special enemies from missions always take one.",
+        "aliases": [
+          "tyrant",
+          "kills",
+          "defeats",
+          "bestiary",
+          "enemy index"
+        ],
+        "options": [
+          {
+            "id": "one",
+            "label": "1",
+            "description": "The whole entry after one defeat."
+          },
+          {
+            "id": "one-two-three",
+            "label": "1 / 2 / 3",
+            "description": "EXP and max HP after one defeat, the other stats and resistances after two, time, weather and materials after three."
+          },
+          {
+            "id": "one-three-ten",
+            "label": "1 / 3 / 10",
+            "description": "EXP and max HP after one defeat, the other stats and resistances after three, time, weather and materials after ten."
+          }
+        ]
+      }
+    ],
+    "text": {
+      "zh-Hans": {
+        "title": "经典：敌人图鉴",
+        "enemies": "普通敌人的击败次数",
+        "enemies.desc": "填满普通敌人条目所需的击败次数。随时可以更改：条目始终按你已有的击败次数显示。",
+        "tyrants": "超规体的击败次数",
+        "tyrants.desc": "填满超规体条目所需的击败次数。剧情首领和只在任务中出现的特殊敌人始终只需一次。",
+        "enemies.one": "1",
+        "enemies.one.desc": "击败一次即显示整个条目。",
+        "enemies.one-two-three": "1 / 2 / 3",
+        "enemies.one-two-three.desc": "击败一次显示经验值和最大HP，两次显示其他能力值和抗性，三次显示时间、天气和素材。",
+        "enemies.one-three-ten": "1 / 3 / 10",
+        "enemies.one-three-ten.desc": "击败一次显示经验值和最大HP，三次显示其他能力值和抗性，十次显示时间、天气和素材。",
+        "tyrants.one": "1",
+        "tyrants.one.desc": "击败一次即显示整个条目。",
+        "tyrants.one-two-three": "1 / 2 / 3",
+        "tyrants.one-two-three.desc": "击败一次显示经验值和最大HP，两次显示其他能力值和抗性，三次显示时间、天气和素材。",
+        "tyrants.one-three-ten": "1 / 3 / 10",
+        "tyrants.one-three-ten.desc": "击败一次显示经验值和最大HP，三次显示其他能力值和抗性，十次显示时间、天气和素材。"
+      }
+    }
+  }
+}

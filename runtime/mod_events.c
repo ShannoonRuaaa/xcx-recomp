@@ -14,6 +14,7 @@
 // "toast" also puts a card up for each defeat; "item:<type>:<id>" also gives one of that item at the first defeat.
 #include "mod_events.h"
 #include "dev_warp.h"
+#include "feats.h"
 #include "game_field.h"
 #include "host.h"
 #include "mod_state.h"
@@ -35,6 +36,7 @@ static const char *const names[MOD_EV_KINDS] = {
     [MOD_EV_PARTY_WIPED] = "party.wiped",
     [MOD_EV_ZONE_MOVED] = "zone.moved",
     [MOD_EV_CITY_ENTERED] = "city.entered",
+    [MOD_EV_CHEST_DROPPED] = "chest.dropped",
 };
 static struct { ModEventFn fn; void *user; } listeners[MOD_EV_KINDS][MOD_EV_LISTENERS];
 static atomic_int nlisteners[MOD_EV_KINDS];
@@ -44,8 +46,9 @@ static PlatMutex listen_lock = PLAT_MUTEX_INIT;
 const char *mod_event_name(uint32_t kind) { return kind && kind < MOD_EV_KINDS ? names[kind] : NULL; }
 
 const char *mod_event_field(uint32_t kind, int i) {
-    static const char *const defeated[] = {"row", "family", "kind", NULL}, *const zone[] = {"zone", "from", NULL};
-    const char *const *f = kind == MOD_EV_ENEMY_DEFEATED ? defeated
+    static const char *const defeated[] = {"row", "family", "kind", "own", NULL}, *const zone[] = {"zone", "from", NULL},
+                             *const chest[] = {"row", "rank", NULL};
+    const char *const *f = kind == MOD_EV_ENEMY_DEFEATED ? defeated : kind == MOD_EV_CHEST_DROPPED ? chest
                          : kind == MOD_EV_ZONE_ENTERED || kind == MOD_EV_ZONE_MOVED || kind == MOD_EV_CITY_ENTERED ? zone : NULL;
     for (int k = 0; f && k <= i; k++)
         if (!f[k]) return NULL;
@@ -250,11 +253,11 @@ static void toasts_drop(void) {
     plat_mutex_unlock(&tlock);
 }
 
-// Every present. A card waits while the field's HUD is away or the game shows a notice of its own in that corner.
+// Every present. A card waits while the field's HUD is away, or the game's own notice or a feat's card is in that corner.
 static void toast_tick(uint64_t now) {
     if (atomic_load(&up) && now < atomic_load(&up_ms) + MOD_TOAST_MS) return;
     atomic_store(&up, 0);
-    if (field_hud_away() || field_notice_up()) return;
+    if (field_hud_away() || field_notice_up() || feats_notice(NULL, NULL, NULL) >= 0) return;
     plat_mutex_lock(&tlock);
     if (tfrom != tend) {
         snprintf(up_text, sizeof up_text, "%s", toasts[tfrom % TOASTS]);
@@ -363,7 +366,7 @@ static uint32_t test_type, test_id;
 
 static void test_listener(const ModEvent *e, void *user) {
     (void)user;
-    rt_log("mod events: test: #%u %s %u %u %u", e->seq, mod_event_name(e->kind), e->a[0], e->a[1], e->a[2]);
+    rt_log("mod events: test: #%u %s %u %u %u %u", e->seq, mod_event_name(e->kind), e->a[0], e->a[1], e->a[2], e->a[3]);
     if (e->kind != MOD_EV_ENEMY_DEFEATED || test_mode < 2) return;
     char t[64];
     snprintf(t, sizeof t, "Mod events test: enemy row %u defeated", e->a[0]);
@@ -390,20 +393,27 @@ static void test_start(void) {
 }
 
 // ---- Every present
+static atomic_uint loads_fired = ~0u, loads_heard = ~0u;   // the loads of the last save.loaded: about to be fired, and fired
+int mod_events_loaded(uint32_t *loads) {
+    while ((*loads = atomic_load(&loads_fired)) != atomic_load(&loads_heard)) plat_sleep_ms(1);   // its listeners have it in a moment
+    return *loads != ~0u && rt_world_loaded() && *loads == mod_state_save_loads();
+}
+
 void mod_events_update(void) {
     static int started;
-    static uint32_t loads_seen = ~0u, zone_now;
+    static uint32_t zone_now;
     if (!started) {
         started = 1;
         if (TEST_HOOKS_ON()) test_start();
     }
     if (!rt_world_loaded() || !mod_state_current()) return;
     const uint32_t loads = mod_state_save_loads();
-    if (loads != loads_seen) {
-        loads_seen = loads;
+    if (loads != atomic_load(&loads_fired)) {
+        atomic_store(&loads_fired, loads);
         zone_now = 0;
         toasts_drop();   // the last save's cards
         mod_event_fire(MOD_EV_SAVE_LOADED, &loads, 1);
+        atomic_store(&loads_heard, loads);
     }
     if (atomic_load_explicit(&nlisteners[MOD_EV_ZONE_ENTERED], memory_order_relaxed)) {
         const uint32_t z = dev_warp_zone();

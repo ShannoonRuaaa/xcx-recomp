@@ -87,12 +87,16 @@ static struct { uint64_t ctl; int answer; } answers[32];
 static int questions;
 static uint64_t watched, watched_at[16];   // the ticks at which the controller watched was asked about
 static int watched_n;
+static uint64_t interrupted;               // while this controller is asked about, the game's thread does interrupt()
+static void (*interrupt)(void);
 int player_model_is_players(uint64_t ctl) {
     questions++;
     if (ctl == watched && watched_n < 16) watched_at[watched_n++] = ticks;
+    int a = PLAYER_MODEL_NO;
     for (int i = 0; i < 32; i++)
-        if (answers[i].ctl == ctl) return answers[i].answer;
-    return PLAYER_MODEL_NO;
+        if (answers[i].ctl == ctl) a = answers[i].answer;
+    if (interrupted && ctl == interrupted) interrupted = 0, interrupt();
+    return a;
 }
 static void answer(uint64_t ctl, int a) {
     for (int i = 0; i < 32; i++)
@@ -392,7 +396,7 @@ static int unchanged(uint8_t *skin, uint64_t el) {
     ibind(skin, el, m);
     return !memcmp(m, (const void *)(uintptr_t)(el + 0x38), sizeof m);
 }
-// diag(s) with translation t, within a tenth of a millimetre
+// diag(s) with translation t, within a tenth of a millimeter
 static int is_scale_shift(const float m[16], double s, double tx, double ty, double tz) {
     double want[16] = {s, 0, 0, 0, 0, s, 0, 0, 0, 0, s, 0, tx, ty, tz, 1};
     for (int i = 0; i < 16; i++) if (fabs(m[i] - want[i]) > 1e-4) return 0;
@@ -594,7 +598,7 @@ typedef struct { uint8_t *ctl, *part, *units; } Ctl;
 // The runtime remembers controllers the game may have freed and reads them through mem_alias_read, so they come from a pool
 // that stays: a freed one only loses its flags.
 static Ctl make_ctl(uint32_t flags) {
-    static _Alignas(16) uint8_t pool[128][0x300];
+    static _Alignas(16) uint8_t pool[512][0x300];
     static unsigned used;
     if (used == sizeof pool / sizeof *pool) {
         printf("fatal the controller pool is too small\n");
@@ -610,7 +614,14 @@ static void hold(Ctl *c, int j, uint8_t *skin) {
     put64(c->units + 0x3e8 * j + 0x3e0, A(skin));
 }
 static void loop(Ctl *c) { avatar_hair_field_ctl(A(c->ctl)); }
-static void free_ctl(Ctl *c) { memset(c->ctl, 0, 0x300), free(c->part), free(c->units); }
+// The game frees a model: its flags no longer say avatar. The hooks may still look at the address, which mem_alias_read answers
+// for an unmapped page too, so the memory itself stays (reachable from freed).
+static Ctl freed[512];
+static void free_ctl(Ctl *c) {
+    static size_t n;
+    put32(c->ctl + 0x2bc, 0);
+    if (n < sizeof freed / sizeof *freed) freed[n++] = *c;
+}
 // A skin of gender g's hair at the given place (so skins can sit side by side), with its own bone table.
 static uint8_t *place_skin(uint8_t *at, int g, uint8_t **table) {
     uint8_t *tmp = make_skin(g, 0, table);
@@ -619,7 +630,7 @@ static uint8_t *place_skin(uint8_t *at, int g, uint8_t **table) {
     return at;
 }
 
-// Makes a hair's bone table another file's: the tail bone's bind is cm centimetres further back.
+// Makes a hair's bone table another file's: the tail bone's bind is cm centimeters further back.
 static void other_file(uint8_t *tbl, int cm) {
     float z = 0.1f - 0.01f * (float)cm;
     memcpy(tbl + 0xb8 * 3 + 0x38 + 4 * 14, &z, 4);
@@ -1397,6 +1408,283 @@ static void check_test_cursor(void) {
     put16(it + CREATOR_ITEM_KIND, CREATOR_KIND_STYLE);
 }
 
+// ---- every other avatar
+// Known by the file names of its parts (+0x20), the player's record in a hairstyle of its own gender.
+static void part_file(Ctl *c, int j, const char *file) { snprintf((char *)c->part + 0x180 * j + 0x20, 0x40, "/chr/fc/%s.wimdo", file); }
+static Ctl make_avatar(const char *head, const char *hair, uint8_t *skin) {
+    Ctl c = make_ctl(0xc);   // a female partner's flags read 0xc too
+    part_file(&c, 0, "pc000001"), part_file(&c, 5, head), part_file(&c, 6, hair);
+    hold(&c, 6, skin);
+    return c;
+}
+static void presents(int t) {
+    for (int i = 0; i < t; i += 10) ticks += 10, avatar_hair_present();
+}
+static void check_others(void) {
+    if (NO_FIELD) return;
+    double hm = head_y[0], hw = head_y[1];
+    float m[16];
+    answers_reset();
+    record(58, 100);
+    Ctl me = make_ctl(0xc);
+    loop(&me);
+    presents(9000);   // whatever the checks before listed is let go
+    CHECK(!avatar_hair_binds(), "nobody in a borrowed hairstyle: the bind site's gate is on");
+    uint8_t *blk = calloc(1, 0x8000), *t1, *t2, *t2b, *t3, *t4;
+    uint8_t *f1 = place_skin(blk, 1, &t1), *f2 = place_skin(blk + 0x300, 1, &t2);
+    uint8_t *m1 = place_skin(blk + 0x600, 0, &t3), *late = place_skin(blk + 0x900, 1, &t4);
+
+    // nothing to fit: own-gender hairstyles, a story character's head or hair, no head, another model
+    Ctl plain[] = {make_avatar("fc111002", "fc122101", m1), make_avatar("fc211001", "fc612102", f1), make_avatar("fc181002", "fc212102", f1),
+                   make_avatar("fc111002", "fc282102", f1), make_avatar("fc122101", "fc212102", f1), make_avatar("fc111002", "fc212102", f1)};
+    put32(plain[5].ctl + 0x2bc, 0x4);
+    for (int i = 0; i < 6; i++) loop(&plain[i]);
+    int asked = questions;
+    presents(60);
+    CHECK(!avatar_hair_binds(), "avatars in their own gender's hairstyles: the bind site's gate is on");
+    CHECK(questions == asked, "the present asked about a model (%d questions)", questions - asked);
+
+    // a man in a women's cut, with the player in their own hair: the creator's fit, at the next present
+    Ctl man = make_avatar("fc111002", "fc212102", f1);
+    loop(&man);
+    avatar_hair_present();
+    CHECK(avatar_hair_binds(), "a partner in a borrowed hairstyle: the gate is off");
+    ibind(f1, elem(t1, 1), m);
+    CHECK(is_scale_shift(m, 1, 0, -(hm + 0.15), -0.08), "a partner's front bone: %f %f %f", m[12], m[13], m[14]);
+    ibind(f1, elem(t1, 0), m);
+    CHECK(is_scale_shift(m, 1.06, 0, -1.06 * hm, -0.028), "a partner's cap bone: %f %f %f %f", m[0], m[12], m[13], m[14]);
+    CHECK(unchanged(f2, elem(t2, 1)) && unchanged(m1, elem(t3, 1)), "a hair of no listed avatar was fitted");
+    // a woman in a men's cut, then in one with a fit of its own (fc122003, row 26: x1.07 and a tilt)
+    Ctl woman = make_avatar("fc211001", "fc122101", m1);
+    loop(&woman);
+    avatar_hair_present();
+    ibind(m1, elem(t3, 1), m);
+    CHECK(is_scale_shift(m, 1, 0, -(hw + 0.10), -0.08), "a woman's front bone in a men's cut: %f %f %f", m[12], m[13], m[14]);
+    part_file(&woman, 6, "fc122003");
+    presents(30);
+    ibind(m1, elem(t3, 1), m);
+    CHECK(fabs(m[0] - 1.07) < 1e-4 && fabs(m[5] - 1.07 * cos(4 * 3.14159265 / 180)) < 1e-4, "the fit of fc122003: scale %f, %f", m[0], m[5]);
+    CHECK(!unchanged(f1, elem(t1, 1)), "the man's hair lost its fit when the woman came");
+
+    // two avatars that share the file's bone table, each with a skin of its own: both fitted
+    uint8_t *twin = place_skin(blk + 0xc00, 1, &t2b);
+    put64(twin + 0x130, A(t1));
+    Ctl man2 = make_avatar("fc131002", "fc212102", twin);
+    loop(&man2);
+    avatar_hair_present();
+    for (int i = 0; i < 4; i++)
+        CHECK(!unchanged(f1, elem(t1, i)) && !unchanged(twin, elem(t1, i)), "two avatars in the same hairstyle: bone %d not fitted", i);
+
+    // the hair comes into its part later, on the asking schedule
+    Ctl slow = make_avatar("fc111002", "fc212102", late);
+    put64(slow.part + 0xb0 + 0x180 * 6, 0);
+    loop(&slow);
+    presents(100);
+    CHECK(unchanged(late, elem(t4, 1)), "a hair in no part was fitted");
+    hold(&slow, 6, late);
+    presents(400);
+    CHECK(!unchanged(late, elem(t4, 1)), "a hair put in its part late was not fitted");
+
+    // another file loaded at the same table, before the next read: not fitted, then fitted as itself
+    other_file(t4, 5);
+    CHECK(unchanged(late, elem(t4, 3)), "another model's bone at a kept table was fitted");
+    presents(30);
+    CHECK(!unchanged(late, elem(t4, 3)), "the new file's bone was not fitted after the next read");
+
+    // the player in a borrowed hairstyle too: both fitted, and a companion in her own is not
+    uint8_t *t5, *t6, *mine = place_skin(blk + 0x1200, 1, &t5), *hers = place_skin(blk + 0x1500, 1, &t6);
+    record(58, 232);
+    answer(A(me.ctl), PLAYER_MODEL_YES);
+    hold(&me, 6, mine);
+    Ctl companion = make_avatar("fc211001", "fc212102", hers);
+    loop(&me), loop(&companion);
+    presents(30);
+    CHECK(!unchanged(mine, elem(t5, 1)) && !unchanged(f1, elem(t1, 1)), "the player and a partner both in borrowed hairstyles: one is not fitted");
+    CHECK(unchanged(hers, elem(t6, 1)), "a woman in a women's cut was fitted");
+    record(58, 100);
+    loop(&me);
+    presents(30);
+    CHECK(unchanged(mine, elem(t5, 1)) && !unchanged(f1, elem(t1, 1)), "the player back in their own hairstyle: the partner's fit went with it");
+
+    // the creator up: the field's fit rests
+    creator_ui_seen(A(ui));
+    CHECK(unchanged(f1, elem(t1, 1)), "the field's fit ran with the creator up");
+    ticks += CREATOR_UI_LIVE_TICKS + 1;
+    CHECK(!unchanged(f1, elem(t1, 1)), "the field's fit did not come back after the creator");
+
+    // the partners leave: freed controllers, one whose pages are gone, and the gate closes
+    put32(man.ctl + 0x2bc, 0x4), put32(woman.ctl + 0x2bc, 0), put32(slow.ctl + 0x2bc, 0x4);
+    presents(30);
+    CHECK(unchanged(f1, elem(t1, 1)) && !unchanged(twin, elem(t1, 1)), "a partner that left is still fitted, or one that stayed is not");
+    gone = A(man2.ctl);
+    presents(30);
+    gone = 0;
+    CHECK(!avatar_hair_binds(), "every partner left: the gate is still on");
+    // one comes back, more avatars than places around it: its place stays
+    put32(man.ctl + 0x2bc, 0xc);
+    loop(&man);
+    avatar_hair_present();
+    Ctl crowd[80];
+    for (int i = 0; i < 80; i++) crowd[i] = make_avatar("fc111002", "fc122101", m1), loop(&crowd[i]);
+    presents(60);
+    CHECK(!unchanged(f1, elem(t1, 1)), "a partner that came back lost its fit in a crowd");
+    put32(man.ctl + 0x2bc, 0x4);
+    presents(9000);
+    CHECK(!avatar_hair_binds(), "the gate is still on at the end");
+    for (int i = 0; i < 80; i++) free_ctl(&crowd[i]);
+    for (int i = 0; i < 6; i++) free_ctl(&plain[i]);
+    Ctl all[] = {me, man, woman, man2, slow, companion};
+    for (size_t i = 0; i < sizeof all / sizeof *all; i++) free_ctl(&all[i]);
+    free(blk), free(t1), free(t2), free(t2b), free(t3), free(t4), free(t5), free(t6);
+}
+
+// The player's own values are the player's alone: another avatar in the same hairstyle gets the fit without them, whether the
+// two hairs share a bone table or not, and one in a hairstyle that needs no fit keeps the game's bind.
+static void check_others_values(void) {
+    if (NO_FIELD) return;
+    answers_reset();
+    double hm = head_y[0], hc = hm + 0.10;
+    float m[16];
+    enum { MINE, HERS, SHARED, UNKNOWN, PLAIN_MINE, PLAIN, SKINS };
+    uint8_t *blk = calloc(1, 0x300 * SKINS), *tbl[SKINS], *skin[SKINS], heads[2][0x200] = {{0}};
+    for (int i = 0; i < SKINS; i++) skin[i] = place_skin(blk + 0x300 * i, i < PLAIN_MINE, &tbl[i]);
+    put64(skin[SHARED] + 0x130, A(tbl[MINE]));
+    model_file(heads[0], 8), model_file(heads[1], 9);
+    Ctl me = make_avatar("fc111002", "fc212102", skin[MINE]), partner = make_avatar("fc111002", "fc212102", skin[HERS]);
+    Ctl shares = make_avatar("fc131002", "fc212102", skin[SHARED]), unknown = make_avatar("fc121002", "fc212102", skin[UNKNOWN]);
+    Ctl plain = make_avatar("fc111002", "fc122101", skin[PLAIN]);
+    hold(&me, 5, heads[0]), hold(&partner, 5, heads[0]), hold(&shares, 5, heads[1]), hold(&unknown, 5, heads[1]), hold(&plain, 5, heads[0]);
+    answer(A(me.ctl), PLAYER_MODEL_YES);
+    answer(A(partner.ctl), PLAYER_MODEL_NO), answer(A(shares.ctl), PLAYER_MODEL_NO), answer(A(plain.ctl), PLAYER_MODEL_NO);
+    answer(A(unknown.ctl), PLAYER_MODEL_UNKNOWN);   // a copy with another face
+    Ctl *all[] = {&me, &partner, &shares, &unknown, &plain};
+
+    // the same borrowed hairstyle on all of them, with values of the player's, asked in either order
+    record(58, 232), values(0, 232, 120, 10, -20, 30, 0);
+    for (int i = 0; i < 5; i++) loop(all[i]);
+    presents(60);
+    static const int order[] = {MINE, HERS, SHARED, UNKNOWN, SHARED, HERS, MINE, UNKNOWN};
+    for (size_t i = 0; i < sizeof order / sizeof *order; i++) {
+        int k = order[i];
+        ibind(skin[k], elem(tbl[k == SHARED ? MINE : k], 1), m);
+        if (k == MINE)
+            CHECK(is_scale_shift(m, 1.2, 0.010, -0.2 * hc - 0.020 - (hm + 0.15), 0.030 - 0.08), "the player beside partners: %f %f %f %f", m[0], m[12], m[13], m[14]);
+        else
+            CHECK(is_scale_shift(m, 1, 0, -(hm + 0.15), -0.08), "partner %d in the player's hairstyle, not the plain fit: %f %f %f %f", k, m[0], m[12], m[13], m[14]);
+    }
+    CHECK(unchanged(skin[PLAIN], elem(tbl[PLAIN], 1)), "a partner in their own gender's hairstyle was changed");
+
+    // the player's hairstyle is of their own gender and has values: a partner in the same one keeps the game's bind, and one in
+    // a borrowed hairstyle the plain fit
+    hold(&me, 6, skin[PLAIN_MINE]), part_file(&me, 6, "fc122101");
+    record(58, 100), values(0, 100, 120, 10, -20, 30, 0);
+    for (int i = 0; i < 5; i++) loop(all[i]);
+    presents(60);
+    ibind(skin[PLAIN_MINE], elem(tbl[PLAIN_MINE], 1), m);
+    CHECK(own_moved(m, 1, 1.2, 0.010, -0.020, 0.030), "the player's own hairstyle beside partners: %f %f %f %f", m[0], m[12], m[13], m[14]);
+    CHECK(unchanged(skin[PLAIN], elem(tbl[PLAIN], 1)), "a partner in the player's own-gender hairstyle took the values");
+    ibind(skin[HERS], elem(tbl[HERS], 1), m);
+    CHECK(is_scale_shift(m, 1, 0, -(hm + 0.15), -0.08), "a partner in a borrowed hairstyle, the player's own has values: %f %f %f %f", m[0], m[12], m[13], m[14]);
+
+    values(0, 0, 100, 0, 0, 0, 0);
+    for (int i = 0; i < 5; i++) free_ctl(all[i]);
+    presents(9000);
+    CHECK(!avatar_hair_binds(), "every avatar gone and no values: the gate is still on");
+    for (int i = 0; i < SKINS; i++) free(tbl[i]);
+    free(blk);
+}
+
+// Other avatars whose model player_model.c does not know at first are kept as copies of the player's: the no that comes later
+// takes the player's values off them, and a copy whose files name another wearer or hairstyle is fitted by those.
+static Ctl *turned;   // the copy that becomes the player's model while it is asked about
+static void turn(void) { answer(A(turned->ctl), PLAYER_MODEL_YES), loop(turned); }
+static void check_others_copies(void) {
+    if (NO_FIELD) return;
+    answers_reset();
+    double hm = head_y[0], hw = head_y[1];
+    float m[16];
+    enum { MINE, TWIN, HERS, PIECE, MENS, MENS_TOO, MENS_PIECE, STORY, OWN_CUT, LATE, SKINS };
+    uint8_t *blk = calloc(1, 0x300 * SKINS), *tbl[SKINS], *skin[SKINS], heads[2][0x200] = {{0}};
+    for (int i = 0; i < SKINS; i++) skin[i] = place_skin(blk + 0x300 * i, i < MENS || i >= OWN_CUT, &tbl[i]);
+    model_file(heads[0], 8), model_file(heads[1], 9), model_file(skin[MENS_TOO], 1), model_file(skin[MENS_PIECE], 2), model_file(skin[OWN_CUT], 3);
+    Ctl me = make_avatar("fc111002", "fc212102", skin[MINE]), twin = make_avatar("fc111002", "fc212102", skin[TWIN]);
+    Ctl woman = make_avatar("fc211001", "fc212102", skin[HERS]);
+    hold(&me, 5, heads[0]), hold(&twin, 5, heads[0]), hold(&woman, 5, heads[1]);
+    part_file(&twin, SPECIAL, "fc613102"), hold(&twin, SPECIAL, skin[PIECE]);   // a later hairstyle's Special piece with it
+    answer(A(me.ctl), PLAYER_MODEL_YES), answer(A(twin.ctl), PLAYER_MODEL_UNKNOWN), answer(A(woman.ctl), PLAYER_MODEL_UNKNOWN);
+    record(58, 232), values(0, 232, 120, 0, 0, 0, 0);
+    loop(&me), loop(&twin), loop(&woman);
+    avatar_hair_present();
+    CHECK(!unchanged(skin[MINE], elem(tbl[MINE], 1)), "the player's hair is not fitted beside copies");
+    ibind(skin[TWIN], elem(tbl[TWIN], 1), m);
+    CHECK(fabs(m[0] - 1.2) < 1e-4, "a copy with the player's face and hairstyle, not known yet: size %f", m[0]);
+    CHECK(unchanged(skin[HERS], elem(tbl[HERS], 1)), "a woman's copy in her own hairstyle took the fit of the man who borrowed it");
+    answer(A(woman.ctl), PLAYER_MODEL_PREVIEW);   // the equipment screen shows her
+    loop(&woman);
+    CHECK(unchanged(skin[HERS], elem(tbl[HERS], 1)), "the preview of a woman in her own hairstyle took the fit of the man who borrowed it");
+    Ctl own = make_avatar("fc111002", "fc122101", skin[OWN_CUT]);   // a man with the player's face, in a men's hairstyle
+    hold(&own, 5, heads[0]), answer(A(own.ctl), PLAYER_MODEL_UNKNOWN), loop(&own);
+    CHECK(unchanged(skin[OWN_CUT], elem(tbl[OWN_CUT], 1)), "a copy in a hairstyle of its own gender took the player's fit");
+    answer(A(twin.ctl), PLAYER_MODEL_NO);
+    presents(200);
+    ibind(skin[TWIN], elem(tbl[TWIN], 1), m);
+    CHECK(is_scale_shift(m, 1, 0, -(hm + 0.15), -0.08), "a copy that is another avatar's kept the player's values: %f %f %f %f", m[0], m[12], m[13], m[14]);
+    ibind(skin[PIECE], elem(tbl[PIECE], 1), m);
+    CHECK(is_scale_shift(m, 1, 0, -(hm + 0.15), -0.08), "the other avatar's Special piece: %f %f %f %f", m[0], m[12], m[13], m[14]);
+    ibind(skin[MINE], elem(tbl[MINE], 1), m);
+    CHECK(fabs(m[0] - 1.2) < 1e-4, "the player lost their values with the copy: size %f", m[0]);
+    // a no that comes when the game's thread has just kept the address as the player's model
+    Ctl late = make_avatar("fc111002", "fc212102", skin[LATE]);
+    hold(&late, 5, heads[0]), answer(A(late.ctl), PLAYER_MODEL_UNKNOWN), loop(&late);
+    answer(A(late.ctl), PLAYER_MODEL_NO), turned = &late, interrupt = turn, interrupted = A(late.ctl);
+    presents(200);
+    ibind(skin[LATE], elem(tbl[LATE], 1), m);
+    CHECK(!interrupted && fabs(m[0] - 1.2) < 1e-4, "a late no took the player's values from their model: size %f", m[0]);
+
+    // the player a woman in a men's cut with a fit of its own, a copy in one without, the bones the same
+    values(0, 0, 100, 0, 0, 0, 0);
+    hold(&me, 6, skin[MENS]), part_file(&me, 5, "fc211001"), part_file(&me, 6, "fc122003"), hold(&me, 5, heads[1]);
+    hold(&woman, 6, skin[MENS_TOO]), part_file(&woman, 6, "fc122101");
+    part_file(&woman, SPECIAL, "fc123101"), hold(&woman, SPECIAL, skin[MENS_PIECE]);
+    Ctl story = make_avatar("fc181002", "fc182101", skin[STORY]);   // a man of the story, whose own hair is no borrowed one
+    answer(A(story.ctl), PLAYER_MODEL_UNKNOWN);
+    record(65, 132);
+    loop(&me), loop(&woman), loop(&story);
+    presents(60);
+    ibind(skin[MENS], elem(tbl[MENS], 1), m);
+    CHECK(fabs(m[0] - 1.07) < 1e-4, "the player's men's cut has not its own fit: %f", m[0]);
+    ibind(skin[MENS_TOO], elem(tbl[MENS_TOO], 1), m);
+    CHECK(is_scale_shift(m, 1, 0, -(hw + 0.10), -0.08), "a copy in another men's cut took the player's: %f %f %f %f", m[0], m[12], m[13], m[14]);
+    ibind(skin[MENS_PIECE], elem(tbl[MENS_PIECE], 1), m);
+    CHECK(is_scale_shift(m, 1, 0, -(hw + 0.10), -0.08), "that copy's Special piece has another fit than its hair: %f %f %f %f", m[0], m[12], m[13], m[14]);
+    CHECK(unchanged(skin[STORY], elem(tbl[STORY], 1)), "a story character's hair took the player's fit");
+    record(58, 100);
+    Ctl *all[] = {&me, &twin, &woman, &story, &own, &late};
+    for (int i = 0; i < 6; i++) free_ctl(all[i]);
+    presents(9000);
+
+    // more hairs than are published: the rest keep the game's bind, nothing else happens to them
+    enum { MANY = 40 };   // two hairs each
+    Ctl many[MANY];
+    uint8_t *mblk = calloc(1, 0x300 * 2 * MANY), *mt[2 * MANY];
+    int fitted = 0;
+    for (int i = 0; i < 2 * MANY; i++) place_skin(mblk + 0x300 * i, 1, &mt[i]);
+    for (int i = 0; i < MANY; i++) {
+        many[i] = make_avatar("fc111002", "fc212102", mblk + 0x600 * i);
+        part_file(&many[i], SPECIAL, "fc213102"), hold(&many[i], SPECIAL, mblk + 0x600 * i + 0x300);
+        loop(&many[i]);
+    }
+    presents(60);
+    for (int i = 0; i < 2 * MANY; i++) fitted += !unchanged(mblk + 0x300 * i, elem(mt[i], 1));
+    CHECK(fitted == 64, "%d of %d hairs fitted, not the 64 there is room for", fitted, 2 * MANY);
+    for (int i = 0; i < MANY; i++) free_ctl(&many[i]);
+    presents(9000);
+    CHECK(!avatar_hair_binds(), "the crowd gone: the gate is still on");
+    for (int i = 0; i < 2 * MANY; i++) free(mt[i]);
+    for (int i = 0; i < SKINS; i++) free(tbl[i]);
+    free(mblk), free(blk);
+}
+
 // ---- the feature off: the game's own lists, and the kept row
 static const struct { uint32_t first, last, extra[2]; } own_rows[14] = {   // docs/character-creator.md, "Hairstyles per face"
     {1, 8, {134, 0}}, {9, 16, {135, 0}}, {17, 24, {136, 0}}, {25, 32, {0, 0}}, {33, 40, {0, 0}}, {41, 48, {0, 0}}, {49, 56, {0, 0}},
@@ -1661,9 +1949,12 @@ int main(int argc, char **argv) {
     creator_ui_seen(A(ui));
     check_fit();
     check_field();
+    check_others();
     check_creator_values();
     check_creator_values_off();
     check_field_values();
+    check_others_values();
+    check_others_copies();
     check_beard_head();
     check_test_cursor();
 

@@ -221,7 +221,7 @@ class ModCardTest(unittest.TestCase):
         r = self.rows('en', 'cam')['cam']
         self.assertEqual((r['needs'], r['name'], r['version'], r['coop']), ('pose-kit()pose-kit=2', 'n' * 96, '', '2'))
         self.assertEqual(self.log.count('requires has an entry that is not a mod id'), 2)
-        for line in ('name is longer than 96 bytes; cut', 'version is longer than 31 bytes; left out', 'coop is neither shared nor local'):
+        for line in ('name is longer than 96 bytes; cut', 'version is longer than 31 bytes; left out', 'coop is not shared, local or never'):
             self.assertIn('log cam: mod.ini: ' + line, self.log)
         self.write('cam/mod.ini', b'name=Ren\xe9\nversion=1.0.0\n')
         r = self.rows('en', 'cam')['cam']
@@ -342,10 +342,14 @@ class ModCardTest(unittest.TestCase):
                     if not card:
                         continue
                     text = {**card, **card.get('text', {}).get(lang, {})}
-                    self.assertEqual((row['tagline'], row['points'].split(';'), row['author']), (text['tagline'], text['points'], card['author']))
-                    self.assertEqual((row['tags'].split(','), row['cover'], int(row['hue'])), (card['tags'], card['cover'], card['hue']))
-                    self.assertEqual([s.split(':')[0] for s in row['shots'].split(',')], card['gallery'])
-                    self.assertEqual(row['cat'], card['category'])
+                    self.assertEqual((row['tagline'], row['points'], row['author']), (text['tagline'], ';'.join(text['points']), card['author']))
+                    self.assertEqual((row['tags'].split(','), row['cover']), (card['tags'], card['cover']))
+                    if 'hue' in card:   # without one the game picks a color from the id
+                        self.assertEqual(int(row['hue']), card['hue'])
+                    shots = [{'file': g} if isinstance(g, str) else g for g in card['gallery']]
+                    self.assertEqual(row['shots'], ','.join(f"{g['file']}:{g.get('text', {}).get(lang, g.get('caption', ''))}" for g in shots))
+                    cats = card['category'] if isinstance(card['category'], list) else [card['category']]
+                    self.assertEqual((row['cat'], set(row['cats'].split(','))), (cats[0], set(cats)))
 
     def test_hostile_files(self):
         """Cut at every byte and with every byte changed to 19 others: read or refused, never past the end or a list's room."""

@@ -41,8 +41,10 @@
 // extra achievements are then sent as awarded now.
 //
 // Also sent: hello on connect; save_loaded at each load after the object first appears (the save read at start is one);
-// casual "cheats" while a cheat is switched on, so its unlocks are kept as Casual. From the launcher, peek (its dev
-// tools' memory viewer) is answered from guest memory; list and quiet need nothing from a native list.
+// casual "cheats" once a cheat is switched on, or a mod in the catalog's Cheats category runs (mod_catalog_running.h), so
+// the unlocks from then on are kept as Casual: both are looked at every tick until it was sent, so one that starts long
+// after the connection is told too, before that tick's achievements. From the launcher, peek (its dev tools' memory
+// viewer) is answered from guest memory; list and quiet need nothing from a native list.
 //
 // XCX_ACH_TRACE=1 logs each value read when it changes, to check the offsets on another build.
 #include <inttypes.h>
@@ -54,6 +56,7 @@
 #include "achievements.h"
 #include "cheats.h"
 #include "host.h"
+#include "mod_catalog_running.h"
 #include "platform/platform.h"
 
 #define PERIOD_MS 500
@@ -416,6 +419,7 @@ static void achievements_thread(void *arg) {
         plat_sleep_ms(PERIOD_MS);
         frame++;
         uint64_t now = plat_now_ms();
+        const int cheat_mod = cat_cheats_running();   // without a launcher too: it notes what the game started with
         if (!channel && now >= next_connect) {
             next_connect = now + RECONNECT_MS;
             if ((channel = plat_ipc_connect(session))) {
@@ -429,7 +433,7 @@ static void achievements_thread(void *arg) {
         }
         read_channel();
         if (!channel) continue;
-        if (!casual_sent && cheats_active()) {
+        if (!casual_sent && (cheat_mod || cheats_active())) {
             send_line("{\"t\":\"casual\",\"reason\":\"cheats\"}");
             casual_sent = 1;
         }

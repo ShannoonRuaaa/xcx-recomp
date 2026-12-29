@@ -72,6 +72,14 @@ PROBE_ROW = 'C6C329D4'          # the FnetVeinList row that needs a probe; 0: th
 SEEN_SITE, SEEN_FROM = 116, 2007
 
 
+def finished(st, row):
+    """Whether a mission, or a step of one, is finished in the state; None where the state doesn't say."""
+    r = st.g.q.get(row)
+    index = r and r[STEP_INDEX if r['prt_quest_id'] else MISSION_INDEX]
+    value = st.flags.get((2, index)) if index else None
+    return None if value is None else value >= 2
+
+
 def finished_asks(st, tasks):
     """[(why, condition type, row)] the state's finished missions and steps asked of the map, beyond the conditions
     State.require_mission follows; tasks = {_id: FLD_QuestTask row}."""
@@ -122,7 +130,7 @@ class Zone:
         self.unbeaten = set()       # segments of tyrants asked for that no probe may show
         self.segments = {h['_id']: world.segments[h['seg_id']] for h in self.hexes if h['seg_type'] == SEGMENT}
         self.cleared = {i for i, s in self.segments.items() if s['evt_clear_type'] == MISSION_CLEARS
-                        and world.finished(s['evt_clear_value1'])}
+                        and finished(world.st, s['evt_clear_value1'])}
         self.story_over = world.st.story >= STORY_OVER or bool(world.st.flags.get((1, STORY_OVER_FLAG)))
 
     def shown(self, h):
@@ -212,7 +220,7 @@ class Zone:
             kind, done = s['evt_clear_type'], i in self.cleared
             # an event's is the base save's, and so is that of a mission the state says nothing of
             if done or kind in (BOX_CLEARS, TYRANT_CLEARS) or (
-                    kind == MISSION_CLEARS and self.w.finished(s['evt_clear_value1']) is False):
+                    kind == MISSION_CLEARS and finished(self.w.st, s['evt_clear_value1']) is False):
                 flags[(2, s['flg_evt_stat'])] = CLEARED if done else 0
             if kind == BOX_CLEARS:
                 flags[(1, BOX_OPENED + s['evt_clear_value1'])] = int(done)
@@ -263,13 +271,6 @@ class World:
     def points(self, zone, kind):
         r, pre = self.score.get(kind), 'nla_' if zone in NLA else 'fld_'
         return (r[pre + 'Open'], r[pre + 'Clear']) if r else (0, 0)
-
-    def finished(self, row):
-        """Whether a mission, or a step of one, is finished in the state; None where the state doesn't say."""
-        r = self.st.g.q.get(row)
-        index = r and r[STEP_INDEX if r['prt_quest_id'] else MISSION_INDEX]
-        value = self.st.flags.get((2, index)) if index else None
-        return None if value is None else value >= 2
 
     def difficulty(self, box):
         return self._boxes[box][DIFFICULTY]

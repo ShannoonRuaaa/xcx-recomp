@@ -817,7 +817,7 @@ pieces. Say so where you publish the mod.
 
 What to look at after a start:
 
-- **The Mods tab** (F1/Esc, Mods): the mod's line in the Mod priority list says what the merges did ("left out",
+- **The Load order tab** (F1/Esc, Mods): the mod's line says what the merges did ("left out",
   "1400 cells painted"), and under the list is its region's number and how many flags, rewards and rows it was given
   ([mod-ids.md](mod-ids.md), "How numbers are given"). A gray row means the whole mod was left out (next section).
 - **The reports** in `<profile>/bdat-merge/` (`<profile>` is the game's profile folder, `profile/` beside the executable

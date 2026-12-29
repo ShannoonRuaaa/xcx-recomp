@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "texts": {
+    "menu.row": "Feats",
+    "tutorial.title": "Feats",
+    "tutorial.1": "Les Feats sont des records que le jeu ne tient pas ({AWARDS}) :\nles tyrans vaincus, la distance parcourue, etc.\nChaque sauvegarde a les siens, comptés même quand Feats est désactivé.",
+    "tutorial.2": "Chacun a quatre paliers.\nQuand vous en atteignez un, une carte apparaît en haut à gauche.",
+    "tutorial.3": "Placez le curseur sur l'un d'eux pour voir votre record, l'objectif du\npalier suivant et la date de chaque palier.\nNEW signale un palier que vous n'avez pas encore regardé."
+  }
+}

@@ -13,6 +13,7 @@
 #include <psapi.h>
 #include <shellapi.h>
 #include <timeapi.h>
+#include <tlhelp32.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
@@ -1156,7 +1157,78 @@ static int env_named(const wchar_t *e, const char *name) {
     return e[i] == L'=';
 }
 
-int plat_start_copy(const char *const *set, const char *const *drop) {
+// Whether process h runs as the same user with the same rights as this one. A process started under another gets that
+// one's rights: a game run as administrator from Explorer would come back without them. 0 when it can't tell.
+static int same_rights(HANDLE h) {
+    HANDLE proc[2] = {GetCurrentProcess(), h};
+    static union { TOKEN_USER user; TOKEN_MANDATORY_LABEL label; BYTE room[256]; } user[2], level[2];
+    TOKEN_ELEVATION up[2];
+    for (int i = 0; i < 2; i++) {
+        HANDLE t;
+        DWORD n;
+        if (!OpenProcessToken(proc[i], TOKEN_QUERY, &t)) return 0;
+        const int ok = GetTokenInformation(t, TokenUser, &user[i], sizeof user[i], &n) &&
+                       GetTokenInformation(t, TokenIntegrityLevel, &level[i], sizeof level[i], &n) &&
+                       GetTokenInformation(t, TokenElevation, &up[i], sizeof up[i], &n);
+        CloseHandle(t);
+        if (!ok) return 0;
+    }
+    return EqualSid(user[0].user.User.Sid, user[1].user.User.Sid) && !up[0].TokenIsElevated == !up[1].TokenIsElevated &&
+           EqualSid(level[0].label.Label.Sid, level[1].label.Label.Sid);
+}
+
+// The process the copy of plat_restart is started under: this process's parent, or the first one up the line that
+// is not this program (an address-space retry, plat_reexec, leaves a waiting copy of the game as the parent, and that
+// one ends with this process). Whoever started the game then sees the copy as its own child: a launcher waiting on
+// it, Steam, or the test network, which counts a job's games by its process tree (a copy left without a parent would
+// look like a game started outside it). NULL when there is none to use: it ended, its id was reused by a process
+// started after this one, it can't be opened for that, or it
+// has other rights (same_rights): the copy then has no parent.
+// Called once per restart, on one thread (the paths are static: 64 KB each).
+static HANDLE parent_for_copy(void) {
+    static wchar_t self[32768], path[32768];
+    DWORD n = GetModuleFileNameW(NULL, self, (DWORD)(sizeof self / sizeof *self));
+    if (!n || n >= sizeof self / sizeof *self) return NULL;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return NULL;
+    DWORD pid = GetCurrentProcessId();
+    HANDLE child = GetCurrentProcess(), found = NULL;
+    for (int depth = 0; depth < 8; depth++) {
+        FILETIME child_created, created, x0, x1, x2;
+        if (!GetProcessTimes(child, &child_created, &x0, &x1, &x2)) break;
+        PROCESSENTRY32W pe = {.dwSize = sizeof pe};
+        DWORD parent = 0;
+        for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe))
+            if (pe.th32ProcessID == pid) {
+                parent = pe.th32ParentProcessID;
+                break;
+            }
+        HANDLE h = parent ? OpenProcess(PROCESS_CREATE_PROCESS | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, parent) : NULL;
+        if (!h) break;
+        DWORD code = 0;
+        // a parent id names the parent only while that process started before its child: ids are reused
+        if (!GetExitCodeProcess(h, &code) || code != STILL_ACTIVE || !GetProcessTimes(h, &created, &x0, &x1, &x2) ||
+            CompareFileTime(&created, &child_created) > 0) {
+            CloseHandle(h);
+            break;
+        }
+        DWORD len = (DWORD)(sizeof path / sizeof *path);
+        if (QueryFullProcessImageNameW(h, 0, path, &len) && !_wcsicmp(path, self)) {   // a copy of this program: up one
+            if (child != GetCurrentProcess()) CloseHandle(child);
+            child = h;
+            pid = parent;
+            continue;
+        }
+        if (same_rights(h)) found = h;
+        else CloseHandle(h);
+        break;
+    }
+    if (child != GetCurrentProcess()) CloseHandle(child);
+    CloseHandle(snap);
+    return found;
+}
+
+int plat_restart(const char *const *set, const char *const *drop) {
     // the exe by its own path: the command line's first word may be relative or unquoted
     wchar_t exe[32768];
     DWORD n = GetModuleFileNameW(NULL, exe, (DWORD)(sizeof exe / sizeof *exe));
@@ -1192,17 +1264,56 @@ int plat_start_copy(const char *const *set, const char *const *drop) {
     w += set_n;
     *w++ = 0;
     if (w == block + 1) *w = 0;   // an empty block still needs its two terminators
-    STARTUPINFOW si = {.cb = sizeof si};
+    STARTUPINFOEXW si = {.StartupInfo.cb = sizeof si};
     PROCESS_INFORMATION pi;
     wchar_t *cmd = _wcsdup(GetCommandLineW());   // CreateProcessW may write its command line
-    int ok = cmd && CreateProcessW(exe, cmd, NULL, NULL, FALSE, CREATE_UNICODE_ENVIRONMENT, block, NULL, &si, &pi);
+    // under this process's parent (parent_for_copy) when there is one; without it when Windows refuses that
+    HANDLE parent = parent_for_copy();
+    SIZE_T attr_size = 0;
+    if (parent) InitializeProcThreadAttributeList(NULL, 1, 0, &attr_size);
+    LPPROC_THREAD_ATTRIBUTE_LIST attrs = attr_size ? malloc(attr_size) : NULL;
+    if (attrs && !InitializeProcThreadAttributeList(attrs, 1, 0, &attr_size)) {
+        free(attrs);
+        attrs = NULL;
+    }
+    if (attrs && !UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, &parent, sizeof parent, NULL, NULL)) {
+        DeleteProcThreadAttributeList(attrs);
+        free(attrs);
+        attrs = NULL;
+    }
+    int ok = 0, under_parent = 0;
+    if (cmd && attrs) {
+        si.lpAttributeList = attrs;
+        // CREATE_NO_WINDOW: a console program started under another process would join that one's console, which Windows
+        // can't give it here: it created the process and ended it before its first line (0xC0000142), and no game came
+        // back. A hidden console of its own always works.
+        ok = under_parent = CreateProcessW(exe, cmd, NULL, NULL, FALSE,
+                                           CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW,
+                                           block, NULL, &si.StartupInfo, &pi) != 0;
+        // The copy waits for this process, so one that is gone already failed to start: again without the parent. The
+        // game is closing anyway, so half a second more is no matter.
+        if (ok && WaitForSingleObject(pi.hProcess, 500) == WAIT_OBJECT_0) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            ok = under_parent = 0;
+        }
+    }
+    if (cmd && !ok) {
+        STARTUPINFOW plain = {.cb = sizeof plain};
+        ok = CreateProcessW(exe, cmd, NULL, NULL, FALSE, CREATE_UNICODE_ENVIRONMENT, block, NULL, &plain, &pi);
+    }
+    if (attrs) {
+        DeleteProcThreadAttributeList(attrs);
+        free(attrs);
+    }
+    if (parent) CloseHandle(parent);
     free(cmd);
     free(block);
     if (ok) {
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
     }
-    return ok;
+    return ok ? 1 + under_parent : 0;
 }
 
 int plat_wait_process_exit(uint32_t pid, uint32_t ms) {

@@ -12,8 +12,8 @@
 // the summary, which a later start shows again when it reuses the file. <key with / as _>.quick lets a start whose
 // inputs have the same sizes and times find that file without reading them ("the quick check", below).
 //
-// bdat_merge_prepare makes the merge of a list changed while the game runs, ahead of the next start (the F1 Mods
-// tab's Merge now): the same file, report and quick note, so that start finds it, but its status lines and tags go
+// bdat_merge_prepare makes the merge of a list changed while the game runs, ahead of the next start (romfs_mods.c,
+// romfs_mods_next): the same file, report and quick note, so that start finds it, but its status lines and tags go
 // to a report of their own, and the files this run serves are kept.
 #include "bdat_merge.h"
 
@@ -34,7 +34,7 @@
 #include "sha256.h"
 #include "platform/platform.h"
 
-#define VERSION "bdat-merge 29"   // part of the cache name and the quick key: a change to the merge rules, or to when a
+#define VERSION "bdat-merge 30"   // part of the cache name and the quick key: a change to the merge rules, or to when a
                                  // lone file needs a merge, makes new files and notes
 #define GIMK_VERSION "gimk-merge 5"   // the same for placement files (bdat_merge_serve_whole) alone
 #define LOG_NOTES 20             // event lines in the log per merge; the report file has all of them
@@ -212,6 +212,7 @@ uint8_t *bdat_game_copy(const char *mount, const char *key, size_t *n, char *why
 // the merges this run serves, report 1 of those made ahead for the next start. Guarded by text_lock, held only to
 // copy lines in or out, so the menu never waits for a merge.
 typedef struct { char id[65], key[64]; int left, caveats, nothing, alike, changed, raster; unsigned painted; } ModTag;
+#define OVERLAP_CAP 512   // "overlap" lines kept per report (pairs of mods and tables)
 #define REPORT_FILES 48   // the data tables and the placement files of the zones visited (one each)
 #define TAG_CAP 2048      // a mod in a merged file each: 256 mods in 8 files
 typedef struct {
@@ -222,6 +223,8 @@ typedef struct {
     char files[REPORT_FILES][2500];   // the report files of its merges, for bdat_merge_mod_lines; one per game file
     char file_keys[REPORT_FILES][128];
     int nfiles;
+    BdatOverlap overlaps[OVERLAP_CAP];   // its "overlap" lines (bdat_merge_overlaps)
+    int noverlaps;
 } Report;
 static Report reports[2];
 static PlatMutex text_lock = PLAT_MUTEX_INIT;
@@ -272,7 +275,7 @@ int bdat_merge_next_status(int i, char *out, size_t cap, int *kind) {
 
 void bdat_merge_next_clear(void) {
     plat_mutex_lock(&text_lock);
-    reports[1].nstatus = reports[1].ntags = reports[1].nfiles = 0;
+    reports[1].nstatus = reports[1].ntags = reports[1].nfiles = reports[1].noverlaps = 0;
     plat_mutex_unlock(&text_lock);
 }
 
@@ -296,6 +299,10 @@ static void forget_key(const char *key) {
     for (int i = 0; i < r->ntags; i++)
         if (strcmp(r->tags[i].key, key)) r->tags[w++] = r->tags[i];
     r->ntags = w;
+    w = 0;
+    for (int i = 0; i < r->noverlaps; i++)
+        if (strcmp(r->overlaps[i].key, key)) r->overlaps[w++] = r->overlaps[i];
+    r->noverlaps = w;
     w = 0;
     for (int i = 0; i < r->nfiles; i++)
         if (strcmp(r->file_keys[i], key)) {
@@ -329,10 +336,84 @@ static ModTag *tag_of(const char *id, const char *key) {
     return t;
 }
 
+// The mod of the longest label s starts with that end is followed by (a label may hold ": " itself); -1 when none.
+static int label_at(const char *s, const char *end, char (*label)[160], int n, size_t *len) {
+    int who = -1;
+    size_t best = 0, el = strlen(end);
+    for (int k = 0; k < n; k++) {
+        size_t ll = strlen(label[k]);
+        if (ll > best && !strncmp(s, label[k], ll) && !strncmp(s + ll, end, el)) {
+            who = k;
+            best = ll;
+        }
+    }
+    *len = best;
+    return who;
+}
+
+// An "overlap: <lower>: with <higher>: table <hash>[ <name>]: N same, M differ, <fp> <fp>[, column <hash>]" line onto
+// r's overlaps; under text_lock (exclusive).
+static void add_overlap(Report *r, const char *key, const char *rest, const BdatModFiles *mods, char (*label)[160],
+                        int n) {
+    size_t ll;
+    int lo = label_at(rest, ": with ", label, n, &ll);
+    if (lo < 0) return;
+    rest += ll + 7;
+    int hi = label_at(rest, ": table ", label, n, &ll);
+    if (hi < 0 || lo == hi) return;
+    rest += ll + 8;
+    BdatOverlap o;
+    memset(&o, 0, sizeof o);
+    char *e;
+    o.table = (uint32_t)strtoul(rest, &e, 16);
+    if (e == rest) return;
+    const char *colon = strstr(e, ": ");
+    if (!colon) return;
+    if (*e == ' ') snprintf(o.name, sizeof o.name, "%.*s", (int)(colon - e - 1), e + 1);
+    unsigned long long fhi, flo;
+    int used = 0;
+    if (sscanf(colon + 2, "%u same, %u differ, %llx %llx%n", &o.same, &o.differ, &fhi, &flo, &used) != 4) return;
+    o.fhi = fhi, o.flo = flo;
+    unsigned col;
+    if (sscanf(colon + 2 + used, ", column %x", &col) == 1) o.col = col;
+    snprintf(o.lo, sizeof o.lo, "%s", mods[lo].id);
+    snprintf(o.hi, sizeof o.hi, "%s", mods[hi].id);
+    snprintf(o.lo_name, sizeof o.lo_name, "%s", label[lo]);
+    snprintf(o.hi_name, sizeof o.hi_name, "%s", label[hi]);
+    snprintf(o.key, sizeof o.key, "%s", key);
+    if (r->noverlaps < OVERLAP_CAP) r->overlaps[r->noverlaps++] = o;
+    else {
+        static int full_logged;
+        if (!full_logged && (full_logged = 1))
+            rt_log("bdat merge: more than %d overlaps of mods; the catalog leaves out the rest", OVERLAP_CAP);
+    }
+}
+
 // The events of one merge (its report's lines, "<kind>: <mod>: ...") onto the tags of the mods that took part. Mods are
 // named by label in events, and a label may hold ": " itself, so the longest label the line starts with is its mod.
 static void tag_events(const char *key, const char *text, const BdatModFiles *mods, char (*label)[160], int n) {
     plat_mutex_lock(&text_lock);
+    {   // the overlaps of the latest merge of key stand for it
+        Report *r = &reports[target];
+        int w = 0;
+        for (int i = 0; i < r->noverlaps; i++)
+            if (strcmp(r->overlaps[i].key, key)) r->overlaps[w++] = r->overlaps[i];
+        r->noverlaps = w;
+        for (const char *p = text; p && *p;) {
+            const char *e = strchr(p, '\n');
+            if (!strncmp(p, "overlap: ", 9)) {
+                char line[1200];
+                size_t len = e ? (size_t)(e - p) : strlen(p);
+                if (len < sizeof line) {
+                    memcpy(line, p + 9, len - 9);
+                    line[len - 9] = 0;
+                    if (len > 9 && line[len - 10] == '\r') line[len - 10] = 0;
+                    add_overlap(r, key, line, mods, label, n);
+                }
+            }
+            p = e ? e + 1 : NULL;
+        }
+    }
     for (int k = 0; k < n; k++) {   // the latest merge of a file stands for it (a placement file is served again
         ModTag *t = tag_of(mods[k].id, key);   // after the mods are switched)
         if (t) {
@@ -371,10 +452,20 @@ static void tag_events(const char *key, const char *text, const BdatModFiles *mo
     plat_mutex_unlock(&text_lock);
 }
 
-static int report_tag(const Report *r, const char *id, char *out, size_t cap, int *flags) {
-    const ModTag *tags = r->tags;
+// other (may be NULL): the report the files that are no data tables are taken from, r's being left out.
+static int report_tag(const Report *r, const Report *other, const char *id, char *out, size_t cap, int *flags) {
+    enum { FILES = 64 };
+    static _Thread_local ModTag tags[FILES];   // id's alone
+    int ntags = 0;
     plat_mutex_lock_shared(&text_lock);
-    int files = 0, nothing = 1, f = 0, ntags = r->ntags;
+    for (int x = 0; x < 2; x++) {
+        const Report *from = x ? other : r;
+        for (int i = 0; from && i < from->ntags && ntags < FILES; i++)
+            if (!strcmp(from->tags[i].id, id) && (!other || !strncmp(from->tags[i].key, "bdat/", 5) == !x))
+                tags[ntags++] = from->tags[i];
+    }
+    plat_mutex_unlock_shared(&text_lock);
+    int files = 0, nothing = 1, f = 0;
     size_t w = 0;
     out[0] = 0;
     for (int i = 0; i < ntags; i++)
@@ -412,16 +503,28 @@ static int report_tag(const Report *r, const char *id, char *out, size_t cap, in
             f |= (t->left ? BDAT_TAG_LEFT_OUT : 0) | (t->caveats ? BDAT_TAG_CAVEAT : 0);
         }
     }
-    plat_mutex_unlock_shared(&text_lock);
     if (flags) *flags = f;
     return out[0] != 0;
 }
 
+static int report_overlaps(const Report *r, BdatOverlap *out, int cap) {
+    plat_mutex_lock_shared(&text_lock);
+    int n = r->noverlaps < cap ? r->noverlaps : cap;
+    if (n > 0) memcpy(out, r->overlaps, (size_t)n * sizeof *out);
+    plat_mutex_unlock_shared(&text_lock);
+    return n > 0 ? n : 0;
+}
+int bdat_merge_overlaps(BdatOverlap *out, int cap) { return report_overlaps(&reports[0], out, cap); }
+int bdat_merge_next_overlaps(BdatOverlap *out, int cap) { return report_overlaps(&reports[1], out, cap); }
+
 int bdat_merge_mod_tag(const char *id, char *out, size_t cap, int *flags) {
-    return report_tag(&reports[0], id, out, cap, flags);
+    return report_tag(&reports[0], NULL, id, out, cap, flags);
 }
 int bdat_merge_next_mod_tag(const char *id, char *out, size_t cap, int *flags) {
-    return report_tag(&reports[1], id, out, cap, flags);
+    return report_tag(&reports[1], NULL, id, out, cap, flags);
+}
+int bdat_merge_ahead_mod_tag(const char *id, char *out, size_t cap, int *flags) {
+    return report_tag(&reports[1], &reports[0], id, out, cap, flags);
 }
 
 typedef struct { char *text; size_t n, cap; int lines, quiet; const char *key; } Notes;   // quiet: a check, no log
@@ -444,7 +547,7 @@ static void add_line(Notes *s, const char *line) {
 
 static void on_note(void *ctx, const char *line) {
     Notes *s = ctx;
-    if (s->quiet) {}
+    if (s->quiet || !strncmp(line, "overlap: ", 9)) {}   // overlaps are for the catalog: the report has them
     else if (s->lines++ < LOG_NOTES) rt_log("bdat merge: %s: %s", s->key, line);
     else if (s->lines == LOG_NOTES + 1) rt_log("bdat merge: %s: more in the report file", s->key);
     add_line(s, line);
@@ -478,7 +581,7 @@ static void status_events(const char *key, const char *text) {
 
 // ---- the cache
 
-typedef struct { const char *suffix; const char *keep; char dir[2100]; } Prune;
+typedef struct { const char *suffix; const char *keep, *also; char dir[2100]; } Prune;   // also: "" none
 
 // One of this game file's merges: "<32 hex digits>-<flat>" with nothing after it, ".txt" (its report), ".sum" (its
 // check) or a temporary file a write left (".<...>.tmp", from a process ended in the middle of a merge); or a
@@ -503,8 +606,12 @@ static int merge_file_of(const char *name, const char *flat) {
 static int prune_entry(const char *name, int kind, uint64_t size, void *ctx) {
     (void)size;
     Prune *p = ctx;
-    size_t k = strlen(p->keep);
-    int kept = !strncmp(name, p->keep, k) && (!name[k] || !strcmp(name + k, ".txt") || !strcmp(name + k, ".sum"));
+    int kept = 0;
+    for (int i = 0; i < 2; i++) {
+        const char *keep = i ? p->also : p->keep;
+        size_t k = strlen(keep);
+        kept |= k && !strncmp(name, keep, k) && (!name[k] || !strcmp(name + k, ".txt") || !strcmp(name + k, ".sum"));
+    }
     if (kind == PLAT_FS_FILE && merge_file_of(name, p->suffix) && !kept) {
         char path[2400];
         snprintf(path, sizeof path, "%s/%s", p->dir, name);
@@ -514,8 +621,8 @@ static int prune_entry(const char *name, int kind, uint64_t size, void *ctx) {
 }
 
 // Deletes the merges of this game file (flat: its key with / as _) in dir other than keep (a file name).
-static void prune(const char *dir, const char *flat, const char *keep) {
-    Prune p = {flat, keep, ""};
+static void prune(const char *dir, const char *flat, const char *keep, const char *also) {
+    Prune p = {flat, keep, also, ""};
     snprintf(p.dir, sizeof p.dir, "%s", dir);
     plat_fs_list(dir, prune_entry, &p);
 }
@@ -707,6 +814,25 @@ int bdat_merge_settle_rows(const char *mount, const char *key, const BdatModFile
     return ok;
 }
 
+// After a merge made ahead (keep): the ones made ahead before it go, or switching mods on and off would leave one each.
+// The one this run serves stays; when it can't be told (more files than the report keeps), nothing goes. text_lock is
+// held until they are deleted: a serve without lock reports its file and then looks whether it is there (cached_claim).
+static void prune_ahead(const char *dir, const char *flat, const char *keep, const char *key) {
+    char mine[300] = "";
+    plat_mutex_lock_shared(&text_lock);
+    int full = reports[0].nfiles == REPORT_FILES;
+    for (int i = 0; i < reports[0].nfiles; i++)
+        if (!strcmp(reports[0].file_keys[i], key)) {
+            const char *slash = strrchr(reports[0].files[i], '/');
+            snprintf(mine, sizeof mine, "%s", slash ? slash + 1 : reports[0].files[i]);
+        }
+    size_t n = strlen(mine);
+    int named = n > 4 && !strcmp(mine + n - 4, ".txt");
+    if (named) mine[n - 4] = 0;
+    if (named || (!n && !full)) prune(dir, flat, keep, mine);   // (none: this run serves no merge of key)
+    plat_mutex_unlock_shared(&text_lock);
+}
+
 // A merge made before (file, its report next to it) served again: its report's last line is the summary, the lines
 // before it the events, which go to the status lines and the per-mod tags as when it was made.
 // The report file of a merge served (or made ahead) into the report of the merge in progress.
@@ -800,6 +926,15 @@ static int cached_ok(const char *file) {
     int ok = data && n == want_n && xxh64(data, (size_t)n) == want_h;
     free(data);
     return ok;
+}
+
+// cached_ok for this run's serve without lock: a merge made ahead meanwhile deletes what this run doesn't report as
+// served (prune_ahead), so the file is reported before it is looked at. One deleted just before is then not found.
+static int cached_claim(const char *key, const char *file) {
+    char report[2500];
+    snprintf(report, sizeof report, "%s.txt", file);
+    note_report(key, report);
+    return cached_ok(file);
 }
 
 // The numbers a mod was given (runtime/mod_ids.c), as they go into both cache keys: another hand-out, another merge.
@@ -1063,12 +1198,13 @@ static int serve(const char *mount, const char *key, const BdatModFiles *mods, i
             ok = 1;
         } else if (q && qn > 34 && !memcmp(q, qkey, 32) && q[32] == ' ' && !strchr(q + 33, '/') &&
                    !strchr(q + 33, '\\') &&
-                   snprintf(file, sizeof file, "%s/%s", pr.dir, q + 33) < (int)cap && cached_ok(file)) {
+                   snprintf(file, sizeof file, "%s/%s", pr.dir, q + 33) < (int)cap &&
+                   (locked || next ? cached_ok(file) : cached_claim(key, file))) {
             snprintf(out, cap, "%s", file);
             ok = 1;
             reuse(key, file, "inputs unchanged", mods, label, n);
             if (!next && (locked || (locked = lock_to_tidy(next))))
-                prune(pr.dir, flat, q + 33);   // a merge made ahead and then not used
+                prune(pr.dir, flat, q + 33, "");   // a merge made ahead and then not used
         }
         noted = q != NULL;
         free(q);
@@ -1091,7 +1227,7 @@ static int serve(const char *mount, const char *key, const BdatModFiles *mods, i
             ok = 1;
             int note = told && qkey[0] && own_n >= OWN_NOTE_MIN;
             if ((!noted && !note) || !(locked = lock_to_tidy(next))) goto done;
-            if (noted && !next) prune(pr.dir, flat, OWN_FILE);   // merges of before, with other mods or an older file
+            if (noted && !next) prune(pr.dir, flat, OWN_FILE, "");   // merges of before, with other mods or an older file
             // a small file is looked at again quicker than a note of it is worth
             if (note) {
                 char line[64];
@@ -1247,7 +1383,7 @@ static int serve(const char *mount, const char *key, const BdatModFiles *mods, i
         snprintf(out, cap, "%s", file);
         ok = 1;
         reuse(key, file, "found by its inputs' contents", mods, label, n);
-        if (!next) prune(pr.dir, flat, name);
+        if (!next) prune(pr.dir, flat, name, "");
         goto quick_note;
     }
 
@@ -1312,7 +1448,8 @@ static int serve(const char *mount, const char *key, const BdatModFiles *mods, i
     add_line(&notes, line);
     plat_file_write_atomic(report, notes.text, notes.n);
     note_report(key, report);
-    if (!next) prune(pr.dir, flat, name);
+    if (!next) prune(pr.dir, flat, name, "");
+    else prune_ahead(pr.dir, flat, name, key);
     snprintf(out, cap, "%s", file);
     ok = 1;
     rt_log("bdat merge: %s: %s, in %llu ms%s (report %s)", key, line, (unsigned long long)(plat_now_ms() - t0),
@@ -1571,7 +1708,7 @@ int bdat_merge_serve_whole(const char *mount, const char *key, const BdatModFile
             snprintf(out, cap, "%s", file);
             ok = 1;
             reuse(key, file, "inputs unchanged", mods, label, n);
-            prune(dir, flat, q + 33);
+            prune(dir, flat, q + 33, "");
         }
         free(q);
         if (ok) goto done;
@@ -1655,7 +1792,7 @@ int bdat_merge_serve_whole(const char *mount, const char *key, const BdatModFile
         snprintf(out, cap, "%s", file);
         ok = 1;
         reuse(key, file, "found by its inputs' contents", mods, label, n);
-        prune(dir, flat, name);
+        prune(dir, flat, name, "");
         goto quick_note;
     }
     BdatInput base = {game, game_n, "game", NULL, 0, NULL, 0}, *in = pm->in;
@@ -1672,7 +1809,7 @@ int bdat_merge_serve_whole(const char *mount, const char *key, const BdatModFile
     if (sn > 0 && (size_t)sn < sizeof summary) add_line(&notes, summary);
     plat_file_write_atomic(report, notes.text ? notes.text : "", notes.n);
     note_report(key, report);
-    prune(dir, flat, name);
+    prune(dir, flat, name, "");
     snprintf(out, cap, "%s", file);
     ok = 1;
     rt_log("bdat merge: %s: combined from %d mod%s, in %llu ms (report %s)", key, n, n == 1 ? "" : "s",

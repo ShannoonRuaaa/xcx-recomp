@@ -1,13 +1,16 @@
-// Battle spoils (XCX_BATTLE_SPOILS, the Game tab's row): original | streamlined. At Streamlined the loot is taken
+// Battle Spoils, the mod battle-spoils (its folder: docs/mod-folders.md). XCX_BATTLE_SPOILS (streamlined, or original for off) in
+// the environment overrides its switch. While it is on ("Streamlined"; off is "Original", the game as it is) the loot is taken
 // without showing the Battle Spoils window (the hooks are recomp/battle_spoils.py's, for the 2.0.0 build). The window's
 // object still loads and runs its first step (main+0x79c830 step 1: reads the spoils, locks the input). Its opening
 // animation is skipped, and at step 2 the game's own pieces run at once: for each chest "next chest" (main+0x60af78)
 // and "open it" (main+0x79f320, which also counts the gold ones), then Take All's hand-over (main+0x79f0c0) and what
 // follows it (main+0x79e590, main+0x40e600), then step 21, the window's own closing. What was taken is kept for the
 // panel that lists it (spoils_list.h, ui/spoils_panel.cpp).
-#include "cfg.h"
+#include "folder_text.h"
+#include "game_field.h"
 #include "host.h"
 #include "mod_state.h"
+#include "mod_switch.h"
 #include "ov.h"
 #include "platform/platform.h"
 #include "spoils_list.h"
@@ -24,9 +27,9 @@ enum {
     CLOSING = 21, MAX_CHESTS = 32, TEXT = 0x3de0e4, TABLE_LISTS = 0x2705c80, RECORDS = (N_ITEMS - ITEMS) / ITEM,
     C_GROUPS = 0x14508, C_GROUP = 0x1040, C_RECS = 0x1038, C_REC = 0x178, C_N = 0x168, C_TAKEN = 0x170,
     MAX_GROUPS = C_GROUPS / C_GROUP, MAX_RECS = (C_RECS - 0x10) / C_REC, MAX_ENTRIES = (C_N - 8) / 32, TABLES = 24,
-    G_DATA = 0x1dc1408, BOX_STACKS = 0x69000, BOX_END = 0x72e00, LEGENDARY = 5, PRECIOUS = 29,
+    G_DATA = 0x1dc1408, BOX_STACKS = 0x69000, BOX_END = 0x72e00, PRIME = 4, LEGENDARY = 5, MATERIAL = 26, PRECIOUS = 29,
     CHESTS = 0x1f7ac48, LINES = 64, SHOWN = SPOILS_SHOWN, PASSED = 3, DELAY_MS = 500, IN_MS = 250, HOLD_MS = 500,
-    OUT_MS = 450, STEP_MS = 800, MIN_RUN_MS = 2400, MAX_RUN_MS = 20000, AWAY_MS = 150, BACK_MS = 250,
+    OUT_MS = 450, STEP_MS = 800, MIN_RUN_MS = 2400, AWAY_MS = 150, BACK_MS = 250,
     G_FLAGS = 0x1df5960, TRAVEL = 0x80000, FULL_BAG = 0x400, LAND_FRAMES = 6, SCREEN_OBJ = 0x1fefb70, SCREEN_MENU = 4,
     EVENT_STATE = 0x1fefaf4, EVENT_CUTSCENE = 2,
 };
@@ -34,11 +37,48 @@ enum {
 static int on;
 static uint64_t base;
 
+// "Sold" is ours: the game only has whole notices of a sale. In the game's language, from the mod's folder.
+#define SPOILS_TEXTS(X) X(T_SOLD, "sold", NULL)
+enum { SPOILS_TEXTS(FOLDER_TEXT_ID) T_COUNT };
+static const FolderTextUse uses[T_COUNT] = {SPOILS_TEXTS(FOLDER_TEXT_USE)};
+static FolderTexts texts = {"battle-spoils", FOLDER_TEXT_GAME, uses, T_COUNT, NULL};
+
 int rt_battle_spoils_on(void) { return __atomic_load_n(&on, __ATOMIC_ACQUIRE); }
 int rt_battle_spoils_available(void) {   // the build the hooks are for
     static int is = -1;
     if (is < 0) is = !strcmp(rt_game_name, "2.0.0");
     return is;
+}
+
+// The mod's settings page: how long a line stays, which lines there are, which gear has a card. The present's thread
+// reads them, the game's uses them for the lines a fight adds (list_show), so a change counts from the next loot.
+enum { LIST_NONE, LIST_NO_MATERIALS, LIST_ALL };
+enum { CARD_NONE, CARD_PRIME, CARD_ALL };
+static const struct { float time; uint32_t most_ms; } paces[] = {{0.6f, 12000}, {1, 20000}, {1.75f, 35000}};   // brief, normal, long
+static int pace = 1, listed = LIST_ALL, cards = CARD_ALL;
+
+static int choice(const ModSwitch *mod, const char *field, const char *const options[3], int def) {
+    char all[48], v[16];
+    snprintf(all, sizeof all, "%s|%s|%s", options[0], options[1], options[2]);
+    mod_switch_choice(mod, field, NULL, all, options[def], v, sizeof v);
+    for (int i = 0; i < 3; i++)
+        if (!strcmp(v, options[i])) return i;
+    return def;
+}
+
+static void choices_read(const ModSwitch *mod) {
+    static const char *const times[3] = {"brief", "normal", "long"}, *const items[3] = {"none", "no_materials", "all"},
+                      *const gear[3] = {"off", "prime", "all"};
+    static uint32_t ver;
+    static int read;
+    const uint32_t now = mod_switch_choices_version();   // before the choices: a change in between is read at the next call
+    if (read && now == ver) return;
+    const int p = choice(mod, "time", times, 1), l = choice(mod, "items", items, LIST_ALL), g = choice(mod, "cards", gear, CARD_ALL);
+    if (p != pace || l != listed || g != cards) rt_log("battle spoils: time %s, items %s, cards %s", times[p], items[l], gear[g]);
+    __atomic_store_n(&pace, p, __ATOMIC_RELAXED);
+    __atomic_store_n(&listed, l, __ATOMIC_RELAXED);
+    __atomic_store_n(&cards, g, __ATOMIC_RELAXED);
+    ver = now, read = 1;
 }
 
 static void coming_read(uint64_t m);
@@ -48,7 +88,7 @@ static int field_hidden(void);
 static uint64_t shown_at, held_at;   // below: the list's start and when it began to wait (0: none)
 
 void rt_battle_spoils_update(void) {
-    static unsigned seen = ~0u;
+    static ModSwitch mod = {.feature = "battle-spoils", .env = "XCX_BATTLE_SPOILS", .on_words = "streamlined"};
     if (!base) {
         const RtLoaded *m = rt_battle_spoils_available() ? ldr_module(0) : NULL;
         if (!m) return;
@@ -60,11 +100,12 @@ void rt_battle_spoils_update(void) {
         if (!read && rt_world_loaded()) read = 1, glyphs_read();
     }
     if (__atomic_load_n(&on, __ATOMIC_RELAXED) || shown_at || held_at) list_hold(field_hidden(), mod_state_loads());
-    unsigned v = cfg_version();
-    if (v == seen) return;
-    seen = v;
-    int want = !strcmp(cfg_value("XCX_BATTLE_SPOILS"), "streamlined");
-    if (want != on) rt_log("battle spoils: %s", want ? "streamlined" : "original");
+    const int want = mod_switch_on(&mod);
+    if (want) choices_read(&mod);   // before on: the first fight has them
+    if (want == on) return;
+    static int loaded;
+    if (!loaded) loaded = 1, folder_texts_load(&texts);   // on comes only once, so before the panel or its font asks for them
+    rt_log("battle spoils: %s", want ? "streamlined" : "original");
     __atomic_store_n(&on, want, __ATOMIC_RELEASE);
 }
 
@@ -77,8 +118,8 @@ static int n_list, n_more;
 // The list shown instead (ui/spoils_panel.cpp). It starts DELAY_MS after the take: a fade in, a hold of HOLD_MS on the
 // first line before the reel moves (on top of that line's own time), each line for its time (ms) and a fade out. A line
 // has STEP_MS, a key item or a legendary twice that. A short list takes at least MIN_RUN_MS; what is still to come, at
-// most MAX_RUN_MS. A fight won while it is up adds its lines at the bottom and its totals to the header's; lines long
-// past go.
+// most 20 s. The setting "time" makes all three shorter or longer (paces). A fight won while it is up adds its lines at
+// the bottom and its totals to the header's; lines long past go.
 static Line shown[SHOWN];
 static int n_shown, shown_batch;
 static uint32_t all_items, all_sold, all_credits, all_keys;
@@ -124,6 +165,14 @@ static float line_weight(const Line *l) {
     return card > w ? card : w;
 }
 
+// A line's time before the whole list is fitted. The Sold tag comes in over 0.4 s: such a line gets STEP_MS or more here.
+static float line_ms(const Line *l, float time) {
+    float ms = line_weight(l) * STEP_MS * time;
+    return l->sold && ms < STEP_MS ? STEP_MS : ms;
+}
+
+static int line_material(const Line *l) { return (l->word >> 13 & 63) == MATERIAL; }
+
 static uint32_t run_ms(void) {
     uint32_t t = 0;
     for (int i = 0; i < n_shown; i++) t += shown[i].ms;
@@ -165,12 +214,37 @@ static int same_line(const Line *a, const Line *b) {
     return a->rarity == b->rarity && !strcmp(a->name, b->name) && !memcmp(&a->gear, &b->gear, sizeof a->gear);
 }
 
-// This fight's lines (list) onto the panel.
+// This fight's lines (list) onto the panel, but for those the settings leave out: they only count in the header. A fight
+// with none to show brings no panel up, and leaves the lines and the time of one that is up as they are.
 static void list_show(uint32_t items) {
+    static Line now_in[LINES];
+    const int which = __atomic_load_n(&listed, __ATOMIC_RELAXED), card = __atomic_load_n(&cards, __ATOMIC_RELAXED),
+              speed = __atomic_load_n(&pace, __ATOMIC_RELAXED);
+    uint32_t sold = 0, credits = 0, keys = 0;
+    int n = 0;
+    for (int i = 0; i < n_list; i++) {
+        const Line *l = &list[i];
+        sold += l->sold, credits += l->credits, keys += l->key ? l->n : 0;
+        if (which == LIST_NONE || (which == LIST_NO_MATERIALS && line_material(l))) continue;
+        now_in[n] = *l;
+        // no card: the line is as any other, and pieces that only differ in what the card says share one
+        if (card == CARD_NONE || (card == CARD_PRIME && l->rarity < PRIME)) memset(&now_in[n].gear, 0, sizeof now_in[n].gear);
+        n++;
+    }
     lock();
     uint64_t now = list_now();
+    const int live = shown_live(now);
+    coming_items = coming_keys = 0, coming_taken = 1;
+    if (!live) all_items = all_sold = all_credits = all_keys = 0;
+    all_items += items, all_sold += sold, all_credits += credits, all_keys += keys;
+    if (!n) {
+        shown_batch += live;
+        unlock();
+        rt_log("battle spoils: none of %d line(s) listed", n_list);
+        return;
+    }
     int k = -1;   // the line in focus
-    if (shown_live(now)) {
+    if (live) {
         int64_t t = (int64_t)(now - shown_at) - IN_MS - HOLD_MS;
         for (k = 0; k + 1 < n_shown && t >= (int64_t)shown[k].ms; k++) t -= shown[k].ms;
         if (t > (int64_t)shown[k].ms) shown[k].ms = (uint32_t)t;   // fading out already: the first new line follows now
@@ -182,26 +256,25 @@ static void list_show(uint32_t items) {
         }
     } else {
         n_shown = 0;
-        all_items = all_sold = all_credits = all_keys = 0;
         shown_at = now + DELAY_MS;
     }
-    for (int i = 0; i < n_list; i++) {
-        const Line *l = &list[i];
-        all_sold += l->sold, all_credits += l->credits, all_keys += l->key ? l->n : 0;
+    for (int i = 0; i < n; i++) {
+        const Line *l = &now_in[i];
         int j = k + 1;   // the same item still to come: one line
         while (j < n_shown && !same_line(&shown[j], l)) j++;
         if (j == SHOWN) continue;
         if (j == n_shown) shown[n_shown++] = *l;
         else shown[j].n += l->n, shown[j].sold += l->sold, shown[j].credits += l->credits;
     }
-    all_items += items;
-    coming_items = coming_keys = 0, coming_taken = 1;
+    const float time = paces[speed].time, most = (float)paces[speed].most_ms, least = MIN_RUN_MS * time;
     float sum = 0;
-    for (int i = k + 1; i < n_shown; i++) sum += line_weight(&shown[i]) * STEP_MS;
-    float f = sum > MAX_RUN_MS ? MAX_RUN_MS / sum : k < 0 && sum < MIN_RUN_MS && sum > 0 ? MIN_RUN_MS / sum : 1;
-    for (int i = k + 1; i < n_shown; i++) shown[i].ms = (uint32_t)(line_weight(&shown[i]) * STEP_MS * f);
+    for (int i = k + 1; i < n_shown; i++) sum += line_ms(&shown[i], time);
+    float f = sum > most ? most / sum : k < 0 && sum < least && sum > 0 ? least / sum : 1;
+    for (int i = k + 1; i < n_shown; i++) shown[i].ms = (uint32_t)(line_ms(&shown[i], time) * f);
     shown_batch++;
+    const uint32_t to_go = (uint32_t)(shown_at + IN_MS + HOLD_MS + run_ms() + OUT_MS - now);
     unlock();
+    rt_log("battle spoils: %d of %d line(s) listed, %u ms to go", n, n_list, to_go);
 }
 
 int rt_spoils_list_live(void) {
@@ -234,8 +307,11 @@ int rt_spoils_list_view(RtSpoilsView *v, RtSpoilsLine *l, int max) {
 }
 
 // Key items first, then legendaries, then the rest, each in the order they came. A full list gives up its last ordinary
-// line for one of the first two.
-static int list_rank(int key, int rarity) { return key ? 0 : rarity >= LEGENDARY ? 1 : 2; }
+// line for one of the first two. Materials the settings leave out come last, so they never take another item's line.
+static int list_rank(const Line *l) {
+    if (line_material(l) && __atomic_load_n(&listed, __ATOMIC_RELAXED) == LIST_NO_MATERIALS) return 3;
+    return l->key ? 0 : l->rarity >= LEGENDARY ? 1 : 2;
+}
 
 static void list_add(const char *name, int rarity, uint32_t word, uint32_t price, int key, int icon,
                      const RtSpoilsGear *gear) {
@@ -247,12 +323,13 @@ static void list_add(const char *name, int rarity, uint32_t word, uint32_t price
             list[i].n++;
             return;
         }
-    int rank = list_rank(key, rarity), at = 0;
+    const Line one = {.word = word, .key = key, .rarity = rarity};
+    int rank = list_rank(&one), at = 0;
     if (n_list == LINES) {
-        if (rank >= list_rank(list[LINES - 1].key, list[LINES - 1].rarity)) { n_more++; return; }
+        if (rank >= list_rank(&list[LINES - 1])) { n_more++; return; }
         n_more += (int)list[--n_list].n;
     }
-    while (at < n_list && list_rank(list[at].key, list[at].rarity) <= rank) at++;
+    while (at < n_list && list_rank(&list[at]) <= rank) at++;
     memmove(&list[at + 1], &list[at], (size_t)(n_list - at) * sizeof list[0]);
     memset(&list[at], 0, sizeof list[at]);
     snprintf(list[at].name, sizeof list[at].name, "%s", name);
@@ -310,12 +387,10 @@ static uint64_t table_of(uint32_t hash) {
     return 0;
 }
 
-// "Sold" is ours: the game only has whole notices of a sale. By the game's language code; nl and pt play in Spanish.
 // The characters the panel may show that the overlay's own font (Latin, Cyrillic) lacks, for the overlay to add from a
 // system font: those of the game's own names, about a thousand in Japanese or Chinese, the French oe. Read once from
 // the text tables the names come from, and from any other table an item's name turns out to come from.
 static uint32_t glyphs[SPOILS_GLYPH_WORDS], glyphs_gen;
-static const char *word_sold(const char *code);
 
 static void glyphs_text(const char *s, size_t n) {   // gathered apart, then added under the lock in one go
     static uint32_t found[SPOILS_GLYPH_WORDS];   // the step's thread and the present both come here: one at a time
@@ -368,7 +443,8 @@ static void glyphs_read(void) {
     static const uint32_t names[] = {0x1d7d9d73, 0xf6c72a5b, 0xdded5056, 0x9351ce85, 0x8d588d4b, 0x4452c8d7,
                                      0xa157a54a, 0xc2f5bb08, 0xe052d48f, 0xd0dbccab, 0xd4ee20d2};
     for (size_t i = 0; i < sizeof names / sizeof *names; i++) glyphs_table(table_of(names[i]));
-    glyphs_text(word_sold(ov_language()), strlen(word_sold(ov_language())));
+    const char *sold = folder_text(&texts, T_SOLD);
+    glyphs_text(sold, strlen(sold));
 }
 
 uint32_t rt_spoils_list_glyphs(uint32_t *bits) {
@@ -377,15 +453,6 @@ uint32_t rt_spoils_list_glyphs(uint32_t *bits) {
     if (bits) memcpy(bits, glyphs, sizeof glyphs);
     unlock();
     return gen;
-}
-
-static const char *word_sold(const char *code) {
-    static const struct { const char *code, *word; } sold[] = {
-        {"ja", "売却"}, {"fr", "Vendu"}, {"de", "Verkauft"}, {"it", "Venduto"}, {"es", "Vendido"}, {"nl", "Vendido"},
-        {"pt", "Vendido"}, {"ko", "판매"}, {"zh-Hant", "已售出"}, {"zh-TW", "已售出"}, {"zh", "已售出"}};
-    for (size_t i = 0; code && i < sizeof sold / sizeof *sold; i++)
-        if (!strncmp(code, sold[i].code, strlen(sold[i].code))) return sold[i].word;
-    return "Sold";
 }
 
 // Read at the first fight (the language is set for the whole run); written under the lock before the first list is
@@ -399,7 +466,7 @@ static void words_read(Cpu *c) {
         uint64_t s = t ? rt_call(c, base + TEXT, 2, t, (uint64_t)words_at[w].row) : 0;
         snprintf(got[w], sizeof got[w], "%s", s ? (const char *)s : "");
     }
-    snprintf(got[SPOILS_SOLD], sizeof got[SPOILS_SOLD], "%s", word_sold(now));
+    snprintf(got[SPOILS_SOLD], sizeof got[SPOILS_SOLD], "%s", folder_text(&texts, T_SOLD));
     lock();
     memcpy(words, got, sizeof words);
     unlock();
@@ -555,19 +622,20 @@ static void finish(Cpu *c, uint64_t win) {
 }
 
 // 1: the step is not run this frame.
-// The setting a window started with (at its step 1, before that step's calls) holds for the whole window, so a switch
+// The switch as a window found it (at its step 1, before that step's calls) holds for the whole window, so a switch
 // in the menu while one is up neither takes the loot from a window already drawn nor plays a closing it never opened.
 static int window_on;
 
 int rt_battle_spoils_step(Cpu *c) {
-    static int landing;   // frames left before the look at the bag; runs out even if the setting goes back to Original
+    static int landing;   // frames left before the look at the bag; runs out even if the mod is turned off
     uint64_t win = c->x[0];
     uint32_t s = rd32(win + STEP);
     if (s <= 1) {   // a new window: a landing left by one that went mid-way is dropped
         landing = 0;
         __atomic_store_n(&window_on, __atomic_load_n(&on, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);
-        return 0;
     }
+    if (s && !__atomic_load_n(&window_on, __ATOMIC_ACQUIRE)) field_spoils_seen();   // the player sees it
+    if (s <= 1) return 0;
     if (!landing && !__atomic_load_n(&window_on, __ATOMIC_ACQUIRE)) return 0;
     if (s != 2 && !(s == CLOSING && landing)) {
         landing = 0;

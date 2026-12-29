@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "texts": {
+    "menu.row": "Feats",
+    "screen.parent": "Intel",
+    "screen.back": "Back",
+    "screen.tips": "Related Tips",
+    "screen.new": "NEW",
+    "screen.total": "Tiers earned",
+    "group.general": "Exploits",
+    "detail.kind": "Feat",
+    "detail.tier": "Tier %u",
+    "detail.record": "Record",
+    "detail.next-tier": "Next Tier",
+    "detail.every-tier": "Every tier earned",
+    "detail.tier-of": "Tier %u / %u",
+    "unit.km": "km",
+    "part.foot": "On foot",
+    "part.skell": "By Skell",
+    "part.flight": "Flying",
+    "feat.tyrants": "Tyrants slain",
+    "feat.tyrants.desc": "Tyrants defeated.",
+    "feat.distance": "Distance traveled",
+    "feat.distance.desc": "How far your party leader has gone, on foot, by Skell or flying. Fast travel doesn't count.",
+    "feat.overdrive": "Overdrives",
+    "feat.overdrive.desc": "Overdrives your own character started.",
+    "tutorial.title": "Feats",
+    "tutorial.1": "Feats are records the game itself doesn't keep ({AWARDS}),\nsuch as the tyrants you have slain or how far you have traveled.\nEach save has its own, counted even while Feats is off.",
+    "tutorial.2": "Each feat has four tiers.\nWhen you earn one, a card comes up at the top left.",
+    "tutorial.3": "Move over a feat to see your record, the next tier's goal\nand the day you earned each tier.\nNEW marks a tier you haven't looked at yet."
+  }
+}

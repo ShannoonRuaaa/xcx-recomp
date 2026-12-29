@@ -15,7 +15,6 @@ and small missions of the scenes it has played. Read from the player's own scrip
 - Between chapters a scene of its own (ROUTER) lets the player pick one of six city scenes, each once. A state has them
   picked in order.
 """
-import functools
 import re
 
 import points
@@ -38,6 +37,7 @@ class Story:
 
     def __init__(self, ms):
         self.ms, self.g = ms, ms.g
+        self._chapters, self._played = {}, {}       # what chapter() and played() worked out
         listed = [n for p in [*('%02d' % k for k in range(1, 13)), '30', '31', '32', '33'] for n in scenes(ms, p)]
         self.seen = {n: SCENE_SEEN + i + sum(more for after, more in SCENE_LISTED_AGAIN.items() if n > after)
                      for i, n in enumerate(listed)}
@@ -57,13 +57,18 @@ class Story:
     def script(self, name):
         return points.script(self.ms, name)[0]
 
-    @functools.cache
     def chapter(self, key):
-        return points.Chapter(self.ms, key)
+        if key not in self._chapters:
+            self._chapters[key] = points.Chapter(self.ms, key)
+        return self._chapters[key]
 
-    @functools.cache
     def played(self, key):
         """The chapter's scenes a player who finished it has seen, in order."""
+        if key not in self._played:
+            self._played[key] = self._scenes_played(key)
+        return self._played[key]
+
+    def _scenes_played(self, key):
         c, s = self.chapter(key), self.chapter(key).scenes
         into = {n: {m for m in s if n in s[m]['next'] and m != n} for n in s}
         does = {n: x['sets'] | {('ends', r) for r in x['ends'] & {*c.steps}} | ({'takes'} if x['takes'] else set())

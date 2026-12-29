@@ -172,7 +172,7 @@ class Ours(unittest.TestCase):
             rows.update({'XCX_' + k: '' for k in re.findall(r'CFG_INI\("(\w+)"', src)})
         src = (ROOT / 'runtime' / 'mod_carry_rows.c').read_text(encoding='utf-8')
         found = re.findall(r'^    \{"([^"]+)", "([^"]+)", (NULL|"[^"]*"), (?:NULL|"[^"]*")\}', src, re.M)
-        self.assertEqual(len(found), 1)
+        self.assertEqual(len(found), 2)
         for mod, key, on in found:
             self.assertIn(key, rows, mod)
             if on != 'NULL' and rows[key] != 'bool':

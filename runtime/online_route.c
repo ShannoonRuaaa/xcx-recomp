@@ -16,6 +16,7 @@
 #include "cfg.h"
 #include "credits.h"
 #include "host.h"
+#include "mod_catalog_running.h"
 #include "platform/platform.h"
 #include "test_hooks.h"
 #include <stddef.h>
@@ -113,6 +114,10 @@ void online_route_close(void) {
 
 const OnlineAddon *online_addon(void) { return addon_on ? &addon : NULL; }
 int online_coop_available(void) { return addon_on; }
+// 1 while a mod that runs keeps this game out of an Online mode ("coop": "never", mod_catalog_running.h). Asked by everything that makes
+// or joins a room (coop_addon.c begin, native_ui_adapter.c card_call) and by the menus that lead there; any thread, every frame.
+// The mode itself stays as set, so its cards can say why they do nothing.
+int online_kept_out(int mode) { return (mode == ONLINE_COOP || mode == ONLINE_HYBRID) && cat_coop_kept_out(); }
 // The add-on serves Quick Assignment and squad tasks itself: in Co-op no squad of simulated online's runs then.
 int online_addon_serves_squad(void) {
     const unsigned squad = 1u << OPT_QUICK | 1u << OPT_TASKS;

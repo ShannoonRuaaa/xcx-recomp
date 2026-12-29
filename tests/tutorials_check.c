@@ -3,7 +3,7 @@
 // tables are made here in the game's table layout (BDAT version 4: a header, the columns, the index from a row's id
 // to its place, the rows, the strings), with made-up rows. Checked, in this order:
 // - tables that aren't laid out as expected are refused before anything is written;
-// - with no tutorial, nothing changes and nothing is claimed;
+// - with no tutorial, nothing changes and no file is written;
 // - the pictures: names and limits, written at boot, a write that fails, a file an earlier run left, the paths served;
 // - with one, two and three tutorials: the longer copies (old rows, index and strings intact, our rows after them with
 //   the right cells and references, pictures that can't be served left out), made by the first mark question, again
@@ -53,6 +53,8 @@ static struct { char owner[32], name[96]; uint32_t v; } kept[16];
 static int nkept;
 int mod_state_on(void) { return state_on; }
 int mod_state_current(void) { return current; }
+static const char *off = "";   // the mod that is off
+int mod_state_owner_on(const char *owner) { return strcmp(owner, off) != 0; }
 void mod_state_owner(const char *id) { (void)id; owners++; }
 int mod_state_value(const char *owner, const char *name, uint32_t *v) {
     for (int i = 0; i < nkept && state_on; i++)
@@ -262,9 +264,9 @@ static const char *upper(const char *s) {   // the "language" of these tutorials
 }
 
 static const Tutorial tut_a = {"owner_a", "alpha", "Alpha title", TUTORIAL_MENU, 2,
-                               {{"pic_a", "first page\nline two"}, {"pic_missing", "second page"}}, upper};
-static const Tutorial tut_b = {"owner_b", "beta", "Beta title", TUTORIAL_COMBAT, 1, {{"pic_bad", "only page"}}, NULL};
-static const Tutorial tut_c = {"owner_b", "gamma", "Gamma title", TUTORIAL_FIELD, 1, {{NULL, "late page"}}, NULL};
+                               {{"pic_a", "first page\nline two"}, {"pic_missing", "second page"}}, upper, NULL};
+static const Tutorial tut_b = {"owner_b", "beta", "Beta title", TUTORIAL_COMBAT, 1, {{"pic_bad", "only page"}}, NULL, NULL};
+static const Tutorial tut_c = {"owner_b", "gamma", "Gamma title", TUTORIAL_FIELD, 1, {{NULL, "late page"}}, NULL, NULL};
 static const unsigned char jpeg[] = {0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9};
 
 static void check_refused(void) {
@@ -295,7 +297,7 @@ static void check_refused(void) {
     CHECK(!longer(a, &r, 1), "a column name past the strings was read");
 }
 
-// No tutorial (this PR's own state): nothing is made, answered or claimed.
+// No tutorial: nothing is made, answered or written. The claim stands for pictures that come later.
 static void check_empty(void) {
     Cpu c = {0};
     c.x[0] = 2;
@@ -304,7 +306,7 @@ static void check_empty(void) {
     CHECK(now_table(T_TIPS) == (uint64_t)(uintptr_t)game_table[T_TIPS], "the tables changed with no tutorial");
     CHECK(!tutorials_file("rom:/ui/stream/us/pic_a.wilay", NULL, 0), "a picture served with none");
     tutorials_init();
-    CHECK(!claim_calls && !writes, "claimed or written with no picture");
+    CHECK(claim_calls == 1 && !claim("ui/stream/us/pic_a.wilay") && !writes, "written with no picture, or not claimed");
     pics_written = 0;   // the boot below registers pictures, as a build with features does
 }
 
@@ -320,10 +322,10 @@ static void check_pictures(void) {
     tutorials_picture("pic_c", NULL, 0);
     CHECK(npics == 2, "%d pictures kept", npics);
     tutorials_init();
-    CHECK(claim_calls == 1 && claim, "the pictures' claim wasn't made");
+    CHECK(claim && claim("ui/stream/us/pic_a.wilay"), "the pictures' claim wasn't made");
     CHECK(writes == 2 && pics[0].ok && !pics[1].ok, "written at boot: %d, ok %d %d", writes, pics[0].ok, pics[1].ok);
     tutorials_picture("pic_late", jpeg, sizeof jpeg);
-    CHECK(npics == 2, "a picture taken after tutorials_init");
+    CHECK(npics == 3 && writes == 3 && claim("ui/stream/us/pic_late.wilay"), "a picture that came after tutorials_init");
 
     char out[1100];
     CHECK(claim("ui/stream/us/pic_a.wilay"), "the claim doesn't own pic_a");
@@ -344,13 +346,13 @@ static void check_pictures(void) {
           rd32(w + 208) == 704 && rd32(w + 212) == 396 && rd32(w + 220) == 400 && !memcmp(w + 0xe0, jpeg, sizeof jpeg),
           "the header or the JPEG");
     // the next run: the file from this one is the same, so it stays; a changed or shorter one is written again
-    CHECK(picture_write(0) && writes == 2, "the same file written again");
+    CHECK(picture_write(0) && writes == 3, "the same file written again");
     files[f].data[files[f].n - 1] ^= 1;
-    CHECK(picture_write(0) && writes == 3 && files[f].data[files[f].n - 1] == 0xd9, "a changed file kept");
+    CHECK(picture_write(0) && writes == 4 && files[f].data[files[f].n - 1] == 0xd9, "a changed file kept");
     files[f].n -= 1;
-    CHECK(picture_write(0) && writes == 4 && files[f].n == 0xe0 + sizeof jpeg, "a shorter file kept");
+    CHECK(picture_write(0) && writes == 5 && files[f].n == 0xe0 + sizeof jpeg, "a shorter file kept");
     config.profile = NULL;
-    CHECK(!picture_write(0) && writes == 4, "written without a profile");
+    CHECK(!picture_write(0) && writes == 5, "written without a profile");
     config.profile = "prof";
 }
 
@@ -430,14 +432,14 @@ static void check_tables(void) {
 }
 
 static void check_add_refused(void) {
-    static const Tutorial dup = {"owner_b", "beta", "Again", TUTORIAL_COMBAT, 1, {{NULL, "page"}}, NULL};
-    static const Tutorial tab = {"owner_b", "tab", "Advice tab", 4, 1, {{NULL, "page"}}, NULL};
-    static const Tutorial notitle = {"owner_b", "notitle", NULL, TUTORIAL_FIELD, 1, {{NULL, "page"}}, NULL};
-    static const Tutorial notext = {"owner_b", "notext", "No text", TUTORIAL_FIELD, 2, {{NULL, "page"}, {NULL, NULL}}, NULL};
-    static const Tutorial noid = {"owner_b", "", "No id", TUTORIAL_FIELD, 1, {{NULL, "page"}}, NULL};
-    static const Tutorial pages = {"owner_b", "nine", "Too long", TUTORIAL_FIELD, TUTORIAL_PAGES + 1, {{0}}, NULL};
+    static const Tutorial dup = {"owner_b", "beta", "Again", TUTORIAL_COMBAT, 1, {{NULL, "page"}}, NULL, NULL};
+    static const Tutorial tab = {"owner_b", "tab", "Advice tab", 4, 1, {{NULL, "page"}}, NULL, NULL};
+    static const Tutorial notitle = {"owner_b", "notitle", NULL, TUTORIAL_FIELD, 1, {{NULL, "page"}}, NULL, NULL};
+    static const Tutorial notext = {"owner_b", "notext", "No text", TUTORIAL_FIELD, 2, {{NULL, "page"}, {NULL, NULL}}, NULL, NULL};
+    static const Tutorial noid = {"owner_b", "", "No id", TUTORIAL_FIELD, 1, {{NULL, "page"}}, NULL, NULL};
+    static const Tutorial pages = {"owner_b", "nine", "Too long", TUTORIAL_FIELD, TUTORIAL_PAGES + 1, {{0}}, NULL, NULL};
 #define ID86 "id_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-    static const Tutorial longid = {"owner_b", ID86 "y", "Long id", TUTORIAL_FIELD, 1, {{NULL, "page"}}, NULL};
+    static const Tutorial longid = {"owner_b", ID86 "y", "Long id", TUTORIAL_FIELD, 1, {{NULL, "page"}}, NULL, NULL};
     CHECK(sizeof ID86 - 1 == 86, "ID86 is %zu bytes", sizeof ID86 - 1);
     const Tutorial *bad[] = {&dup, &tab, &notitle, &notext, &noid, &pages, &longid};
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
@@ -526,13 +528,34 @@ static void check_other_build(void) {
     nkept = kept_before;
 }
 
-// The 17th tutorial has no room.
+// A player's mod: a tutorial of its own while it is on; off, the game's screens are told it was never shown.
+static void check_folder(void) {
+    static const Tutorial theirs = {"their.id", "mod.their.id", "Theirs", TUTORIAL_FIELD, 1, {{"pic_late", "page"}}, NULL, "their-folder"};
+    Cpu c = {0};
+    const int was = owners;
+    tutorials_add(&theirs);
+    CHECK(ntuts == 4 && owners == was, "added, and no owner made for it");
+    off = "their.id";
+    CHECK(!tutorial_there("mod.their.id") && !tutorial_first(&c, "mod.their.id") && !tutorial_list_open(&c, "mod.their.id"), "opened while its mod is off");
+    off = "";
+    CHECK(tutorial_there("mod.their.id") && !tutorial_seen("mod.their.id") && tutorial_first(&c, "mod.their.id"), "not opened: %s", last_log);
+    c.x[0] = (uint64_t)(tip_first + 3);
+    CHECK(rt_tutorial_mark(&c, 1, 0) && c.x[0] == 1 && kept_value("their.id", "tutorial/mod.their.id") == 1, "its mark");
+    off = "their.id", c.x[0] = (uint64_t)(tip_first + 3);
+    CHECK(rt_tutorial_mark(&c, 1, 0) && c.x[0] == 0, "listed while its mod is off");
+    c.x[0] = (uint64_t)(tip_first + 3);
+    CHECK(rt_tutorial_mark(&c, 2, 1) && kept_value("their.id", "tutorial/mod.their.id") == 1, "marked while its mod is off");
+    off = "";
+    CHECK(tutorial_seen("mod.their.id") && !tutorial_first(&c, "mod.their.id"), "again after off and on");
+}
+
+// The 65th tutorial has no room.
 static void check_full(void) {
     static Tutorial more[TUTORIALS_MAX];
     static char ids[TUTORIALS_MAX][8];
     for (int i = 0; i < TUTORIALS_MAX; i++) {
         snprintf(ids[i], sizeof ids[i], "more%d", i);
-        more[i] = (Tutorial){"owner_b", ids[i], "More", TUTORIAL_SYSTEM, 1, {{NULL, "page"}}, NULL};
+        more[i] = (Tutorial){"owner_b", ids[i], "More", TUTORIAL_SYSTEM, 1, {{NULL, "page"}}, NULL, NULL};
         last_log[0] = 0;
         tutorials_add(&more[i]);
     }
@@ -565,6 +588,7 @@ int main(void) {
     check_add_refused();
     check_marks();
     check_opening();
+    check_folder();
     check_other_build();
     check_full();
     check_failed_rebuild();

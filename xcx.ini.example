@@ -25,6 +25,9 @@
 # to the largest fitting size of the same shape). Wide sizes such as 3440x1440 and 5120x1440 widen the 3D view.
 # The game resolution and interface fit take effect after restarting.
 # output_res = 1920x1080
+# Cutscene movies when the game resolution is not 16:9: keep (default) shrinks the picture inside black bars, stretch
+# fills the whole picture. Takes effect from the next movie.
+# movie_aspect = keep
 # Keep the interface in proportion above 16:9. Set to 0 for a stretched interface. This does not change
 # the field of view. Use picture_fit = keep to preserve the frame when the window has a different shape.
 # ui_fit = 1
@@ -189,18 +192,19 @@
 # dark_nights = original
 # What a fight's end shows, and when (the Game tab's Battle results). original (default) is the game's own: the Battle
 # Spoils window opens over the EXP gained, or waits until the last Rank Up, Art or Skill notice is gone. streamlined
-# shows the EXP for a second (when loot dropped and battle_spoils is original), then the window, then the notices once
+# shows the EXP for a second (when loot dropped and Battle Spoils is off), then the window, then the notices once
 # it is closed. Takes effect at once. Game version 2.0.0 only.
 # battle_results = original
-# The Battle Spoils window (the Game tab's Battle spoils). original (default): as in the game. streamlined takes
-# everything without showing the window and lists what was taken in a short panel; stackable items over 99 are sold,
-# excluding precious item types 29 and 30, as in the game. Takes effect at once. Game version 2.0.0 only.
+# Battle Spoils is a mod now: turn it on in the Mod Catalog (F1, Mods). A value here is taken over once, at the first start with
+# the mod's folder, and not read again. original (default): as in the game. streamlined takes everything without
+# showing the window and lists what was taken in a short panel; copies past a full stack are sold, as in the
+# game. Game version 2.0.0 only.
 # battle_spoils = original
-# Target Lines is a mod now: turn it on in the Mods tab (F1). A value here is taken over once, at the first start with
+# Target Lines is a mod now: turn it on in the Mod Catalog (F1, Mods). A value here is taken over once, at the first start with
 # the mod's folder, and not read again: off (default), on_you, enemies or all. In a fight, an arc from each
 # fighter to the one it is attacking, colored by side: all shows the party's and the enemies', enemies only the
 # enemies', on_you only the enemies attacking the character you control. Shown while that character fights; hidden in
-# cutscenes. Takes effect at once. Game version 2.0.0 only.
+# cutscenes. Game version 2.0.0 only.
 # target_lines = off
 
 # 1 pauses the game and its sound while the window is in the background, as a console does under its HOME menu.
@@ -286,7 +290,7 @@
 # Existing button bindings still work. The multiplier (0.20 to 0.90) leaves the camera and gamepad alone.
 # walk_key = none
 # walk_scale = 0.51
-# Gamepad stick deadzones in percent of full deflection (Controls tab; 0 to 40; 7.63 = 2500 of 32767, the original).
+# Gamepad stick deadzones in percent of full deflection (Controls tab; 0 to 50; 7.63 = 2500 of 32767, the original).
 # Raise one if the character keeps walking or the camera keeps turning after you let go of a drifting stick.
 # stick_deadzone_l = 7.63
 # stick_deadzone_r = 7.63
@@ -341,8 +345,7 @@
 # Save folder. Default: the profile folder next to xcx.exe, else the one the build was made with. A relative path is
 # relative to the folder of xcx.exe; --profile on the command line overrides this.
 # profile_dir =
-# When the game-file mods change while the game runs, merge their data tables for the next start right away, in the
-# background, instead of waiting for Merge now in the Mods tab (docs/bdat-merge.md). Changes take effect at once.
+# No longer does anything: the Mod Catalog always merges changed mods for the next start while it is open (docs/bdat-merge.md).
 # Default: 0.
 # bdat_merge_auto = 0
 
@@ -475,6 +478,9 @@
 # Higher limits can increase memory use and stalls. Use trace = gfx to see policy changes. Restart required.
 # Values below 262144 are for testing. They can leave stale images when the game reads memory directly.
 # wb_fence_limit = -1
+# Record GPU address bindings (VK_EXT_device_address_binding_report) so a device-fault report names the objects
+# behind a fault address. Slows recording on some drivers: use it only to chase a device fault. Default: 0.
+# addr_report = 0
 # Extra lines in the log, comma separated: svc, host, ipc, fs, gfx, perf, sched, audio, present or all. The menu's
 # Performance log sets perf (frame timings). Default: none.
 # trace =
@@ -486,6 +492,9 @@
 # numbers, so a bug report can be rebuilt as a save. 0 turns it off. Default: 1. Game version 2.0.0 build
 # EC4ED46BBC4A9EBB only.
 # state_log = 1
+# Party AI Positioning in the log: where squad members stand as each back or side art starts, and every walk; also with the mod
+# off, to compare. Default: 0. Game version 2.0.0 only. Restart required.
+# positioning_trace = 0
 # Freeze report: crash.txt (kind freeze) when no frame is presented for this many seconds while the window is visible
 # and in focus; the game keeps running. 0 to 120, 0 off.
 # freeze_report = 15

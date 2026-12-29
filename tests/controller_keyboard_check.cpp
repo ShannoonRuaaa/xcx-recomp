@@ -4,7 +4,8 @@
 static uint64_t test_buttons;
 static int32_t test_x, test_y;
 static int test_connected = 1, test_focus = 1;
-extern "C" int __wrap_input_pad_read(uint64_t *b, int32_t *x, int32_t *y) {
+extern "C" int __wrap_input_pad_read(uint64_t *b, int32_t *x, int32_t *y, int32_t *ry) {
+    if (ry) *ry = 0;
     *b = test_buttons; *x = test_x; *y = test_y;
     return test_connected;
 }

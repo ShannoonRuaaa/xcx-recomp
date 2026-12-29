@@ -36,9 +36,11 @@ CC = clang()
 needs_clang = unittest.skipUnless(CC or os.environ.get('XCX_REQUIRE_CLANG'), 'no clang')
 FILE, CODE, BODY, FUNCS = 1 << 20, 256 << 10, 32 << 10, 1000    # wasm_check.c's
 TABLE = json.loads((ROOT / 'tools' / 'data' / 'mod_calls.json').read_text(encoding='utf-8'))
-OK, OUT_OF_STEPS, BAD_POINTER, NO_STACK, NOT_LIVE, REFUSED, NO_MEMORY = 0, 100, 101, 102, 103, 104, 105   # runtime/wasm_mod.h's
-LOG, HAS_, LIMIT, FLAG, VALUE, SETTING, SET_FLAG, GIVE, TOAST = range(1, 10)
+OK, OUT_OF_STEPS, BAD_POINTER, NO_STACK, NOT_LIVE, REFUSED, NO_MEMORY, WRONG_PLACE, TOO_MANY_SHAPES, SHOWS_TOO_MUCH = 0, 100, 101, 102, 103, 104, 105, 106, 107, 108   # runtime/wasm_mod.h's
+LOG, HAS_, LIMIT, FLAG, VALUE, SETTING, SET_FLAG, GIVE, TOAST, SHOW = range(1, 11)
 U, ptr = ctypes.c_uint32, ctypes.POINTER
+SCRIPT, DRAWS, SCREEN = 0, 1, 2
+STORE_GET, STORE_SET, SHARE, SHARED = range(16, 20)
 
 
 def own_key(cls):
@@ -67,10 +69,66 @@ class Ask(ctypes.Structure):
 ANSWER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ptr(Ask), ptr(U))
 
 
+class Keep(ctypes.Structure):
+    _fields_ = [('what', U), ('side', U), ('len', U), ('value', U), ('name', ctypes.c_void_p), ('from_', ctypes.c_void_p), ('to', ctypes.c_void_p), ('n', U)]
+
+
+KEEP = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ptr(Keep), ptr(U))
+
+
+class Box(ctypes.Structure):
+    _fields_ = [('anchor', U), ('w', ctypes.c_float), ('h', ctypes.c_float)]
+
+
+class Shape(ctypes.Structure):
+    _fields_ = [('what', U), ('style', U), ('color', U), ('line', U), ('v', ctypes.c_float * 9), ('len', U), ('text', ctypes.c_ubyte * 64)]
+
+
+class Feed(ctypes.Structure):
+    _fields_ = [('nvalues', U), ('nsettings', U), ('target', U), ('value_names', ctypes.c_char_p), ('values', ptr(U)), ('setting_names', ctypes.c_char_p), ('settings', ptr(U))]
+
+
+class PageShape(ctypes.Structure):
+    _fields_ = [('what', U), ('style', U), ('color', U), ('line', U), ('v', ctypes.c_float * 9), ('at', U), ('len', U)]
+
+
+class Page(ctypes.Structure):
+    _fields_ = [('shapes', ptr(PageShape)), ('text', ctypes.c_void_p), ('n', ctypes.c_int), ('close', ctypes.c_int)]
+
+
+MEASURE = ctypes.CFUNCTYPE(ctypes.c_float, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, U, ctypes.c_float, ctypes.c_float, ctypes.c_float)
+
+
 class Api(ctypes.Structure):
     _fields_ = [('abi', U), ('size', U), ('handlers', ptr(ctypes.c_char_p)), ('host', ctypes.CFUNCTYPE(None, ANSWER, ctypes.c_void_p)),
-                ('start', ctypes.CFUNCTYPE(ctypes.c_int, U)), ('call', ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_int, ptr(U), U)),
-                ('steps_used', ctypes.CFUNCTYPE(U)), ('memory', ctypes.CFUNCTYPE(U)), ('end', ctypes.CFUNCTYPE(None))]
+                ('start_side', ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_int, U)), ('call', ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_int, ptr(U), U)),
+                ('steps_of', ctypes.CFUNCTYPE(U, ctypes.c_int)), ('memory_of', ctypes.CFUNCTYPE(U, ctypes.c_int)), ('end_side', ctypes.CFUNCTYPE(None, ctypes.c_int)),
+                ('draw', ctypes.CFUNCTYPE(ctypes.c_int, U, ptr(Feed), ctypes.c_char_p, U, U, ptr(ctypes.c_int))),
+                ('shapes', ctypes.CFUNCTYPE(ctypes.c_int, ptr(ptr(Box)), ptr(ptr(Shape)))), ('missed', ctypes.CFUNCTYPE(ctypes.c_char_p, ctypes.c_int)),
+                ('screen', ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_int, U, U, ptr(Feed), U, ptr(Page))), ('screen_host', ctypes.CFUNCTYPE(None, MEASURE, ctypes.c_void_p)),
+                ('keep_host', ctypes.CFUNCTYPE(None, ctypes.c_int, KEEP, ctypes.c_void_p))]
+
+    # the script's side, which most tests are about
+    def start(self, steps):
+        return self.start_side(SCRIPT, steps)
+
+    def steps_used(self):
+        return self.steps_of(SCRIPT)
+
+    def memory(self):
+        return self.memory_of(SCRIPT)
+
+    def end(self):
+        self.end_side(SCRIPT)
+
+
+def f32(v):
+    return b'\x43' + struct.pack('<f', v)
+
+
+def i32(n):
+    """i32.const of a small number, or of an address."""
+    return b'\x41' + (bytes([n]) if n < 64 else leb(n) if leb(n)[-1] < 64 else leb(n)[:-1] + bytes([leb(n)[-1] | 0x80, 0]))
 
 
 def leb(n):
@@ -105,14 +163,18 @@ def form(nin, nout):
 
 NOTHING, LINE, HAS, SET, GET = range(5)                        # the forms of a handler, log, has and its like, action_flag and _give, event_get
 TYPES = [form(0, 0), form(2, 0), form(2, 1), form(3, 1), form(1, 1)]
+FORMS = {}                                                     # each call of the list: its form's number
+for c in TABLE['calls']:
+    kinds = ''.join({'i32': 'i', 'f32': 'f'}.get(x.split()[0], 'ii') for x in c.get('in', []))
+    a_form = b'\x60' + leb(len(kinds)) + bytes({'i': 0x7f, 'f': 0x7d}[k] for k in kinds) + {None: b'\0', 'i32': b'\1\x7f', 'f32': b'\1\x7d'}[c.get('out')]
+    TYPES += [a_form] * (a_form not in TYPES)
+    FORMS[c['name']] = TYPES.index(a_form)
+TYPES += [form(1, 0)] * (form(1, 0) not in TYPES)
+SCREEN_FORMS = {'screen_open': NOTHING, 'screen_input': LINE, 'screen_draw': TYPES.index(form(1, 0))}
 LOOP = b'\3\x40\x0c\0\x0b'                                     # loop br 0 end
 WORK = b'\x23\0\x41\1\x6a\x24\0'                               # global += 1
 COUNT = b'\x23\0'                                              # the global
 MEMORY = text('memory') + b'\2\0'
-
-
-def f32(v):
-    return b'\x43' + struct.pack('<f', v)
 
 
 def in_use():
@@ -187,14 +249,17 @@ def imp(name, t, who='host', kind=b'\0'):
     return text(who) + text(name) + kind + leb(t)
 
 
-def module(init=b'', more_handlers=(), memory=b'\1\1\x10', imports=(), exports=(MEMORY,), more=(), start=None, after=b'', custom=b'', table=b'', before=b''):
+def module(init=b'', more_handlers=(), memory=b'\1\1\x10', imports=(), exports=(MEMORY,), more=(), start=None, after=b'', custom=b'', table=b'', before=b'', draw=None, screen=()):
     """A module: its functions are the imports, init (None: it has none), the other handlers as (name, code), and more."""
     n = len(imports)
     named = [('init', init)] * (init is not None) + list(more_handlers)
+    named += [('draw', draw)] * (draw is not None)   # draw(ms), its code leaving 1 or 0
+    named += zip(SCREEN_FORMS, screen)               # the code of a page's three
     exp = [text(name) + b'\0' + leb(n + i) for i, (name, _) in enumerate(named)] + [*exports]
     bodies = [func(code) for _, code in named] + [*more]
+    forms = [leb(GET if name == 'draw' else SCREEN_FORMS.get(name, NOTHING)) for name, _ in named] + [b'\0'] * len(more)
     return b''.join([b'\0asm\1\0\0\0', custom, sec(1, vec(TYPES)), sec(2, vec(list(imports))) if imports else b'',
-                     sec(3, vec([b'\0'] * len(bodies))), table, sec(5, vec([memory])), sec(6, vec([b'\x7f\1\x41\0\x0b'])),
+                     sec(3, vec(forms)), table, sec(5, vec([memory])), sec(6, vec([b'\x7f\1\x41\0\x0b'])),
                      sec(7, vec(exp)), sec(8, leb(n + start)) if start is not None else b'', before, sec(10, vec(bodies)), after])
 
 
@@ -209,9 +274,9 @@ class Check(unittest.TestCase):
         self.assertRegex(str(e.exception), why)
 
     def test_good(self):
-        forms = {'log': LINE, 'event_get': GET, 'action_flag': SET, 'action_give': SET}
-        every = [imp(c['name'], forms.get(c['name'], HAS)) for c in TABLE['calls']]
-        for data in (module(), module(imports=every, more_handlers=[(h, b'') for h in TABLE['handlers'][1:]])):
+        every = [imp(name, form) for name, form in FORMS.items()]
+        for data in (module(), module(imports=every, more_handlers=[(h, b'') for h in TABLE['handlers'][1:]], draw=i32(1)), module(None, draw=i32(0)),
+                     module(None, screen=(b'', b'', b'')), module(imports=every, draw=i32(1), screen=(b'', LOOP, b''))):
             self.assertEqual(B.check(data, CC), data)
 
     def test_custom_parts_are_dropped(self):
@@ -242,6 +307,12 @@ class Check(unittest.TestCase):
         self.refused(data.replace(init + b'\1', init + b'\0'), 'no function init')      # the import
         self.refused(data.replace(init + b'\1', init + b'\x63'), 'no function init')
         self.refused(data.replace(sec(3, vec([b'\0'])), sec(3, vec([b'\2']))), 'no function init')
+
+    def test_a_page_is_whole(self):
+        for some in ((b'',), (b'', b'')):
+            self.refused(module(screen=some), 'a page needs all of')
+        good = module(None, screen=(b'', b'', b''))
+        self.refused(good.replace(text('screen_input') + b'\0\1', text('screen_input') + b'\0\0'), 'no function screen_input')
 
     def test_every_cut_and_every_byte(self):
         """Cut short anywhere, or with any byte changed: an answer or Refused, never another error."""
@@ -464,7 +535,7 @@ class Build(unittest.TestCase):
             out[0] = answer
             return says
         self.host = ANSWER(host)   # kept: the library has only its address
-        self.assertEqual((api.abi, api.size), (1, ctypes.sizeof(Api)))
+        self.assertEqual((api.abi, api.size), (7, ctypes.sizeof(Api)))
         api.host(self.host, 77)
         return api
 
@@ -490,9 +561,9 @@ class Build(unittest.TestCase):
 
     def test_an_events_fields(self):
         field = lambda n: give(b'\x41' + bytes([n]) + b'\x10\1')
-        api = self.load(module(field(0) + field(6) + field(7) + field(0x7f), imports=GIVES + [imp('event_get', GET)]))
+        api = self.load(module(field(0) + field(8) + field(9) + field(0x7f), imports=GIVES + [imp('event_get', GET)]))
         api.start(1000)
-        self.assertEqual([api.call(0, (U * 7)(*range(10, 17)), 10000), self.given()], [OK, [10, 16, 0, 0]])
+        self.assertEqual([api.call(0, (U * 9)(*range(10, 19)), 10000), self.given()], [OK, [10, 18, 0, 0]])
         self.assertEqual([api.call(0, None, 10000), self.given()], [OK, [0] * 4])   # no event: nothing of the last one
 
     def test_what_it_asks_for(self):
@@ -626,6 +697,264 @@ class Build(unittest.TestCase):
             self.assertEqual((api.start(1000000), api.call(0, None, 1000000)), (OK, OK))
             self.assertGreater(api.steps_used(), 150)
             self.assertEqual(api.call(0, None, 50), OUT_OF_STEPS)
+
+    # ---- the drawing's side
+    CALLS = {name: k for k, name in enumerate(FORMS)}
+    EVERY = [imp(name, form) for name, form in FORMS.items()]
+    HELLO = sec(11, vec([b'\0' + i32(0) + b'\x0b' + text('chain{a}big')]))   # chain at 0, {a} at 5, big at 8
+
+    def shape_calls(self, *calls):
+        return b''.join(b''.join(f32(x) if isinstance(x, float) else x if isinstance(x, bytes) else i32(x) for x in args) + b'\x10' + leb(self.CALLS[name]) for name, *args in calls)
+
+    def one(self, api, ms=5, state=b'', steps=10000, values=(7,), settings=(3,)):
+        feed = Feed(len(values), len(settings), 600, b'chain'.ljust(48, b'\0'), (U * 1)(*values), b'big'.ljust(65, b'\0'), (U * 1)(*settings))
+        stay, box, shapes = ctypes.c_int(9), ptr(Box)(), ptr(Shape)()
+        code = api.draw(ms, feed, state, len(state), steps, stay)
+        n = api.shapes(box, shapes)
+        return code, stay.value, box and (box[0].anchor, box[0].w, box[0].h) or None, [shapes[i] for i in range(n)]
+
+    def test_draws(self):
+        code = self.shape_calls(
+            ('box', 0, 112.0, 30.5), ('panel', 1, 1.0, 2.0, 3.0, 4.0, 5.0), ('quad', *map(float, range(8)), 0x11, 0x22, 1.5, 1),
+            ('text', 5, 3, 1.0, 2.0, 13.0, 0.5, 0x33, 6), ('bar', 1.0, 2.0, 3.0, 4.0, 0.25, 0x44))
+        # one more panel, its style each time what is read: a value, a setting, the clock, the player's target, the state's bytes with their number, a name that is not there
+        read = [self.shape_calls(('value', 0, 5)), self.shape_calls(('setting', 8, 3)), self.shape_calls(('now',)), self.shape_calls(('target',)), self.shape_calls(('state', 100, 4)),
+                i32(100) + b'\x2d\0\0', self.shape_calls(('value', 5, 3))]
+        code += b''.join(self.shape_calls(('panel', x, 0.0, 0.0, 0.0, 0.0, 0.0)) for x in read)
+        api = self.load(module(imports=self.EVERY, after=self.HELLO, draw=code + b'\x20\0'))   # stays while ms is not 0
+        self.assertEqual(self.one(api)[0], NOT_LIVE)
+        self.assertEqual(api.start_side(DRAWS, 1000), OK)
+        code, stay, box, shapes = self.one(api, ms=5, state=b'abcdef')
+        self.assertEqual((code, stay, box), (OK, 1, (0, 112, 30.5)))
+        self.assertEqual([(s.what, s.style, s.color, s.line, list(s.v), bytes(s.text[:s.len])) for s in shapes[:4]], [
+            (0, 1, 0, 0, [1, 2, 3, 4, 5, 0, 0, 0, 0], b''), (1, 1, 0x11, 0x22, [*range(8), 1.5], b''), (2, 6, 0x33, 0, [1, 2, 13, 0.5, 0, 0, 0, 0, 0], b'{a}'),
+            (3, 0, 0x44, 0, [1, 2, 3, 4, 0.25, 0, 0, 0, 0], b'')])
+        self.assertEqual([s.style for s in shapes[4:]], [7, 3, 5, 600, 4, ord('a'), 0])
+        self.assertEqual(api.missed(DRAWS), b'{a}')
+        self.assertEqual(self.one(api, ms=0, state=b'z')[:2], (OK, 0))
+        self.assertEqual([s.style for s in self.one(api, state=b'z')[3][4:]], [7, 3, 5, 600, 1, ord('z'), 0])
+        self.assertEqual(self.asked, [])   # the game is not asked in the middle of a frame
+
+    def test_what_stops_a_draw(self):
+        for draw, why in ((self.shape_calls(('panel', 0, 0.0, 0.0, 0.0, 0.0, 0.0)) * 65, TOO_MANY_SHAPES), (self.shape_calls(('show', 0, 1)), WRONG_PLACE),
+                          (self.shape_calls(('flag', 0, 1)) + b'\x1a', WRONG_PLACE), (self.shape_calls(('event_get', 0)) + b'\x1a', WRONG_PLACE),
+                          (self.shape_calls(('text', 65535, 2, 1.0, 1.0, 13.0, 0.0, 0, 0)), BAD_POINTER), (self.shape_calls(('state', 65535, 9)) + b'\x1a', BAD_POINTER), (LOOP, OUT_OF_STEPS)):
+            api = self.load(module(imports=self.EVERY, draw=self.shape_calls(('box', 0, 9.0, 9.0)) + draw + i32(1)))
+            self.assertEqual((api.start(1000), api.start_side(DRAWS, 1000)), (OK, OK))
+            self.assertEqual(self.one(api, state=b'ab'), (why, 0, None, []))   # and nothing of what it had drawn
+            self.assertEqual(self.one(api)[0], NOT_LIVE)
+            self.assertEqual((api.call(0, None, 1000), api.start_side(DRAWS, 1000)), (OK, OK))   # its script goes on
+        self.assertEqual(len(self.one(self.started(self.shape_calls(('panel', 0, 0.0, 0.0, 0.0, 0.0, 0.0)) * 64 + i32(1)))[3]), 64)
+
+    def started(self, draw):
+        api = self.load(module(imports=self.EVERY, draw=draw))
+        self.assertEqual(api.start_side(DRAWS, 1000), OK)
+        return api
+
+    def test_what_only_a_draw_may_ask(self):
+        for call in (('box', 0, 1.0, 1.0), ('panel', 0, 0.0, 0.0, 0.0, 0.0, 0.0), ('now',), ('target',), ('state', 0, 1)):
+            api = self.load(module(self.shape_calls(call) + b'\x1a' * (call[0] in ('now', 'target', 'state')), imports=self.EVERY))
+            self.assertEqual((api.start(1000), api.call(0, None, 1000)), (OK, WRONG_PLACE), call)
+        api = self.load(module(self.shape_calls(('show', 0, 5)), imports=self.EVERY, after=self.HELLO))
+        self.assertEqual((api.start(1000), api.call(0, None, 1000), self.asked), (OK, OK, [(77, SHOW, b'chain', 0, 0, 0)]))
+        api = self.load(module(self.shape_calls(('show', 0, 257)), imports=self.EVERY))
+        self.assertEqual((api.start(1000), api.call(0, None, 1000), self.asked), (OK, SHOWS_TOO_MUCH, []))
+        self.assertFalse(api.draw or api.shapes)
+
+    def test_what_it_keeps_and_shares(self):
+        """store_get and store_set from the script, share and shared from both sides: names, numbers and bytes arrive as they are, and no call reaches outside its memory."""
+        asked = []
+
+        def keep(mod, ask, out):
+            k = ask.contents
+            asked.append((mod, k.what, k.side, ctypes.string_at(k.name, k.len), k.value, ctypes.string_at(k.from_, k.n) if k.from_ else k.n))
+            if k.what == SHARED:
+                ctypes.memmove(k.to, b'chain', 5)
+            out[0] = {STORE_GET: 40, STORE_SET: 1, SHARE: 1, SHARED: 5}[k.what]
+        host, act = KEEP(keep), self.CALLS['action_give']
+        ask = self.shape_calls
+        body = give(ask(('store_get', 0, 5, 9)), act) + give(ask(('store_set', 8, 3, 11)), act) + give(ask(('share', 0, 5, 5, 3)), act) + give(ask(('shared', 8, 3, 200, 5000)), act) + \
+            give(i32(204) + b'\x2d\0\0', act)
+        reads = ask(('shared', 0, 5, 300, 4), ('share', 8, 3, 0, 0)) + b'\x6a'
+        api = self.load(module(body, imports=self.EVERY, after=self.HELLO, draw=reads))
+        self.assertEqual((api.start(1000), api.call(0, None, 1000), self.given()), (OK, OK, [9, 0, 0, 0, 0]))   # nobody keeps anything: none, and refused
+        api.keep_host(SCRIPT, host, 7), api.keep_host(DRAWS, host, 8)
+        self.assertEqual((api.call(0, None, 1000), self.given()), (OK, [40, 1, 1, 5, ord('n')]))
+        self.assertEqual(asked, [(7, STORE_GET, SCRIPT, b'chain', 9, 0), (7, STORE_SET, SCRIPT, b'big', 11, 0), (7, SHARE, SCRIPT, b'chain', 0, b'{a}'), (7, SHARED, SCRIPT, b'big', 0, 4096)])
+        asked.clear()
+        self.assertEqual((api.start_side(DRAWS, 1000), self.one(api)[:2]), (OK, (OK, 1)))
+        self.assertEqual([(k[0], k[1], k[2]) for k in asked], [(8, SHARED, DRAWS), (8, SHARE, DRAWS)])
+        asked.clear()
+        for name, *args in (('store_get', 65535, 2, 0), ('store_set', 65535, 2, 0), ('share', 65535, 2, 0, 1), ('share', 0, 1, 65535, 2), ('shared', 0, 1, 65535, 2), ('shared', 65535, 2, 0, 1)):
+            api = self.load(module(ask((name, *args)) + b'\x1a', imports=self.EVERY))
+            api.keep_host(SCRIPT, host, 7)
+            self.assertEqual((api.start(1000), api.call(0, None, 1000), asked), (OK, BAD_POINTER, []), (name, args))
+        for name in ('store_get', 'store_set'):
+            api = self.load(module(imports=self.EVERY, draw=ask((name, 0, 1, 0))))
+            api.keep_host(DRAWS, host, 8)
+            self.assertEqual((api.start_side(DRAWS, 1000), self.one(api)[0], asked), (OK, WRONG_PLACE, []))
+        api = self.load(module(ask(('shared', 0, 1, 0, 4096)) + b'\x1a', imports=self.EVERY))   # its steps: the call, its name, one for 64 bytes
+        self.assertEqual((api.start(1000), api.call(0, None, 1000)), (OK, OK))
+        self.assertTrue(97 <= api.steps_used() <= 100, api.steps_used())
+
+    def test_the_two_sides_have_a_memory_each(self):
+        count = WORK + self.shape_calls(('panel', COUNT, 0.0, 0.0, 0.0, 0.0, 0.0)) + i32(1)
+        api = self.load(module(WORK * 2 + give(COUNT, self.CALLS['action_give']), imports=self.EVERY, draw=count))
+        self.assertEqual((api.start(1000), api.memory_of(DRAWS), api.start_side(DRAWS, 1000), api.memory_of(DRAWS)), (OK, 0, OK, 65536))
+        self.assertEqual([self.one(api)[3][0].style, api.call(0, None, 1000), self.one(api)[3][0].style, self.given()], [1, OK, 2, [2]])
+        api.end()
+        self.assertEqual((api.memory(), api.memory_of(DRAWS), self.one(api)[3][0].style), (0, 65536, 3))
+        api.end_side(DRAWS)
+        self.assertEqual((api.memory_of(DRAWS), self.one(api)[0]), (0, NOT_LIVE))
+
+    # ---- a page's side
+    def page(self, api, what, a=0, b=0, steps=100000):
+        feed = Feed(1, 1, 0, b'chain'.ljust(48, b'\0'), (U * 1)(7), b'big'.ljust(65, b'\0'), (U * 1)(3))
+        page = Page()
+        code = api.screen(what, a, b, feed, steps, page)
+        shapes = [page.shapes[i] for i in range(page.n)]
+        return code, page.close, [(s.what, s.style, s.color, s.line, list(s.v), ctypes.string_at(page.text + s.at, s.len)) for s in shapes]
+
+    def test_a_page(self):
+        measured = []
+
+        @MEASURE
+        def measure(user, what, words, n, size, w, line):
+            measured.append((user, what, ctypes.string_at(words, n), size, w, line))
+            return 50.0
+
+        draw = self.shape_calls(('rect', 1.0, 2.0, 3.0, 4.0, 5, 6, 1.5), ('line', 1.0, 2.0, 3.0, 4.0, 5, 2.0), ('circle', 1.0, 2.0, 3.0, 5, 6, 1.0),
+                                ('clip', 1.0, 2.0, 3.0, 4.0), ('piece', 2, 0, 5, 1.0, 2.0, 3.0, 4.0),  ('crumb', 0, 5), ('hint', 1, 5, 3), ('note', 8, 3), ('quad', *map(float, range(8)), 0x11, 0x22, 1.5, 1), ('bar', 1.0, 2.0, 3.0, 4.0, 0.25, 7))
+        # what each measuring call answers is the place of a line
+        for call in (('text_fit', 5, 3, 1.0, 2.0, 20.0, 40.0, 255, 1), ('text_fit', 5, 3, 1.0, 2.0, 20.0, 90.0, 255, 1), ('para', 0, 8, 1.0, 2.0, 20.0, 90.0, 24.0, 255),
+                     ('para', 0, 8, 1.0, 2.0, 20.0, 90.0, 24.0, 0), ('text_width', 8, 3, 13.0)):
+            draw += self.shape_calls(call, ('line', 0.0, 0.0, 0.0, 5, 1.0))   # x0 is the answer
+        draw += self.shape_calls(('now',), ('line', 0.0, 0.0, 0.0, 0.0, 5, 1.0)).replace(b'\x10' + leb(self.CALLS['now']), b'\x10' + leb(self.CALLS['now']) + b'\x1a')
+        api = self.load(module(imports=self.EVERY, after=self.HELLO, screen=(WORK, self.shape_calls(('screen_close',)), draw)))
+        self.assertFalse(api.draw)
+        self.assertEqual(self.page(api, 2)[0], NOT_LIVE)
+        api.screen_host(measure, 77)
+        self.assertEqual(api.start_side(SCREEN, 1000), OK)
+        self.assertEqual(self.page(api, 0), (OK, 0, []))
+        code, close, shapes = self.page(api, 2, 16)
+        self.assertEqual((code, close), (OK, 0))
+        zeros = [0.0] * 9
+        v = lambda *x: [*x, *zeros[len(x):]]
+        self.assertEqual(shapes[:10], [
+            (4, 0, 5, 6, v(1, 2, 3, 4, 1.5), b''), (5, 0, 5, 0, v(1, 2, 3, 4, 2), b''), (6, 0, 5, 6, v(1, 2, 3, 1), b''), (7, 0, 0, 0, v(1, 2, 3, 4), b''),
+            (8, 2, 0, 0, v(1, 2, 3, 4), b'chain'), (11, 0, 0, 0, zeros, b'chain'), (12, 1, 0, 0, zeros, b'{a}'), (13, 0, 0, 0, zeros, b'big'),
+            (1, 1, 0x11, 0x22, [*range(8), 1.5], b''), (3, 0, 7, 0, v(1, 2, 3, 4, 0.25), b'')])
+        self.assertEqual([s[4][0] for s in shapes[10:] if s[0] == 5], [40, 50, 50, 50, 50, 0])
+        self.assertEqual([(s[0], s[5]) for s in shapes[10:] if s[0] != 5], [(9, b'{a}'), (9, b'{a}'), (10, b'chain{a}')])   # one that only measures draws nothing
+        self.assertEqual(measured, [(77, 0, b'{a}', 20, 0, 0)] * 2 + [(77, 1, b'chain{a}', 20, 90, 24)] * 2 + [(77, 0, b'big', 13, 0, 0)])
+        self.assertEqual(self.page(api, 1, 1, 1), (OK, 1, []))         # asked to close
+        self.assertEqual(self.page(api, 2)[:2], (OK, 0))
+        self.assertEqual(self.asked, [])
+
+    def test_a_page_has_the_clock_from_its_start(self):
+        """What a page keeps of now() as it opens or at a press is on the clock its draw gets; a name it does not have is told of the page's side."""
+        clock = self.shape_calls(('panel', self.shape_calls(('now',)), 0.0, 0.0, 0.0, 0.0, 0.0))
+        api = self.load(module(imports=self.EVERY, after=self.HELLO, screen=(clock, clock, clock + self.shape_calls(('value', 5, 3)) + b'\x1a')))
+        self.assertEqual(api.start_side(SCREEN, 1000), OK)
+        self.assertEqual([self.page(api, what, a)[2][0][1] for what, a in ((0, 5000), (1, 1), (2, 5016), (1, 2), (0, 9000))], [5000, 5000, 5016, 5016, 9000])
+        self.assertEqual((self.page(api, 1, 1)[0], api.missed(SCREEN)), (OK, None))
+        self.page(api, 2, 5016)
+        self.assertEqual((api.missed(SCREEN), api.missed(DRAWS)), (b'{a}', None))
+
+    def test_the_field_goals(self):
+        """examples/mods/field-goals, built and used with a made-up store: what its script counts, its list, its popup, and its texts in every language."""
+        from mod_wasm_test import to_wasm
+        folder = Path(__file__).resolve().parents[1] / 'examples' / 'mods' / 'field-goals'
+        wasm = self.dir / 'field-goals.wasm'
+        to_wasm(folder / 'main.c', wasm, dict(os.environ, PATH=str(Path(CC).parent) + os.pathsep + os.environ['PATH']))
+        pad = {name[4:]: n for g in TABLE['constants'] for name, n in g[1].items() if name.startswith('PAD_')}
+        store = {'defeats': 9, 'zones': 100, 'page.at': 1}
+
+        def keep(mod, ask, out):   # 16 and 17: a number read, a number set (WASM_ASK_... in runtime/wasm_mod.h)
+            k = ask.contents
+            name = ctypes.string_at(k.name, k.len).decode()
+            if k.what == 17:
+                store[name] = k.value
+            out[0] = store.get(name, k.value) if k.what == 16 else 1
+
+        @MEASURE
+        def measure(user, what, words, n, size, w, line):
+            return 48.0
+        host, api = KEEP(keep), self.load(wasm.read_bytes())
+        for side in (SCRIPT, SCREEN):
+            api.keep_host(side, host, 7)
+        api.screen_host(measure, 77)
+        self.assertEqual(api.start(1000), OK)
+        for event in ('on_enemy_defeated', 'on_enemy_defeated', 'on_city_entered', 'on_zone_entered'):
+            at = next(i for i in range(20) if api.handlers[i] == event.encode())
+            self.assertEqual(api.call(at, (U * 7)(), 1000), OK)
+        self.assertEqual(store, {'defeats': 11, 'zones': 100, 'page.at': 1, 'city': 1})   # the zone of a load is no area entered: from 0
+        fields = (U * 7)()
+        fields[next(n for g in TABLE['constants'] for name, n in g[1].items() if name == 'EVENT_FROM')] = 1501
+        store['zones'] = 99
+        self.assertEqual((api.call(next(i for i in range(20) if api.handlers[i] == b'on_zone_entered'), fields, 1000), store['zones']), (OK, 100))
+        self.assertEqual(api.start_side(SCREEN, 100000), OK)
+        said = set()
+
+        def press(*pads):
+            for p in pads:
+                code, close, _ = self.page(api, 1, pad[p])
+                self.assertEqual(code, OK)
+            code, _, shapes = self.page(api, 2, 16)
+            self.assertEqual(code, OK)
+            words = [s[5].decode() for s in shapes]
+            said.update(words)
+            cursor = [round((s[4][1] - 150) / 100) for s in shapes if s[0] == 8 and s[1] == 2]   # PIECE_CURSOR
+            return close if pads else 0, cursor, words
+        self.assertEqual(self.page(api, 0)[0], OK)
+        _, cursor, words = press()
+        self.assertEqual(cursor, [1])   # where it was left the last time
+        self.assertTrue({'{of|11|50}', '{all-done}', '{of|0|5}', '{of|1|3}'} <= set(words), words)
+        self.assertEqual([press('DOWN')[1], press('DOWN', 'DOWN')[1], press('UP')[1]], [[2], [0], [3]])
+        self.assertIn('{city.about}', press('A')[2])
+        self.assertEqual(press('DOWN')[1], [3])          # the list stands still under the popup
+        self.assertEqual((press('B')[0], press('B')[0], store['page.at']), (0, 1, 3))   # B closes the popup, then the page
+        used = set(re.findall(r'\{([a-z][a-z.-]*)(?:\||\})', (folder / 'main.c').read_text(encoding='utf-8')))
+        texts = {f.stem: json.loads(f.read_text(encoding='utf-8'))['texts'] for f in (folder / 'text').iterdir()}
+        self.assertGreater(len(texts), 1)
+        for lang, t in texts.items():
+            self.assertEqual(set(t), used, lang)
+            for key, words in t.items():
+                self.assertEqual(re.findall('%.', words), re.findall('%.', texts['en'][key]), (lang, key))
+        self.assertTrue({m[1] for w in said for m in re.finditer(r'\{([a-z][a-z.-]*)', w)} <= used)
+
+    def test_what_stops_a_page(self):
+        line, long = ('line', 0.0, 0.0, 0.0, 0.0, 5, 1.0), ('crumb', 0, 65535)
+        for draw, code in ((self.shape_calls(line) * 1024, OK), (self.shape_calls(line) * 1025, TOO_MANY_SHAPES), (self.shape_calls(('crumb', 0, 32768)), OK),
+                           (self.shape_calls(('crumb', 0, 32768), ('crumb', 0, 1)), TOO_MANY_SHAPES), (self.shape_calls(('crumb', 65535, 2)), BAD_POINTER),
+                           (self.shape_calls(('text_width', 65535, 2, 1.0)) + b'\x1a', BAD_POINTER), (self.shape_calls(('show', 0, 1)), WRONG_PLACE),
+                           (self.shape_calls(('box', 0, 1.0, 1.0)), WRONG_PLACE), (self.shape_calls(('target',)) + b'\x1a', WRONG_PLACE), (LOOP, OUT_OF_STEPS)):
+            api = self.load(module(imports=self.EVERY, screen=(b'', b'', draw)))
+            self.assertEqual(api.start_side(SCREEN, 1000), OK)
+            got = self.page(api, 2)
+            self.assertEqual((got[0], len(got[2]) > 0), (code, code == OK))
+            self.assertEqual((api.start(1000), api.call(0, None, 1000)), (OK, OK))   # its script goes on
+        api = self.load(module(self.shape_calls(('screen_close',)), imports=self.EVERY))
+        self.assertEqual((api.start(1000), api.call(0, None, 1000), bool(api.screen)), (OK, WRONG_PLACE, False))
+
+    def test_both_sides_at_once(self):
+        """The script on one thread while the other draws, each stopped now and then: a stop is the thread's own."""
+        api = self.load(module(WORK * 50, [('on_started', LOOP)], imports=self.EVERY, draw=self.shape_calls(('now',)) + b'\x04\x40\x05' + LOOP + b'\x0b' + i32(1)))
+        bad = []
+
+        def script():
+            for _ in range(300):
+                if api.start(1000) or any(api.call(0, None, 1000) for _ in range(20)) or api.call(1, None, 5000) != OUT_OF_STEPS:
+                    bad.append('script')
+
+        def draws():
+            for _ in range(300):
+                if api.start_side(DRAWS, 1000) or any(self.one(api, ms=1)[:2] != (OK, 1) for _ in range(20)) or self.one(api, ms=0)[0] != OUT_OF_STEPS:
+                    bad.append('draw')
+        threads = [threading.Thread(target=f) for f in (script, draws)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        self.assertEqual(bad, [])
 
     def test_the_note_names_the_library(self):
         # by the hash of the .wasm as its author made it

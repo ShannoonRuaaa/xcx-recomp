@@ -13,11 +13,12 @@ int g_test_hooks;
 void rt_log(const char *fmt, ...) { (void)fmt; }
 void plat_mutex_lock(PlatMutex *m) { (void)m; }
 void plat_mutex_unlock(PlatMutex *m) { (void)m; }
+void plat_sleep_ms(uint32_t ms) { (void)ms; }
 static const char *events_key;
 const char *test_key(const char *name) { return !strcmp(name, "XCX_MOD_EVENTS_TEST") ? events_key : NULL; }
 static uint64_t now_ms = 1000;
 uint64_t kern_now_ns(void) { return now_ms * 1000000ull; }
-static int world = 1, current = 1, hud_away, notice_up;
+static int world = 1, current = 1, hud_away, notice_up, feat_up;
 static uint32_t loads = 1, zone;
 int rt_world_loaded(void) { return world; }
 int mod_state_current(void) { return current; }
@@ -29,6 +30,7 @@ int dev_warp_available(void) { return hooked; }
 uint32_t dev_warp_zone(void) { return zone; }
 int field_hud_away(void) { return hud_away; }
 int field_notice_up(void) { return notice_up; }
+int feats_notice(uint64_t *at, uint32_t *tier, uint32_t *value) { (void)at, (void)tier, (void)value; return feat_up ? 0 : -1; }
 
 // one mod declares one 1-bit flag and one 8-bit flag
 static uint32_t flag_hunter, flag_level;
@@ -79,7 +81,8 @@ int main(void) {
     // names
     WANT(!strcmp(mod_event_name(MOD_EV_ENEMY_DEFEATED), "enemy.defeated") && mod_event_kind("zone.entered") == MOD_EV_ZONE_ENTERED &&
          !mod_event_kind("nope") && !mod_event_name(0) && !mod_event_name(MOD_EV_KINDS), "event names");
-    WANT(!strcmp(mod_event_field(MOD_EV_ENEMY_DEFEATED, 2), "kind") && !mod_event_field(MOD_EV_ENEMY_DEFEATED, 3) &&
+    WANT(!strcmp(mod_event_field(MOD_EV_ENEMY_DEFEATED, 2), "kind") && !strcmp(mod_event_field(MOD_EV_ENEMY_DEFEATED, 3), "own") &&
+         !mod_event_field(MOD_EV_ENEMY_DEFEATED, 4) && !strcmp(mod_event_field(MOD_EV_CHEST_DROPPED, 1), "rank") && !mod_event_field(MOD_EV_CHEST_DROPPED, 2) &&
          !strcmp(mod_event_field(MOD_EV_CITY_ENTERED, 1), "from") && !mod_event_field(MOD_EV_ZONE_MOVED, 2) &&
          !mod_event_field(MOD_EV_SAVE_LOADED, 0) && !mod_event_field(MOD_EV_FAST_TRAVELED, 0) &&
          !mod_event_field(MOD_EV_ENEMY_DEFEATED, -1) && !mod_event_field(0, 0) && !mod_event_field(MOD_EV_KINDS, 0), "event fields");
@@ -244,7 +247,10 @@ int main(void) {
     hud_away = 0, notice_up = 1;
     present();
     WANT(!mod_toast_now(text, sizeof text, &at), "waits for the game's notice");
-    notice_up = 0;
+    notice_up = 0, feat_up = 1;
+    present();
+    WANT(!mod_toast_now(text, sizeof text, &at), "waits for a feat's card");
+    feat_up = 0;
     present();
     WANT(mod_toast_now(text, sizeof text, &at) && !strcmp(text, "First") && at == now_ms, "the first is up");
     now_ms += MOD_TOAST_MS - 1;

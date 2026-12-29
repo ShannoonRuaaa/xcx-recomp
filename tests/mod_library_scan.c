@@ -22,6 +22,7 @@
 // holds it for 30 ms once it is there, "late:<name>" a list of that name can't be written the first three times, "again:<name>" the
 // same after it was written once, with catalog.txt never written, "kept:<name>" a file of that name can't be deleted,
 // "stuck:<start>[,<start>]" no folder whose name starts so can be renamed, "flush-stop:<name>" the player cancels then; "flushes <n>" with a start: how many were tried.
+// "read-stop:<name>": the player cancels as the first block of a file of that name is read ("reads <n>": blocks of it), "unpack-stop:<name>" as it is written out of its archive.
 // XCX_TEST_LISTED=<start>: when "stuck:" first refuses a folder, those whose names start so are gone, as XCX Setup's listing deletes them.
 //
 //   mod_library_scan.exe                      the mods folder is XCX_MOD_DIR
@@ -106,6 +107,24 @@ static int test_flush(const char *path) {
     static int held;
     return !broken("flush:", path) && !(broken("flush-late:", path) && held++ < 3) && plat_file_flush(path);
 }
+static int reads;
+static PlatFile *watched;
+static PlatFile *test_open(const char *path) {
+    PlatFile *f = plat_file_open(path);
+    if (f && broken("read-stop:", path)) watched = f;
+    return f;
+}
+static int64_t test_pread(PlatFile *f, void *buf, size_t n, uint64_t at) {
+    if (f == watched && f && !reads++) cancel();
+    return plat_file_pread(f, buf, n, at);
+}
+static void test_close(PlatFile *f) {
+    if (f == watched) watched = NULL;
+    plat_file_close(f);
+}
+#define plat_file_open test_open
+#define plat_file_pread test_pread
+#define plat_file_close test_close
 #define plat_file_flush test_flush
 #define plat_sleep_ms test_sleep_ms
 #define plat_fs_rename test_rename
@@ -115,6 +134,8 @@ static int test_flush(const char *path) {
 #define plat_file_write test_write
 #define plat_file_write_atomic test_write_atomic
 #define plat_disk_free test_disk_free
+#include "../runtime/mod_mark.c"
+#include "../runtime/mod_journal.c"
 #include "../runtime/mod_library.c"
 #include "../runtime/mod_ids.h"   // MOD_VARIANT_PATH, for the variants stub
 
@@ -149,6 +170,12 @@ void rt_log(const char *fmt, ...) {
     }
     const char *at = getenv("XCX_TEST_STOP_AT");
     if (at && !done && strstr(fmt, at)) done = 1, cancel();
+    if (strstr(fmt, "looking at the")) {   // a start that takes a moment says so first
+        va_list va;
+        va_start(va, fmt);
+        vprintf(fmt, va), printf("\n");
+        va_end(va);
+    }
 }
 void rt_mods_shutdown(void) {}
 // runtime/mod_state.c's: this game has every capability but these
@@ -191,6 +218,7 @@ const char *mod_fetch_ex(const char *url, const char *path, uint64_t max, FetchP
     if (!err) progress(max, max, ctx);
     return err;
 }
+_Thread_local const volatile int *mod_zip_stop;
 const char *mod_zip_unpack_romfs(const uint8_t *zip, size_t n, const char *dir) {
     // no archive: for each file a line with its size and its path, then its bytes
     for (const uint8_t *p = zip, *end = zip + n; p < end;) {
@@ -201,6 +229,8 @@ const char *mod_zip_unpack_romfs(const uint8_t *zip, size_t n, const char *dir) 
         *strrchr(path, '/') = 0;
         plat_file_mkdir_p(path);
         snprintf(path, sizeof path, "%s/%s", dir, rel);
+        if (broken("unpack-stop:", path)) cancel();
+        if (mod_zip_stop && *mod_zip_stop) return "stopped";
         if (!plat_file_write(path, p + at + 1, (size_t)size)) return "not written";
         p += at + 1 + size;
     }
@@ -365,6 +395,17 @@ static void print_ask(void) {
     if (modlib_ask(&a)) printf("ask %s %s %s|%s %s %s\n", why[a.why], a.name, a.version, a.old_name, a.old_author, a.old_version);
 }
 
+static int good(const char *parent, const char *id) {
+    const char *g = getenv("XCX_TEST_GOOD");
+    return g && strtoull(g, NULL, 16) == mod_mark(parent, id);
+}
+
+static int print_folder(const char *name, int kind, uint64_t size, void *ctx) {   // what a start has in the mods folder before it reads the mods
+    (void)size, (void)ctx;
+    if (kind == PLAT_FS_DIR && name[0] != '.') printf("at start %s\n", name);
+    return 1;
+}
+
 int main(int argc, char **argv) {
     if (getenv("XCX_TEST_VERSIONS")) {
         char *text = (char *)plat_file_read(getenv("XCX_TEST_VERSIONS"), &(uint64_t){0});
@@ -376,6 +417,20 @@ int main(int argc, char **argv) {
         }
         return 0;
     }
+    // XCX_TEST_START: the start of the game first (mod_journal.h): "swap", or "finish" in a run that begins no change. XCX_TEST_GOOD=<mark, hex>:
+    // of the version that ran in the last good start
+    const char *begin = getenv("XCX_TEST_START");
+    mod_journal_good(good);
+    mod_journal_whole(modlib_version_whole);
+    if (getenv("XCX_TEST_VERSIONS_MAX")) g_versions_max = strtoull(getenv("XCX_TEST_VERSIONS_MAX"), NULL, 10);   // bytes the kept versions may take
+    if (begin) {
+        const uint64_t from = plat_now_ms();
+        mod_journal_start(root(), !strcmp(begin, "swap"), modlib_placed), modlib_put_back(), mod_journal_runs(root());
+        printf("start took %llu\n", (unsigned long long)(plat_now_ms() - from));
+        plat_fs_list(root(), print_folder, NULL);
+        char id[65];
+        for (int i = 0, why; (why = mod_journal_damaged_at(i, id)); i++) printf("left %s %d\n", id, why);
+    }
     const char *hold = getenv("XCX_TEST_HOLD");
     if (hold && !plat_file_open(hold)) printf("not held\n");   // never closed
     if (getenv("XCX_TEST_PUT_BACK")) modlib_put_back();   // the start of the game
@@ -383,7 +438,13 @@ int main(int argc, char **argv) {
     normalise();
     rescan();
     for (int i = 0; i < view.nnotes; i++) printf("note %d %s\n", view.notes[i].error, view.notes[i].text);
-    for (int i = 0; i < view.nnotes; i++) printf("what %d|%s|%s\n", view.notes[i].kind, view.notes[i].name, view.notes[i].more);
+    ModLibNote copy[MODLIB_NOTES];
+    int copied = 0;
+    uint64_t seen = 0;
+    started = 1;   // no library thread
+    if (!modlib_notes(copy, &copied, &seen) || modlib_notes(copy, &copied, &seen)) printf("the notes are not copied once\n");
+    for (int i = 0; i < copied; i++) printf("what %d|%s|%s\n", copy[i].kind, copy[i].name, copy[i].more);
+    started = 0;
     for (int i = 0; i < view.count; i++) printf("row %s %s %s\n", view.rows[i].id, view.rows[i].kind, view.rows[i].name);
     for (int i = 0; i < view.count; i++) if (view.rows[i].over_limit) printf("over %s\n", view.rows[i].id);
     for (int i = 0; i < view.count; i++) if (view.rows[i].builtin) printf("ours %s, no files %d\n", view.rows[i].id, view.rows[i].no_files);
@@ -422,6 +483,11 @@ int main(int argc, char **argv) {
                 rescan();
                 for (int i = 0; i < view.count; i++) printf("listed %s %d %d%d\n", view.rows[i].id, view.rows[i].page_update, view.rows[i].update, view.rows[i].manual);
             }
+            else if (!strcmp(verb, "changes")) {   // changes <id>: where its CHANGELOG.md is, and its size
+                ModLibFile f;
+                if (modlib_file(id, "CHANGELOG.md", &f)) printf("changes %s %llu %s\n", f.url, (unsigned long long)f.size, f.sha256);
+                else printf("changes none\n");
+            }
             else if (!strncmp(verb, "switch-", 7)) {
                 printf("switched %s %d\n", id, modlib_set_enabled(id, !strcmp(verb, "switch-on")));
                 printf("refusal %d\n", modlib_refusal());
@@ -432,6 +498,14 @@ int main(int argc, char **argv) {
                 for (int i = 0; i < view.count; i++)
                     if (!strcmp(view.rows[i].id, id)) printf("about %s|%s\n", id, view.rows[i].description);
             }
+            else if (!strcmp(verb, "waits")) {
+                rescan();
+                for (int i = 0; i < view.count; i++) {
+                    const ModLibRow *r = &view.rows[i];
+                    if (r->installed) printf("waits %s %s %d%s %d%s %d on %d\n", r->id, r->have_version, r->waits, r->wait_version, r->kept, r->kept_version, r->update, r->enabled);
+                }
+            }
+            else if (!strcmp(verb, "mark")) printf("mark %s %llx\n", id, (unsigned long long)mod_mark(root(), id));
             else if (!strcmp(verb, "part")) {   // what library.ini says of a part of an entry
                 rescan();
                 for (int i = 0; i < view.count; i++)
@@ -440,6 +514,7 @@ int main(int argc, char **argv) {
             else if (!strncmp(verb, "start", 5)) {   // on the library's thread, as the menu does it
                 ModLibStatus st;
                 if (!strcmp(verb, "start-remove")) modlib_remove(id);
+                else if (!strcmp(verb, "start-group")) modlib_remove_group(id);
                 else if (!strcmp(verb, "start-list")) modlib_refresh();
                 else if (!strcmp(verb, "start-yes") || !strcmp(verb, "start-no")) modlib_answer(verb[6] == 'y');
                 else if (!strcmp(verb, "start-stop")) cancel();
@@ -498,6 +573,7 @@ int main(int argc, char **argv) {
         printf("refusal %d\n", modlib_refusal());
     }
     if (flushes) printf("flushes %d\n", flushes);
+    if (reads) printf("reads %d\n", reads);
     if (argc > 2) {
         char out[4200] = "";
         romfs_mods_set(argv[1], 1);

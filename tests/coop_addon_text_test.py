@@ -72,15 +72,17 @@ class CoopAddonText(unittest.TestCase):
         for lang, folder in CATALOG.items():
             t = texts[lang]
             with self.subTest(lang=lang):
-                self.assertEqual(sorted(t), ['UI_COOP_COPIED', 'UI_COOP_ENDED', 'UI_COOP_PLAYERS', 'UI_COOP_REMOVED',
+                self.assertEqual(sorted(t), ['UI_COOP_COPIED', 'UI_COOP_ENDED', 'UI_COOP_KEPT_OUT',
+                                             'UI_COOP_KEPT_OUT_TOAST', 'UI_COOP_PLAYERS', 'UI_COOP_REMOVED',
                                              'UI_COOP_RESTARTING', 'UI_COOP_SQUAD_FULL', 'UI_COOP_YOURS',
                                              'UI_NATIVE_IN_SQUAD_LABEL'])
                 for key, value in t.items():
                     value.decode('utf-8')
                     self.assertTrue(value and b'\n' not in value, (key, value))
                 # the failure window: any spare row takes it, so it fits the shortest one in that language
-                self.assertLessEqual(len(t['UI_COOP_SQUAD_FULL']), min(rows[k][folder] for k in POOL))
-                for key in ('UI_COOP_REMOVED', 'UI_COOP_ENDED'):
+                for key in ('UI_COOP_SQUAD_FULL', 'UI_COOP_KEPT_OUT'):
+                    self.assertLessEqual(len(t[key]), min(rows[k][folder] for k in POOL), key)
+                for key in ('UI_COOP_REMOVED', 'UI_COOP_ENDED', 'UI_COOP_KEPT_OUT_TOAST'):
                     self.assertLessEqual(len(t[key]), rows[TOAST][folder], key)
                 # the toasts of a room made again are drawn on the field (mod_action_toast), with no row
                 for key in ('UI_COOP_RESTARTING', 'UI_COOP_YOURS', 'UI_COOP_ENDED'):

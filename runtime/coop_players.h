@@ -45,6 +45,8 @@ int rt_coop_skell_read(Cpu *c);         // after a Skell's object was read (main
 void rt_coop_skell_event(Cpu *c);       // after the game looked up an event record's actor (the call at main+0x4413fc)
 void rt_coop_skell_ai_event(Cpu *c);    // an event into an actor's local queue (main+0x1fdbfc)
 int rt_coop_skell_copy_target(Cpu *c);  // a set-target call (main+0x1ef3fc): 1 to leave it out
+// 1: another game moves this character, a player or an owner's companion shown here. On the game's thread.
+int coop_players_elsewhere(uint64_t actor);
 // Before the game queues a record for the other games: 1 to leave it out.
 int rt_coop_record_queue(Cpu *c);
 int rt_coop_record_publish(Cpu *c);

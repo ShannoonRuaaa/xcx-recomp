@@ -1,0 +1,19 @@
+{
+  "id": "own-tutorial",
+  "name": "Own Tutorial",
+  "version": "1.0.0",
+  "requires": ["mod-rules", "mod-tutorials"],
+  "tutorial": {
+    "tab": "combat",
+    "title": "title",
+    "pages": [
+      {"picture": "tutorial/1.jpg", "text": "page.1"},
+      {"picture": "tutorial/2.jpg", "text": "page.2"}
+    ]
+  },
+  "logic": {
+    "rules": [
+      {"on": "enemy.defeated", "do": ["tutorial"]}
+    ]
+  }
+}

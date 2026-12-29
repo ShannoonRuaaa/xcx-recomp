@@ -68,7 +68,7 @@ mod's `requires` and its numbers (`mod_strict.c`):
   for a mod whose `requires` is unmet ([mod-state.md](mod-state.md), "Mods that need a capability"). Its numbers stay
   handed out, so no other mod's numbers move.
 - **The switch stays on.** That is the player's choice. A build or a mod update that fits again uses it with no clicks.
-- **The Mods tab** shows it in red under the mod's row and in the priority list: "On, not applied: all or nothing, and
+- **The mod's page and the Load order tab** (F1 > Mods) say it: "On, not applied: all or nothing, and
   not all of it fits this game, so none of it is used." followed by the first file and why (and how many more), or
   "On, not applied: made for game version 1.0.1; this game is 2.0.0".
 - **A start notice**: a line in the top left corner once the title screen or the world is up ("Mod Classic: Ending was

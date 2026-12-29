@@ -322,13 +322,13 @@ and where: another such mod may add its own under the same numbers.
 - A name keeps the number it was given at an earlier start for as long as no other mod holds it, also while its mod
   is off. So the numbers stay the same from one start to the next, a save made with a mod finds its regions where they
   were, and adding a new mod never moves another mod's numbers.
-- Then the rest get the first free number of their kind, in Mod priority order among names new to the records.
+- Then the rest get the first free number of their kind, in load order among names new to the records.
 - A row is numbered from where its table ends: past the game's rows and past every row an enabled mod
   adds to that table without declaring rows of it (a mod without a `mod.json`, such as one with a whole copy of the
   file, whose rows keep their ids). Before the first data table is merged (at start-up, or for a merge made ahead),
   the files those rows' tables belong to (the files of the mods' JSON tables of them, and for a text table the same
   file in every language a mod has a copy of) are read for where each table ends; a table ends at the largest of
-  those, and every waiting row is handed out from there in Mod priority order; the log says where each table's rows
+  those, and every waiting row is handed out from there in load order; the log says where each table's rows
   start. A table's cells may name a row of another file (a region's row names its place name's text), so all of them
   are numbered before any is merged. That read costs one pass over those files (the game's copy and each mod's) on the
   first data table open, and is not made when no row waits. From then on the number is recorded like any other:
@@ -342,7 +342,7 @@ and where: another such mod may add its own under the same numbers.
   that doesn't read as a record (a hand edit, a damaged file), or holds a number outside its kind's range, is ignored,
   and the file as it was is kept as `mod-ids.txt.bad` before it is written again; a line of a kind a later build adds
   is kept as it is; a file that is there but can't be read is never written over.
-- The log has a line for a name that got no number. The Mods tab lists, under the Mod priority list, each content
+- The log has a line for a name that got no number. The Load order tab of F1 > Mods lists, under the mods, each content
   mod's regions and how many numbers it was given, then the names that got none in orange (for the mods the game
   started with).
 

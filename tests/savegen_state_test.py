@@ -49,7 +49,7 @@ class FixtureTest(unittest.TestCase):
         self.assertEqual(('%08X' % murmur3('prt_quest_id'), 3), cols[0])
         self.assertEqual((rows[0]['_id'], rows[-1]['_id'], len(rows)), (1, 2520, 2520))
         self.assertEqual(rows[8][K.MISSION_INDEX], 109)          # row 9
-        self.assertEqual([r['_id'] for r in t.raw['BCB34762'][1]], [186])   # a hash given as the table's name
+        self.assertEqual(t.raw['BCB34762'][1][0]['_id'], 186)   # a hash given as the table's name
 
     def test_row_gaps_are_zero_rows(self):
         sp = {'T': (['A'], {3: {'A': 5}, 6: {'A': 7}})}
@@ -292,8 +292,8 @@ class BoundaryTest(unittest.TestCase):
         st = savegen.build_state(g, 1)
         st.data_or[K.TIP_SEEN + 7] = 2
         savegen.all_tips_seen(g, st)
-        self.assertEqual(st.data_or, {K.TIP_SEEN + 7: 3})
-        self.assertIn('all 1 tutorial tips marked seen', st.notes[-1])
+        self.assertEqual(st.data_or, {K.TIP_SEEN + 7: 3, **{K.TIP_SEEN + n: 1 for n in range(8, 77)}})
+        self.assertIn('all 70 tutorial tips marked seen', st.notes[-1])
 
 
 class LinesTest(unittest.TestCase):

@@ -5,6 +5,7 @@
 // The game's threads never wait for Lua: an event is copied into a bounded queue (dropped and counted when it is full)
 // and the mod worker is woken only if it can be without waiting.
 #pragma once
+#include "mod_feats.h"
 #include <stdint.h>
 #ifdef __cplusplus
 extern "C" {
@@ -38,6 +39,7 @@ int mod_game_answer(const char *owner, const char *name, uint32_t value);   // -
 int mod_game_flag(const char *owner, const char *name, uint32_t value);
 int mod_game_give(const char *owner, uint32_t type, uint32_t id, uint32_t count);
 int mod_game_toast(const char *owner, const char *text);
+int mod_game_tutorial(const char *owner);   // mod_tutorials_ask
 
 int mod_game_question(const char *name);           // 1 when the game asks it ("chest-bonus")
 void mod_game_answers_drop(const char *owner);     // its script stopped, or starts again: its answers go
@@ -48,6 +50,19 @@ int mod_game_flag_get(const char *owner, const char *name, uint32_t *value);
 // A value of the package's own rules (its mod.json "logic", runtime/mod_rules.h), read back (host.value). 1 with
 // *value set; 0 when its rules have no such value (or none loaded).
 int mod_game_value_get(const char *owner, const char *name, uint32_t *value);
+
+
+// For a script about to start while the game runs: whether the mod's rules and data are in (or left out for good): 1 yes, 0 not yet, -1 while
+// its .wasm is made ready for this PC. And the save.loaded of the save being played, which it missed: 1 with it in e, 0 with no save loaded or
+// its event still to come.
+int mod_game_there(const char *owner);
+int mod_game_loaded(ModGameEvent *e);
+int mod_game_features_known(void);   // 0 early in a start, while a mod that needs a feature of this build is left out for that alone
+// A package's feats (mod_feats.h). declare: 1, or 0 with the reason in err; drop: a package that never started takes them
+// back. feat: 1 counted (raise 0 adds, 1 keeps the higher), 0 when the package declares no such feat.
+int mod_game_feats_declare(const char *owner, const ModFeatSet *set, char *err, size_t cap);
+void mod_game_feats_drop(const char *owner);
+int mod_game_feat(const char *owner, const char *id, int raise, uint32_t value);
 
 // The version of the package that wrote its part of the save that loaded last (save.loaded's saved_version). 1 with it
 // in out; 0 when that save has no part of this package's (a New Game, or saved without it).

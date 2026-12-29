@@ -6,11 +6,24 @@
 //   mod_card_check hostile-ini <mod.ini>                      the same
 #include "mod_catalog_card.h"
 #include "mod_catalog_deps.h"
+#include "mod_catalog_remote.h"
+#include "mod_catalog_source.h"
 #include "ui_text.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+// no list here: what a switch brings along and where a picture is are other tests'
+int cat_count(void) { return 0; }
+const CatRow *cat_row(int i) { return (void)i, NULL; }
+int cat_find(const char *id) { return (void)id, -1; }
+int cat_setting_count(void) { return 0; }
+const CatSetting *cat_setting(int i) { return (void)i, NULL; }
+int cat_set_on(int row, int on) { return (void)row, (void)on, -1; }
+int cat_set_on_part(int part, int on) { return (void)part, (void)on, -1; }
+int cat_source_file(int row, const char *rel, char *out, size_t cap) { return (void)row, (void)rel, (void)out, (void)cap, 0; }
+int cat_remote_path(const char *id, const char *rel, char *out, size_t cap) { return (void)id, (void)rel, (void)out, (void)cap, 0; }
 
 // Only which text it is: tests/mod_catalog_deps_test.py checks the words.
 const char *menu_text(UiTextId id) {

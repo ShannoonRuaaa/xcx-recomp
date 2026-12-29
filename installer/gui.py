@@ -41,6 +41,7 @@ from .events import GAME_EXE
 from .gui_mods import ModsPage
 from . import layout as layouts
 from . import recent
+from . import state as statefile
 from .shaders import CHOICES as SHADER_CHOICES   # the shader box's entries, in order
 from .guilogic import (DONE, FAILED, PENDING, RUNNING, SKIPPED, STEP_ORDER, Catalog, Form, Model, Process,
                        amount, default_game_language, describe_event, has_shaders, parse_line, skip_text, time_left,
@@ -790,6 +791,7 @@ class App:
         if self.mods_busy():
             return
         try:
+            statefile.note_setup(dest, plays.setup_place(self.layout))
             self.game = plays.start(dest, self.game_args)
         except OSError as e:
             self.vars['dest'].set(dest)
@@ -1065,6 +1067,7 @@ def main(argv=None):
     if args.play:
         ready, _ = plays.find(layout, args.dest, recent.load_bounded().get('dest'))
         if ready is not None:
+            statefile.note_setup(ready, plays.setup_place(layout))
             return plays.run(ready, game_args)
     fix_tcl_paths()
     prepare_tk(layout)

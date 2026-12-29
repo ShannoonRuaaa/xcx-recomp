@@ -534,6 +534,20 @@ int main(int argc, char **argv) {
     CHECK(!exists("setup-0.2.1") && !exists("setup-0.2.0") && !exists("setup-0.1.9") && !exists("setup-0.2.3.part") &&
           !exists("setup-0.2.4") && !exists("download"));
     CHECK(exists("setup-0.2.2/" HELPER));
+    // the Setup that built this game in place, with no earlier build kept: it stays while xcx-install.json names it, and no other does
+    static const char *const names[] = {"{\"setup\": \"%s/update/setup-0.2.0\"}", "{\"setup\": \"C:\\\\g\\\\update\\\\setup-0.2.0\"}",
+        "{\"setup\": \"%s/update/setup-0.2.0/XCX-Setup.AppImage\"}", "{\"setup\": \"%s/update/setup-0.2.01\"}", "{\"paths\": \"%s/update/setup-0.2.0\"}"};
+    for (int i = 0; i < 5; i++) {
+        char text[2300];
+        snprintf(text, sizeof text, names[i], g_game);
+        put("../xcx-install.json", text);
+        put("setup-0.2.0/x", "x"), put("setup-0.1.9/x", "x");
+        reboot();
+        upg_status();
+        wait_settled();
+        CHECK(exists("setup-0.2.0") == (i < 3) && !exists("setup-0.1.9"));
+    }
+    put("../xcx-install.json", "{}");
     // Update for another release replaces the ready one
     release(ASSET, url, good, size_of(good));
     CHECK(upg_start(&g_r));

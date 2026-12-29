@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "texts": {
+    "title": "Feldziele",
+    "crumb": "Info  >  Feldziele",
+    "defeats": "Besiegte Gegner",
+    "defeats.about": "Jeder Gegner zählt, den deine Gruppe besiegt, egal auf welchem Level.",
+    "zones": "Betretene Gebiete",
+    "zones.about": "Jedes Mal, wenn du in ein anderes Gebiet kommst.",
+    "travels": "Schnellreisen",
+    "travels.about": "Jede Reise, die du auf der Karte beginnst.",
+    "city": "Besuche in New LA",
+    "city.about": "Jedes Mal, wenn du nach Hause kommst.",
+    "of": "%d von %d",
+    "all-done": "Alle erreicht",
+    "step": "Ziel %d",
+    "steps": "Alle Ziele",
+    "back": "Zurück"
+  }
+}

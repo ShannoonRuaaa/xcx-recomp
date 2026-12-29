@@ -17,7 +17,9 @@
 // at +0x20 (-1: nowhere) and the part's world matrix at +0x4b0, whose position is at +0x4e0 (main+0x1c5b20).
 // The party: four slots of 0x14 bytes at [main+0x1d55110] +0xc, the leader's first: the member's actor handle, their
 // Skell's at +4 (0 without one; it stays there while they are out of it), and the byte at +0xa is 1 while they are on foot.
-// What it is: the row of its table (an enemy's CHR_EnList, a member's DEF_PcList) is the halfword at +0x28c.
+// What it is: the row of its table (an enemy's CHR_EnList, a member's DEF_PcList) is the halfword at +0x28c. The byte at
+// +0xb4 is 5 for an enemy, whose family is the halfword at +0x3d66 of its *(actor+0x200): the play statistic, 512 to 1023,
+// that the game counts its defeat under (main+0x83b5c reads both as it counts one).
 // Its arts: *(actor+0x1e0) holds them, *(+0x12b8) of that the records, 0x130 bytes each, the palette's eight first: the
 // art's id at +0x38 (-1 none), the seconds left at +0x48, the charge at +0x4c (main+0x3d58c0, the AI's GetRecastState).
 // *(actor+0x1e0)'s *(+0x28) is what the pad drives (main+0x1eefc4): the palette's cursor at +0xc, 0 to 7 a slot, 8 the
@@ -153,6 +155,18 @@ int battle_actor_row(uint64_t act, uint32_t *out) {
     uint16_t row = 0;
     if (!act || !rd(act + 0x28c, &row, 2) || !row) return 0;
     *out = row;
+    return 1;
+}
+
+int battle_actor_family(uint64_t act, uint32_t *out) {
+    uint8_t type;
+    uint16_t family;
+    if (!act || !rd(act + 0xb4, &type, 1)) return 0;
+    if (type != 5) return *out = 0, 1;
+    // an enemy taken away between these reads can give another's family for one look: a light on or off for a tenth of a second
+    const uint64_t part = rd64(act + 0x200);
+    if (!part || !rd(part + 0x3d66, &family, 2)) return 0;
+    *out = family >= 512 && family < 1024 ? family : 0;
     return 1;
 }
 

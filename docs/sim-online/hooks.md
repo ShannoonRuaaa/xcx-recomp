@@ -87,7 +87,7 @@ hands it to the game's own apply function ([squad-tasks.md](squad-tasks.md)).
 
 | Site | What the game does there | What we do (`runtime/sim_online.c`) |
 |---|---|---|
-| 0x78b290, 0x78b294, 0x78b298 | the load scene (update main+0x78b180, state 3) adds the box's Online and Offline rows | adds Co-op (row 0x140a, blank in the DE; grayed by patch page word +0x4c8 without a co-op add-on), then Hybrid (row 0x140b) only while page word +0x4cc says the Online mode row is Hybrid, then Offline |
+| 0x78b290, 0x78b294, 0x78b298 | the load scene (update main+0x78b180, state 3) adds the box's Online and Offline rows | adds Co-op (row 0x140a, blank in the DE; grayed by patch page word +0x4c8 without a co-op add-on, or while a mod that isn't for co-op runs), then Hybrid (row 0x140b) only while page word +0x4cc says the Online mode row is Hybrid, then Offline |
 | 0x78b2dc | state 4: the box's answer arrives (w20, 1-based) | `sim_prompt_answer` (slot 24, `blr`): sets the Online mode row from the choice, applies it, returns 1 (online) or 2 (offline), which the site at 0x78b2e0 moves to w20 for the game's own test (a host function's own write to x19-x28 would be lost: the generated code keeps them in locals across a call) |
 
 Patch page +0x4c8 to +0x4d3 are data words (the place of slots 25 and 26: the box's flags, and the Hybrid flag as the

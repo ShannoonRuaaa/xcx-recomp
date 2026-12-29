@@ -7,6 +7,7 @@
 #include "mod_internal.h"
 #include "mod_rules.h"
 #include "mod_state.h"
+#include "mod_tutorials.h"
 #include "romfs_mods.h"
 #include "platform/platform.h"
 #include "test_hooks.h"
@@ -84,6 +85,38 @@ void mod_game_answers_drop(const char *owner) { mod_rules_script_drop(owner); }
 int mod_game_flag(const char *owner, const char *name, uint32_t value) { return mod_action_flag(owner, name, value); }
 int mod_game_give(const char *owner, uint32_t type, uint32_t id, uint32_t count) { return mod_action_item(owner, type, id, count); }
 int mod_game_toast(const char *owner, const char *text) { return mod_action_toast(owner, text); }
+int mod_game_tutorial(const char *owner) { return mod_tutorials_ask(owner); }
+
+int mod_game_there(const char *owner) {
+    char why[ROMFS_MOD_WHY];
+    if (!romfs_mods_settled()) return 0;
+    const uint32_t gen = romfs_mods_generation();   // the answers below may be of the mod before a switch or an update until all three have read it
+    const int unmet = romfs_mods_unmet(owner, why, sizeof why);
+    if (unmet == ROMFS_MOD_BUILDING) return -1;
+    return mod_state_read(gen) && mod_rules_read(gen) && (unmet || mod_state_owner_on(owner));
+}
+
+int mod_game_features_known(void) { return mod_capabilities_ready(); }
+
+int mod_game_loaded(ModGameEvent *e) {
+    uint32_t a[MOD_EV_ARGS] = {0};
+    if (!mod_events_loaded(a)) return 0;
+    const ModEvent now = {.kind = MOD_EV_SAVE_LOADED, .a = {a[0]}};
+    fill(&now, e);
+    e->fired_ns = kern_now_ns();
+    int coming = 0;
+    plat_mutex_lock(&qlock);
+    for (unsigned i = head; i != tail; i++) coming |= queue[i % (QUEUE + 1)].kind == MOD_EV_SAVE_LOADED;
+    e->seq = seqs[MOD_EV_SAVE_LOADED];
+    plat_mutex_unlock(&qlock);
+    return !coming;
+}
+
+int mod_game_feats_declare(const char *owner, const ModFeatSet *set, char *err, size_t cap) {
+    return mod_feats_declare(owner, MOD_FEATS_SCRIPT, set, err, cap);
+}
+void mod_game_feats_drop(const char *owner) { mod_feats_drop(owner, MOD_FEATS_SCRIPT); }
+int mod_game_feat(const char *owner, const char *id, int raise, uint32_t value) { return mod_feats_report(owner, id, raise, value); }
 
 int mod_game_flag_get(const char *owner, const char *name, uint32_t *value) { return mod_state_flag_value(owner, name, value); }
 int mod_game_value_get(const char *owner, const char *name, uint32_t *value) {
@@ -99,8 +132,8 @@ _Static_assert(MOD_RULES_SCRIPT_ANSWERS >= MOD_LIMIT * MOD_QUESTIONS, "room for 
 uint32_t mod_game_let_in_generation(void) { return mod_rules_mods_generation() + 1; }
 
 int mod_game_let_in(const char *owner) {
-    // A Lua package runs until the game restarts, while its data half follows the Mods tab: a mod switched off since it
-    // was on is left out, so it is never half on.
+    // The script of a mod that waits for the next start runs on while its data half follows the Mods tab: a mod switched off
+    // since it was on is left out, so it is never half on.
     static struct { char id[65]; uint32_t gen; int ok; } seen[MOD_GAME_OWNERS];   // the mod worker's alone
     const uint32_t gen = mod_rules_mods_generation();
     int i = 0;
@@ -110,7 +143,7 @@ int mod_game_let_in(const char *owner) {
     char why[ROMFS_MOD_WHY];
     int ok = romfs_mods_unmet(owner, why, sizeof why) == 0;
     if (ok && mod_rules_mod_off(owner))
-        ok = 0, snprintf(why, sizeof why, "it was switched off in the Mods tab (its script stops at the next start)");
+        ok = 0, snprintf(why, sizeof why, "it was switched off in the Mods tab");
     // Before the first look at the mods (a script's init) the capabilities a mod requires aren't registered yet: no
     // now, asked again after it, and nothing to tell.
     if (!gen) return ok;

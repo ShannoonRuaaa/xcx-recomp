@@ -30,7 +30,8 @@ WIN = os.name == 'nt'
 EXE, LIB = ('.exe', '.dll') if WIN else ('', '.so')
 OTHER = module(more_handlers=[('on_started', b'')])
 ODD = 'a b \u0436\u0438 \u96ea'
-READY = (3, 'it is ready and is used from the next start of the game')   # made in this run
+READY = (0, '')   # made in this run, or before it
+NEXT = (3, 'it is ready and is used from the next start of the game')   # made in this run, for a mod with a part that only a start reads
 FAKE = r'''
 #include <stdio.h>
 #include <string.h>
@@ -63,7 +64,7 @@ class Game(unittest.TestCase):
         env = dict(os.environ, PATH=str(Path(CC).parent) + os.pathsep + os.environ['PATH'])
         cls.wasm2c = os.environ.get('XCX_WASM2C') or build_wasm2c.build(Path(CC).with_name('clang++' + EXE), top / f'wasm2c{EXE}')
         libs = ['-static', '-lbcrypt', '-lwinmm'] if WIN else ['-lm', '-lpthread', '-ldl']
-        jobs = [[*B.SOURCES[1:], *(R / f'{n}.c' for n in ('wasm_setup', 'wasm_lib')), ROOT / 'tests' / 'wasm_make_check.c', '-std=gnu17', '-w', '-DXCX_NO_TEST_HOOKS', '-I', R, '-o', cls.exe, *libs]]
+        jobs = [[*B.SOURCES[1:], *(R / f'{n}.c' for n in ('wasm_setup', 'wasm_lib', 'mod_in_play')), ROOT / 'tests' / 'wasm_make_check.c', '-std=gnu17', '-w', '-DXCX_NO_TEST_HOOKS', '-I', R, '-o', cls.exe, *libs]]
         for name, flags in (('slow', ('-DSLEEP=60', '-DBAD_VERSION=0')), ('other', ('-DSLEEP=0', '-DBAD_VERSION=1'))):
             (top / f'{name}.c').write_text(FAKE)
             jobs.append([top / f'{name}.c', *flags, '-w', *(['-static'] if WIN else []), '-o', top / f'{name}{EXE}'])
@@ -128,7 +129,7 @@ class Game(unittest.TestCase):
         p = self.start(*what)
         said = p.communicate(timeout=170)[0].decode('utf-8', 'replace').replace('\r', '')   # past the 90 s of done: and the 60 s for the worker (wasm_make_check.c)
         self.assertEqual(p.returncode, 0, said)
-        return {m[1]: (int(m[2]), m[3]) for m in re.finditer(r'^(\S+) (\d) (.*)$', said, re.M)}, said
+        return {m[1]: (int(m[2]), m[3]) for m in re.finditer(r'^(?!reloads)(\S+) (\d) (.*)$', said, re.M)}, said
 
     def whole(self, n):
         """n notes, each with its library, and nothing else."""
@@ -148,13 +149,28 @@ class Game(unittest.TestCase):
         got, said = self.run_game('ask:one', 'ask:two', 'done:one', 'done:two')
         self.assertEqual((got['one'], got['two']), (READY, READY), said)
         self.assertEqual(said.count('made ready in'), 2)
-        self.assertIn('reloads 2 checks 2', said)
+        self.assertIn('reloads 2 checks 2 ended 2', said)
+        self.assertNotIn('ended before', said)
         self.whole(2)
         was = sorted((p.name, p.stat().st_mtime_ns) for p in self.built.iterdir())
         got, said = self.run_game('ask:one', 'ask:two', 'sleep:500')
         self.assertEqual((got['one'][0], got['two'][0]), (0, 0), said)
         self.assertNotIn('log:', said)
         self.assertEqual(sorted((p.name, p.stat().st_mtime_ns) for p in self.built.iterdir()), was)
+
+    def test_when_a_late_library_lets_the_mod_in(self):
+        data = module()
+        whole = {'id': 'x', 'script': 'main.wasm', 'requires': ['wasm-mods'], 'logic': {'rules': []}, 'flags': {}}
+        self.mod('now', data, whole)
+        self.mod('key', data, whole | {'tables': {}})      # a key that only a start reads, or one of a later version
+        (self.mod('files', data, whole) / 'romfs').mkdir()
+        (self.mod('ini', data, whole) / 'mod.ini').write_text('')
+        self.mod('old', data, whole | {'api': 1})
+        names = ('now', 'key', 'files', 'ini', 'old')
+        got, said = self.run_game(*[f'ask:{n}' for n in names], *[f'done:{n}' for n in names])
+        self.assertEqual(got, {'now': READY, **dict.fromkeys(names[1:], NEXT)}, said)
+        got, said = self.run_game(*[f'ask:{n}' for n in names])
+        self.assertEqual(got, dict.fromkeys(names, READY), said)
 
     def test_a_mod_without_one_is_not_held(self):
         (self.game / 'mods' / 'plain').mkdir()
@@ -210,7 +226,7 @@ class Game(unittest.TestCase):
         both = [self.start(*words), self.start(*words)]
         for p in both:
             said = p.communicate(timeout=170)[0].decode()
-            self.assertEqual(re.findall(r'^m\d ([023])', said, re.M)[-3:], ['3'] * 3, said)
+            self.assertEqual(re.findall(r'^m\d ([023])', said, re.M)[-3:], ['0'] * 3, said)
             self.assertNotIn('ready.', said)
         self.whole(3)
 
@@ -236,6 +252,19 @@ class Game(unittest.TestCase):
         self.record(self.setup_dir)
         got, said = self.run_game('ask:m', 'done:m')
         self.assertEqual(got['m'], READY, said)
+
+    def test_a_release_is_tried_on_a_mod(self):
+        """What the release scripts run over the finished folder (tools/wasm_mod/build_mod.py, try_release)."""
+        self.key.unlink(missing_ok=True)
+        B.try_release(self.setup_dir, SYSROOT)
+        self.assertFalse(self.key.exists())   # and leaves nothing in the user's folder
+        part = self.dir / 'part'
+        self.make_setup(part, self.no_program())
+        try:
+            with self.assertRaisesRegex(RuntimeError, 'the release makes no library of a mod: '):
+                B.try_release(part, SYSROOT)
+        finally:
+            self.unlink_setup(part)
 
     def no_program(self):
         """A wasm2c cut short. Not a file of text: Windows takes that for a 16-bit program and waits for a click on its message."""
@@ -321,6 +350,46 @@ class Game(unittest.TestCase):
         self.assertEqual(got['m'], READY, said)
         self.whole(1)
 
+    def test_a_mod_with_two_files(self):
+        """Its script and the one that draws: it comes in when both are ready, and one that can't be is what its row says."""
+        d = self.mod('m', module(), {'script': 'main.wasm', 'draw': 'box.wasm', 'requires': ['wasm-mods']})
+        got, said = self.run_game('ask:m', 'done:m')
+        self.assertEqual(got['m'], (2, "The mod's .wasm file is missing."), said)
+        (d / 'box.wasm').write_bytes(OTHER)
+        got, said = self.run_game('ask:m', 'done:m')
+        self.assertEqual(got['m'], READY, said)          # though its script's was there from the start
+        self.whole(2)
+        self.mod('m', module(), {'draw': 'main.wasm', 'requires': ['wasm-mods']})   # only one that draws, made already
+        got, said = self.run_game('ask:m')
+        self.assertEqual(got['m'], (0, ''), said)
+
+    def test_a_mod_with_a_page(self):
+        """The file of "menu" is made like the others, beside them or alone (docs/mod-screens.md)."""
+        menu = {'list': 'intel', 'label': 'x', 'screen': 'page.wasm'}
+        d = self.mod('m', module(), {'script': 'main.wasm', 'menu': menu, 'requires': ['wasm-mods']})
+        got, said = self.run_game('ask:m', 'done:m')
+        self.assertEqual(got['m'], (2, "The mod's .wasm file is missing."), said)
+        (d / 'page.wasm').write_bytes(OTHER)
+        got, said = self.run_game('ask:m', 'done:m')
+        self.assertEqual(got['m'], READY, said)
+        self.whole(2)
+        self.mod('n', OTHER, {'menu': {**menu, 'screen': 'main.wasm'}, 'requires': ['wasm-mods']})   # only a page, made already
+        got, said = self.run_game('ask:n')
+        self.assertEqual(got['n'], (0, ''), said)
+
+    def test_what_can_be_switched_in_play(self):
+        yes = [{}, {'card': {'tagline': 'x', 'romfs': 1}, 'applies': 'restart', 'depends': ['other'], 'conflicts': [{'id': 'b', 'version': '1.x'}]},
+               {'was': {'settings': {'a': ['b']}}, 'settings': {'title': 'x'}, 'logic': {}, 'api': 2},
+               {'tutorial': {'tab': 'field', 'title': 'title', 'pages': [{'picture': 'tutorial/1.jpg', 'text': 'one'}]}},
+               {'credits': [{'names': ['Ann']}], 'saves_need': {'which': 'none'}, 'positions': {'back': [1]}}]
+        no = [{'api': 1}, {'features': ['x']}, {'rows': {}}, {'a-later-key': 1}]
+        for i, more in enumerate(yes + no):
+            self.mod(f'm{i}', module(), {'script': 'main.wasm', 'requires': ['wasm-mods'], **more})
+        _, out = self.run_game(*(f'in_play:m{i}' for i in range(len(yes + no))))
+        for i, more in enumerate(yes + no):
+            with self.subTest(more=more):
+                self.assertIn(f'm{i} in play: {int(i < len(yes))}', out)
+
     def test_a_run_that_only_looks(self):
         self.mod('m', module())
         got, said = self.run_game('look', 'ask:m', 'sleep:300', 'ask:m')
@@ -391,6 +460,16 @@ class Game(unittest.TestCase):
         self.whole(2)
         self.run_game('ask:one', 'ask:two', 'sleep:300')
         self.assertEqual(len(asked.read_text().split()), 2)   # and not at a start with nothing to make
+        first = self.game, self.built
+        for name in ('xcx-setup.appimage', 'xcx-setup'):   # renamed by the player
+            other = self.dir / name
+            self.new_game(f'game of {name}', setup=False)
+            self.appimage(other, self.setup_dir)
+            self.record(other)
+            self.mod('one', module())
+            got, said = self.run_game('ask:one', 'done:one')
+            self.assertEqual(got['one'], READY, said)
+        self.game, self.built = first
         asked.unlink()
         self.mod('junk', b'not wasm')
         got, said = self.run_game('ask:junk', 'done:junk')
@@ -448,7 +527,7 @@ class Game(unittest.TestCase):
         os.utime(note, (1e9, 1e9))
         self.mod('n', OTHER)
         got, said = self.run_game('ask:m', 'ask:n', 'done:n', 'sleep:4000')   # the worker cleans up after its last mod
-        self.assertEqual((got['m'][0], got['n'][0]), (0, 3), said)
+        self.assertEqual((got['m'][0], got['n'][0]), (0, 0), said)
         self.assertTrue(note.is_file() and (self.built / lib).is_file())   # the oldest, but on
         self.assertEqual({p.name for p in self.built.glob(f'*{LIB}')}, {json.loads(p.read_text())['library'] for p in self.built.glob('*.json')})
         self.assertEqual(len(list(self.built.glob(f'*-{"0" * 16}{LIB}.json'))), 100)

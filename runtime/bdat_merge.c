@@ -537,12 +537,13 @@ typedef struct {
 static void event(Events *ev, int kind, int mod, const char *fmt, ...) __attribute__((format(printf, 4, 5)));
 static void event(Events *ev, int kind, int mod, const char *fmt, ...) {
     static const char *const names[] = {"priority", "left out", "caveat", "adds nothing", "partly alike", "patched",
-                                        "kept"};
+                                        "overlap", "kept"};
     if (kind == 0) ev->s->priority++;
     else if (kind == 1) ev->s->left_out++;
     else if (kind == 2) ev->s->caveats++;
     else if (kind == 3) ev->s->adds_nothing++;
-    else if (kind == 4) ev->s->partly_alike++;   // "patched" and "kept" lines are no events (docs/bdat-merge.md, "The report")
+    else if (kind == 4) ev->s->partly_alike++;   // "patched", "overlap" and "kept" lines are no events
+                                                 // (docs/bdat-merge.md, "The report")
     if (!ev->note) return;
     char line[700];
     int n = snprintf(line, sizeof line, "%s: ", names[kind]);
@@ -557,7 +558,84 @@ static void event(Events *ev, int kind, int mod, const char *fmt, ...) {
         if ((unsigned char)*c < 0x20) *c = ' ';
     ev->note(ev->ctx, line);
 }
-enum { PRIORITY, LEFT_OUT, CAVEAT, ADDS_NOTHING, PARTLY_ALIKE, PATCHED, KEPT };
+enum { PRIORITY, LEFT_OUT, CAVEAT, ADDS_NOTHING, PARTLY_ALIKE, PATCHED, OVERLAP, KEPT };
+
+// ---- overlaps: the values two mods both change in one table, alike or not, for the mod catalog's attention
+// (runtime/mod_catalog_attention.c). Of more than two mods on one value each lower one is compared with the one whose
+// value is used. One "overlap" line per pair of mods and table (bdat_merge.h, "overlap: ..."): how
+// many of those values are the same in both and how many differ, and a fingerprint of each mod's values there, so an
+// acknowledgement of the difference can tell when either mod's values change; and, when every value they set
+// differently is in one column, that column (the catalog can then name the setting more closely than the table).
+#define OVERLAP_MAX 64   // pairs per table; more are not reported (a table that many mods change is rare)
+typedef struct {
+    uint8_t hi, lo;
+    uint32_t same, differ;
+    uint64_t fhi, flo;
+    uint32_t col;    // the column name hash of the values set differently, while they are all in one column
+    uint8_t mixed;   // they are in several columns (or a whole added row)
+} Overlap;
+typedef struct { Overlap v[OVERLAP_MAX]; int n, more; } Overlaps;   // more: a pair found no room
+
+static uint64_t fold(uint64_t h, const void *p, size_t n) {
+    for (size_t i = 0; i < n; i++) h = (h ^ ((const uint8_t *)p)[i]) * 0x100000001b3ull;
+    return h;
+}
+
+// h with the place (row id r, column c) and the value of t's row mr column c folded in: text by its bytes.
+static uint64_t fold_cell(uint64_t h, const Tab *t, uint32_t mr, uint32_t r, uint32_t c) {
+    uint32_t at[2] = {r, c};
+    h = fold(h, at, sizeof at);
+    if (IS_STR(ctype(t, c))) {
+        size_t n;
+        const char *s = cstr(t, mr, c, &n);
+        return fold(h, s, n);
+    }
+    return fold(h, cell(t, mr, c), TSIZE[ctype(t, c)]);
+}
+
+static Overlap *overlap_of(Overlaps *o, int hi, int lo) {
+    for (int i = 0; i < o->n; i++)
+        if (o->v[i].hi == hi && o->v[i].lo == lo) return &o->v[i];
+    if (o->n == OVERLAP_MAX) return o->more = 1, NULL;
+    Overlap *v = &o->v[o->n++];
+    *v = (Overlap){(uint8_t)hi, (uint8_t)lo, 0, 0, 0xcbf29ce484222325ull, 0xcbf29ce484222325ull, 0, 0};
+    return v;
+}
+
+// The name a mod's JSON table gives table name (its file name, when that is not the 8 hex digits of a hash), or NULL.
+static const char *json_table_name(const BdatInput *m, uint32_t name) {
+    for (int i = 0; i < m->njson; i++) {
+        const char *s = m->json[i].stem;
+        size_t n = strlen(s), hex = 0;
+        while (hex < n && strchr("0123456789abcdefABCDEF", s[hex])) hex++;
+        if (n == 8 && hex == 8) continue;
+        if (bdat_merge_name_hash(s, n) == name) return s;
+    }
+    return NULL;
+}
+
+// v's values set differently: one more, in column hash col (or in a whole row: mixed).
+static void differ_in(Overlap *v, uint32_t col, int whole_row) {
+    if (whole_row || (v->differ && v->col != col)) v->mixed = 1;
+    v->col = col;
+    v->differ++;
+}
+
+// One line per pair: "overlap: <lower mod>: with <higher mod>: table <hash>[ <name>]: N same, M differ, <fingerprint
+// of the higher mod's values> <the lower one's>[, column <hash>]" (the column when every differing value is in it).
+static void overlap_lines(Events *ev, const Overlaps *o, uint32_t table) {
+    if (o->more) event(ev, OVERLAP, -1, "table %08X: more than %d pairs of mods; the others are not reported", table, OVERLAP_MAX);
+    for (int i = 0; i < o->n; i++) {
+        const Overlap *v = &o->v[i];
+        const char *nm = json_table_name(&ev->mods[v->lo], table);
+        if (!nm) nm = json_table_name(&ev->mods[v->hi], table);
+        char col[24] = "";
+        if (v->differ && !v->mixed) snprintf(col, sizeof col, ", column %08X", v->col);
+        event(ev, OVERLAP, v->lo, "with %s: table %08X%s%s: %u same, %u differ, %016llX %016llX%s",
+              ev->mods[v->hi].name, table, nm ? " " : "", nm ? nm : "", v->same, v->differ, (unsigned long long)v->fhi,
+              (unsigned long long)v->flo, col);
+    }
+}
 
 static void rowname(const Tab *t, uint32_t r, char *out, size_t cap) {
     if (ctype(t, 0) == 9) snprintf(out, cap, "row %u (key %08X)", t->base + r, key(t, r));
@@ -937,11 +1015,6 @@ void bdat_merge_set_old(const BdatOldTable *v, int n) {
     nold_tables = n;
 }
 
-static uint64_t fold(uint64_t h, const void *p, size_t n) {
-    for (size_t i = 0; i < n; i++) h = (h ^ ((const uint8_t *)p)[i]) * 0x100000001b3ull;
-    return h;
-}
-
 // What table t holds, as one number: its columns and rows, without the debug names and whatever a mod tool writes another
 // way (the order of the texts, the word kept in the string table).
 static uint64_t table_sum(const Tab *t) {
@@ -1129,7 +1202,7 @@ static int found_by_zone(uint32_t name);
 // Which of the base table's rows are taken away ("$remove"; docs/bdat-merge.md, "Removed rows"), into gone (1 + the
 // mod): a row the highest of the mods that remove it takes away stays away, unless a mod above it changes the row or
 // the changes of another mod, or a table of its that is used whole, hold its key.
-static void take_away(Job *j, const int *P, int np, uint16_t *gone) {
+static void take_away(Job *j, const int *P, int np, uint16_t *gone, Overlaps *lap) {
     const Tab *t = j->b;
     Events *ev = j->ev;
     int hash = ctype(t, 0) == 9, any = 0;
@@ -1168,10 +1241,27 @@ static void take_away(Job *j, const int *P, int np, uint16_t *gone) {
         } else {
             gone[r] = (uint16_t)(top + 1);
         }
-        for (int w = 0; !kept && w < np; w++) {   // the edits of the others to it are lost
+        // what another mod wants of the row than the one that decides it, for the catalog: the row as one value. Kept,
+        // the highest mod that changes it decides (none: another table's row does); what the others that change it set
+        // is compared cell by cell (merge_table).
+        int decides = kept ? -1 : top;
+        for (int w = 0; kept && w < at && decides < 0; w++)
+            if (j->ch[P[w]]->mpos[r] != NONE && j->ch[P[w]]->edited[r]) decides = P[w];
+        for (int w = 0; w < np; w++) {
             int k = P[w];
             const Change *c = j->ch[k];
-            if (k == top || c->mpos[r] == NONE || !c->edited[r] || (c->removed && c->removed[r])) continue;
+            if (k == decides || c->mpos[r] == NONE || !c->edited[r]) continue;
+            int removes = c->removed && c->removed[r], alike = removes && !kept, hi = decides, lo = k;
+            Overlap *ov = decides < 0 || (kept && !removes) ? NULL : overlap_of(lap, hi, lo);
+            if (ov) {
+                if (alike) ov->same++;
+                else differ_in(ov, 0, 1);
+                for (uint32_t col = 0; col < t->cc; col++) {
+                    ov->fhi = fold_cell(ov->fhi, j->m[hi], j->ch[hi]->mpos[r], t->base + r, col);
+                    ov->flo = fold_cell(ov->flo, j->m[lo], j->ch[lo]->mpos[r], t->base + r, col);
+                }
+            }
+            if (kept || removes) continue;
             if (!lost[k]++) {
                 first[k] = r;
                 by[k] = top;
@@ -1216,6 +1306,8 @@ static int merge_table(Job *j, int *P, int np, Buf *out, char *why, size_t why_c
     uint8_t *drop = NULL;
     Set added = {0};
     int ok = 0;
+    Overlaps lap;   // the values two mods both change here (overlap_lines)
+    lap.n = lap.more = 0;
     if (!gone) goto oom;
     if (owner >= 0) {
         const Change *c = j->ch[owner];
@@ -1226,7 +1318,7 @@ static int merge_table(Job *j, int *P, int np, Buf *out, char *why, size_t why_c
         if (!grow(&seq, &cap, t->rc + 1)) goto oom;
         for (uint32_t r = 0; r < t->rc; r++) seq[n++] = (Entry){r, 0, 0};
     }
-    take_away(j, P, np, gone);
+    take_away(j, P, np, gone, &lap);
     // rows the other mods add, after the layout's: by key, the higher mod's; without keys, each list once
     for (uint32_t i = 0; keyed && i < n; i++)
         if (seq[i].kind && !set_add(&added, key(j->m[seq[i].mod], seq[i].row))) goto oom;
@@ -1266,9 +1358,21 @@ static int merge_table(Job *j, int *P, int np, Buf *out, char *why, size_t why_c
                                 other = seq[x];
                                 seq[x] = (Entry){i, 1, (uint8_t)k};
                             }
-                            if (!same_row(j->m[seq[x].mod], seq[x].row, j->m[other.mod], other.row))
+                            const Tab *om = j->m[other.mod];
+                            int alike = same_row(j->m[seq[x].mod], seq[x].row, om, other.row);
+                            if (!alike)
                                 event(ev, PRIORITY, -1, "table %08X: added row (key %08X): %s's, not %s's", t->name,
                                       kv, ev->mods[seq[x].mod].name, ev->mods[other.mod].name);
+                            Overlap *ov = seq[x].mod != other.mod ? overlap_of(&lap, seq[x].mod, other.mod) : NULL;
+                            if (ov) {   // the added row as one value, placed by its key
+                                if (alike) ov->same++;
+                                else differ_in(ov, 0, 1);
+                                const Tab *hm = j->m[seq[x].mod];
+                                for (uint32_t c = 0; c < hm->cc && c < om->cc; c++) {
+                                    ov->fhi = fold_cell(ov->fhi, hm, seq[x].row, kv, c);
+                                    ov->flo = fold_cell(ov->flo, om, other.row, kv, c);
+                                }
+                            }
                             break;
                         }
                     continue;
@@ -1302,10 +1406,18 @@ static int merge_table(Job *j, int *P, int np, Buf *out, char *why, size_t why_c
             for (uint32_t c = 0; c < cc; c++) {
                 if (same_cell(t, r, j->m[k], mr, c)) continue;
                 if (f[c].t) {   // a higher mod changed it too: its value is used
-                    if (!same_cell(src[f[c].t], f[c].r, j->m[k], mr, c)) {
+                    int hi = f[c].t - 1, alike = same_cell(src[f[c].t], f[c].r, j->m[k], mr, c);
+                    if (!alike) {
                         rowname(t, r, rn, sizeof rn);
                         event(ev, PRIORITY, -1, "table %08X %s column %u: %s's value, not %s's", t->name, rn, c,
-                              ev->mods[f[c].t - 1].name, ev->mods[k].name);
+                              ev->mods[hi].name, ev->mods[k].name);
+                    }
+                    Overlap *ov = overlap_of(&lap, hi, k);
+                    if (ov) {
+                        if (alike) ov->same++;
+                        else differ_in(ov, cname(t, c), 0);
+                        ov->fhi = fold_cell(ov->fhi, src[f[c].t], f[c].r, t->base + r, c);
+                        ov->flo = fold_cell(ov->flo, j->m[k], mr, t->base + r, c);
                     }
                     continue;
                 }
@@ -1377,6 +1489,7 @@ static int merge_table(Job *j, int *P, int np, Buf *out, char *why, size_t why_c
         snprintf(why, why_cap, "table %08X could not be written", t->name);
         goto done;
     }
+    overlap_lines(ev, &lap, t->name);
     ok = 1;
     goto done;
 oom:
