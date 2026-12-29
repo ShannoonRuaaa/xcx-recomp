@@ -708,11 +708,10 @@ class Journal(keep.Game):
     def test_canceled_while_it_goes_to_the_disk(self):
         self.have('1.0')
         self.library(*(hosted(i, '1.1', files={'mod.json': b'{"logic": {}, "version": "1.1"}', **{f'pictures/{k:02}.jpg': b'x' for k in range(20)}}) for i in NAMES))
-        out = self.run_game('start-set core,pack', XCX_TEST_BREAK='flush-stop:03.jpg')
+        out = self.run_game('start-set core,pack', XCX_TEST_BREAK='flush-stop:3')
         self.assertEqual((self.now(), self.leftovers()), (dict.fromkeys(NAMES, ('1.0', None)), []))
         tried = [int(line.split()[1]) for line in out if line.startswith('flushes ')]
-        self.assertTrue(tried, out)
-        self.assertLess(tried[0], 15)   # not all of them first
+        self.assertEqual(tried, [3], out)   # none after it
 
     def test_a_list_nobody_can_read_is_not_written(self):
         self.have('1.0')

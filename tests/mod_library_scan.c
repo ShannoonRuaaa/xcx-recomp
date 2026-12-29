@@ -21,7 +21,7 @@
 // "flush-late:<name>" not at first, "scan:<name>" another program
 // holds it for 30 ms once it is there, "late:<name>" a list of that name can't be written the first three times, "again:<name>" the
 // same after it was written once, with catalog.txt never written, "kept:<name>" a file of that name can't be deleted,
-// "stuck:<start>[,<start>]" no folder whose name starts so can be renamed, "flush-stop:<name>" the player cancels then; "flushes <n>" with a start: how many were tried.
+// "stuck:<start>[,<start>]" no folder whose name starts so can be renamed, "flush-stop:<n>" the player cancels as the n-th file is flushed; "flushes <n>" with a start: how many were tried.
 // "read-stop:<name>": the player cancels as the first block of a file of that name is read ("reads <n>": blocks of it), "unpack-stop:<name>" as it is written out of its archive.
 // XCX_TEST_LISTED=<start>: when "stuck:" first refuses a folder, those whose names start so are gone, as XCX Setup's listing deletes them.
 //
@@ -101,7 +101,8 @@ static void scanner(void *f) {   // another program reads a file that was just w
 }
 static int test_flush(const char *path) {
     flushes++;
-    if (broken("flush-stop:", path)) return cancel(), 1;   // canceled just after it
+    const char *b = getenv("XCX_TEST_BREAK");
+    if (b && !strncmp(b, "flush-stop:", 11) && flushes == atoi(b + 11)) return cancel(), 1;   // by number: the disk lists the files in any order
     static int scanned;
     if (broken("scan:", path) && !scanned++) plat_thread_spawn(scanner, plat_file_open(path), "scanner", 0), plat_sleep_ms(2);
     static int held;
