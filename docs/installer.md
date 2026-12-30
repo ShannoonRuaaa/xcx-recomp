@@ -134,7 +134,9 @@ what is in `mods/`:
 - Mods hosted in the library come file by file, each checked against the size and SHA-256 in the index: Lua mods, with
   the `mod.json`, texts, pictures and collections of their page, and mods that are a `mod.json` without a script (settings, rules or
   collections). An entry with `"install": 2` may also bring [WebAssembly modules](wasm-mods.md) (`.wasm`, 1 MB each, with a `mod.json`
-  and no `mod.ini`), `text/<language>.json` and `tutorial/<name>.jpg`; a version from before that lists it as needing a newer one.
+  in the mod's own folder,
+  and no `mod.ini`), `text/<language>.json`, `text/words.json` and `tutorial/<name>.jpg`. A build that reads `index-4.json` but knows only
+  way 1 lists it as needing a newer version; the older lists never have it.
   Only those file names are accepted (`package_name` in `installer/mods.py`). Lua mods are on when listed in
   `mods/enabled.txt` and apply when the game starts; the others switch like game-file mods.
 - A mod that needs a capability the game doesn't have ([mod-state.md](mod-state.md)) shows what it needs, and Install is

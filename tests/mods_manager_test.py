@@ -1111,6 +1111,10 @@ class ModsTest(unittest.TestCase):
         self.assertFalse([l for l in out if l.startswith('message 1')], out)
         self.assertEqual(sorted(p.name for p in (game / 'script').iterdir()), ['library.ini', 'main.lua', 'mod.json'])
         self.assertEqual(lists(game), (['both', 'draws', 'plain', 'script'], ['both', 'draws', 'page', 'script']))
+        out = self.library([script2, draws2], 'back script')   # to the version with the module, texts and tutorial, and all of it
+        self.assertFalse([l for l in out if l.startswith('message 1')], out)
+        old = {name[len('mods/script/'):]: data for name, data in files.items() if name.startswith('mods/script/')}
+        self.assertEqual({p.relative_to(game / 'script').as_posix(): p.read_bytes() for p in (game / 'script').rglob('*') if p.is_file() and p.name != 'library.ini'}, old)
         out = self.library([script2, draws2], 'off draws;remove draws;remove script')
         self.assertFalse([l for l in out if l.startswith(('message 1', 'after draws lua 1', 'after script lua 1'))], out)
         self.assertEqual(lists(game), (['both', 'plain'], ['both', 'page']))
@@ -1137,6 +1141,8 @@ class ModsTest(unittest.TestCase):
         self.assertEqual([l.split()[1] for l in out if l.startswith('entry ')], [e['id'] for e in good])
         self.assertEqual([e['id'] for e in bad + good if mods.package_ok(e)], [e['id'] for e in good])   # Setup's rule is the same
         self.assertFalse(mods.package_ok(dict(good[0], install='2')))   # in a list of an older format nobody asked what that is
+        huge = way('huge', {**js, 'a.wasm': b'x'}, install=(1 << 64) + 2)   # a later way, not 2 with the top cut off
+        self.assertTrue(any(l.startswith('message 1') for l in self.library([huge], 'install huge')))
         text = (ROOT / 'runtime/mod_library.c').read_text(encoding='utf-8')
         self.assertIn(f'#define INSTALL_WAYS {mods.INSTALL_WAYS} ', text)
 

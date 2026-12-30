@@ -232,11 +232,15 @@ static int string(Json *j, char *out, size_t cap) {
     return 1;
 }
 
+// A number without its fraction; one past 64 bits is the largest there is.
 static int number(Json *j, uint64_t *v) {
     ws(j);
     if (j->p >= j->end || !isdigit((unsigned char)*j->p)) return 0;
     uint64_t x = 0;
-    while (j->p < j->end && isdigit((unsigned char)*j->p)) x = x * 10 + (uint64_t)(*j->p++ - '0');
+    while (j->p < j->end && isdigit((unsigned char)*j->p)) {
+        const uint64_t d = (uint64_t)(*j->p++ - '0');
+        x = x > (UINT64_MAX - d) / 10 ? UINT64_MAX : x * 10 + d;
+    }
     while (j->p < j->end && strchr(".eE+-0123456789", *j->p)) j->p++;
     *v = x;
     return 1;
