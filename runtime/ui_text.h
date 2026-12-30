@@ -983,7 +983,13 @@ const char *ui_text_lang(const char *switch_code);
 
 // Resolve the same system font for language detection, the menu and the spoils panel.
 // The caller owns the bytes. NULL means there is no usable face.
+#ifdef __cplusplus
+extern "C" {
+#endif
 uint8_t *menu_font_read(const char *lang, char *path, size_t cap, uint64_t *size, int *face);
+#ifdef __cplusplus
+}
+#endif
 
 // Menu text follows XCX_MENU_LANG live, or the system UI locale when unset.
 const char *menu_text(UiTextId id);
