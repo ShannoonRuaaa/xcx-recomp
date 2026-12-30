@@ -610,6 +610,7 @@ class ModsTest(unittest.TestCase):
                  pictures={'path': 'links/a', 'cover': 5, 'gallery': ['x']}, gamefiles=False, about='x', size='big'),
             dict(base, id='word', kind='romfs', install='3'), dict(base, id='half', kind='romfs', install=1.5),
             dict(base, id='Bad Id', kind='shader-pack', install=3), dict(base, id='now', kind='shader-pack', install=1),
+            dict(base, id='also-now', kind='shader-pack', install=2),
             self.hosted('good', {'mod.ini': b'x', 'main.lua': b'x'})[0]]
 
     def test_what_a_mod_says_of_itself_comes_from_regular_files(self):
@@ -1067,6 +1068,77 @@ class ModsTest(unittest.TestCase):
         out = self.library([lie, changed], 'install lie;install changed', files={**a, **b})
         self.assertEqual(len([l for l in out if l.startswith('message 1')]), 2, out)
         self.assertFalse([l for l in out if l.startswith('after') and ' 1 ' in l])
+
+    WASM, NEEDS = b'\0asm\1\0\0\0', b'"requires": ["wasm-mods", "wasm-draw", "mod-screens"]'
+
+    def way2(self, id_, files, kind='lua', **more):
+        entry, at = self.hosted(id_, files, kind=kind, **more)
+        return dict(entry, install=2), at
+
+    def test_modules_from_the_library(self):
+        # way 2: a .wasm beside a mod.json, as a script, as what draws or as a page, alone or beside a script in Lua; with its
+        # texts and tutorial; on, updated, off, removed
+        long = b'd' * 58 + b'.wasm'
+        script, a = self.way2('script', {'mod.json': b'{"script": "a.wasm", %s}' % self.NEEDS, 'a.wasm': self.WASM, 'info.ini': b'license=MIT\n',
+                                         'text/en.json': b'{"format": 1}', 'text/zh-Hans.json': b'{}', 'text/words.json': b'{}',
+                                         'tutorial/page_1.jpg': b'jpg'})
+        draws, b = self.way2('draws', {'mod.json': b'{"draw": "%s", %s}' % (long, self.NEEDS), long.decode(): self.WASM}, 'romfs')
+        page, c = self.way2('page', {'mod.json': b'{"menu": {"list": "intel", "label": "{t}", "screen": "p.wasm"}, %s}' % self.NEEDS,
+                                     'p.wasm': self.WASM, 'text/en.json': b'{}'}, 'romfs')
+        both, d = self.way2('both', {'mod.json': b'{"script": "main.lua", "draw": "box.wasm", %s}' % self.NEEDS, 'main.lua': b'x=1', 'box.wasm': self.WASM})
+        plain, e = self.way2('plain', {'mod.ini': self.INI % b'plain', 'main.lua': b'x=1'})
+        entries, files = [script, draws, page, both, plain], {**a, **b, **c, **d, **e}
+        ids = [m['id'] for m in entries]
+        out = self.library(entries, ';'.join(f'install {i};on {i}' for i in ids), files=files)
+        self.assertFalse([l for l in out if l.startswith('message 1')], out)
+        self.assertEqual({l for l in out if l.startswith('after ')}, {f'after {m["id"]} {m["kind"]} 1 1' for m in entries})
+        game = Path(self.tmp.name) / 'game'
+        for name, data in files.items():
+            self.assertEqual((game / name[5:]).read_bytes(), data)
+        lists = lambda at: tuple(sorted((at / f).read_text().split()) for f in ('enabled.txt', 'romfs-enabled.txt'))
+        self.assertEqual(lists(game), (['both', 'plain', 'script'], ['both', 'draws', 'page', 'script']))
+        # the same with XCX Setup
+        index = self.write_library(entries, files)
+        self.assertEqual([m['wants'] for m in index.values()], [[]] * 5)
+        for mid in index:
+            self.setup_installs(index[mid])
+        for name, data in files.items():
+            self.assertEqual((mods.mods_dir(self.dest) / name[5:]).read_bytes(), data)
+        # an update to Lua leaves nothing of the module, and a mod that only draws may get a script
+        script2, a = self.hosted('script', {'mod.json': b'{"script": "main.lua"}', 'main.lua': b'x=1'})
+        draws2, b = self.way2('draws', {'mod.json': b'{"script": "a.wasm", "draw": "a.wasm", %s}' % self.NEEDS, 'a.wasm': self.WASM})
+        out = self.library([script2, draws2], 'install script;install draws', files={**a, **b})
+        self.assertFalse([l for l in out if l.startswith('message 1')], out)
+        self.assertEqual(sorted(p.name for p in (game / 'script').iterdir()), ['library.ini', 'main.lua', 'mod.json'])
+        self.assertEqual(lists(game), (['both', 'draws', 'plain', 'script'], ['both', 'draws', 'page', 'script']))
+        out = self.library([script2, draws2], 'off draws;remove draws;remove script')
+        self.assertFalse([l for l in out if l.startswith(('message 1', 'after draws lua 1', 'after script lua 1'))], out)
+        self.assertEqual(lists(game), (['both', 'plain'], ['both', 'page']))
+
+    def test_what_an_entry_of_way_2_may_hold(self):
+        js, base = {'mod.json': b'x'}, {'mod.ini': b'x', 'main.lua': b'x'}
+        way = lambda i, files, kind='lua', install=2: dict(self.hosted(i, files, kind=kind)[0], install=install)
+        sized = lambda e, n: dict(e, files=[dict(f, size=n) if f['name'].endswith('.wasm') else f for f in e['files']])
+        bad = [way('one', {**js, 'a.wasm': b'x'}, install=1), way('one-draws', {**js, 'a.wasm': b'x'}, 'romfs', 1),
+               self.hosted('no-way', {**js, 'a.wasm': b'x'})[0], way('one-text', {**base, 'text/en.json': b'x'}, install=1),
+               way('one-tip', {**base, 'tutorial/1.jpg': b'x'}, install=1),
+               way('ini', {'mod.ini': b'x', 'a.wasm': b'x'}), way('ini-too', {**js, **base, 'a.wasm': b'x'}),
+               way('alone', {'a.wasm': b'x'}), way('no-script', js), way('draws-lua', {**js, 'main.lua': b'x', 'a.wasm': b'x'}, 'romfs'),
+               sized(way('large', {**js, 'a.wasm': b'x'}), (1 << 20) + 1)]
+        bad += [way('name%d' % i, {**js, 'a.wasm': b'x', n: b'x'}) for i, n in enumerate((
+            'A.wasm', 'a.WASM', 'a.b.wasm', '.wasm', 'a' * 59 + '.wasm', 'a/b.wasm', 'romfs/a.wasm', 'card/a.wasm', 'a.wasm\n', 'a.dll', 'a.so',
+            'mods-built/a.dll', 'mods-built/a.json', 'main.c', 'src/main.c', 'a.wat', 'romfs/a.bdat', 'variants/a/b', 'cheats/a.txt', 'art/a.png',
+            'text/en.txt', 'text/EN.json', 'text/zh-hans.json', 'text/.json', 'text/a/en.json', 'text/english.json', 'text/en-.json', 'text/en.json\n',
+            'text/../en.json', 'Text/en.json', 'tutorial/1.png', 'tutorial/a.b.jpg', 'tutorial/.jpg', 'tutorial/A.jpg', 'tutorial/a/1.jpg', 'tutorial/1.jpg\n'))]
+        good = [way('most', {**js, 'a_-9.wasm': b'x', 'b.wasm': b'x'}), sized(way('full', {**js, 'a.wasm': b'x'}), 1 << 20),
+                way('draws', {**js, 'a.wasm': b'x'}, 'romfs'), way('data', js, 'romfs'),
+                way('words', {**base, **js, 'text/pt-BR.json': b'x', 'text/ja.json': b'x', 'text/words.json': b'x', 'tutorial/a_-1.jpg': b'x'})]
+        out = self.library(bad + good)
+        self.assertEqual([l.split()[1] for l in out if l.startswith('entry ')], [e['id'] for e in good])
+        self.assertEqual([e['id'] for e in bad + good if mods.package_ok(e)], [e['id'] for e in good])   # Setup's rule is the same
+        self.assertFalse(mods.package_ok(dict(good[0], install='2')))   # in a list of an older format nobody asked what that is
+        text = (ROOT / 'runtime/mod_library.c').read_text(encoding='utf-8')
+        self.assertIn(f'#define INSTALL_WAYS {mods.INSTALL_WAYS} ', text)
 
     def test_what_an_entry_of_index_4_says(self):
         file = lambda n: {'name': n, 'size': 1, 'sha256': 'ab' * 32}

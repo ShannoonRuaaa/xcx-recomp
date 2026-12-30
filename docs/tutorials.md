@@ -109,7 +109,7 @@ What opens it is one of these:
 - Turning the mod on in play is enough, pictures included. A tutorial that changed under a mod already used in this run shows its new
   pages from the next start, and a save that has seen the old ones doesn't open them by itself; one that couldn't be used is read again when its `mod.json` changes. The same goes for a second folder of the same mod: in one run the first one's
   tutorial counts.
-- In the online mod library, put such a mod up as a zip: one listed file by file can't bring `text/` and `tutorial/`.
+- A mod hosted in the [online mod library](https://github.com/jmars125/xcx-recomp-mods) brings `text/` and `tutorial/` like its other files.
 - `"id"` isn't used here: the mod's own id is what a save keeps, so never change that.
 - In co-op each player sees their own, as with a toast. The enemies move on, for everyone, and a
   fight that takes in the reader lets them go, with the window still up. An enemy's attack counts even if the reader has not drawn a weapon.
