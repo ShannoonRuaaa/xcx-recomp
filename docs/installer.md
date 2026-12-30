@@ -282,7 +282,8 @@ ship as a patch of the game's copy instead of the whole file: [file-patches.md](
 The game has the same manager in its [Mod Catalog](mod-catalog.md) (`runtime/mod_library.c`: WinHTTP downloads on Windows,
 curl on Linux, `runtime/mod_zip.c` unpacks), with the same checks and folder layout, `MOD_ROOT` included, except
 that it reads every name as UTF-8 and refuses one that is not (Setup reads a name without the zip's UTF-8 flag as
-CP437), refuses a path of 1024 bytes or more than 128 parts, and compares case in ASCII only. Both write
+CP437), refuses a path of 1024 bytes or more than 128 parts, refuses game files whose `mod.json` names a script, a drawing or a
+page that the zip doesn't have, and compares case in ASCII only. Both write
 `mods/<id>/library.ini` (name, author, version, kind; a part also group and group_name), so each sees the other's
 installs and updates. Both also read a mod's own descriptions there (`description`,
 `description.zh-Hans`), and neither removes a mod that comes with XCX Recomp. Setup knows those by the folders it

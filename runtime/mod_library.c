@@ -1926,12 +1926,15 @@ static const char *install_job(const Entry *e, const char *staged) {
             err = !zip ? "the download could not be read back" : on_quiet && !quiet_room(unpacked) ? NO_ROOM
                        : mod_zip_unpack_romfs(zip, (size_t)size, staged);
             if (err) fail(!zip || !strcmp(err, MOD_ZIP_NO_MEMORY) ? MODLIB_WHY_OTHER
-                          : !strcmp(err, MOD_ZIP_NOT_WRITTEN) ? write_why(r->size) : MODLIB_WHY_BAD_FILE, err);
+                          : !strcmp(err, MOD_ZIP_NOT_WRITTEN) ? write_why(r->size) : !strcmp(err, MOD_ZIP_SCRIPT) ? MODLIB_WHY_SCRIPT : MODLIB_WHY_BAD_FILE, err);
             free(zip);
             char romfs[4300];
             join(romfs, sizeof romfs, staged, "romfs");
-            if (!err && plat_fs_kind(romfs) != PLAT_FS_DIR && (!data_only(staged) || draws(staged)))   // programs come from the library itself
-                err = fail(MODLIB_WHY_BAD_FILE, "the zip has a script, a drawing or a page and no game files");
+            // programs come from the library itself: a mod.json that names one would be a mod without it
+            if (!err && plat_fs_kind(romfs) != PLAT_FS_DIR && (!data_only(staged) || draws(staged)))
+                err = fail(draws(staged) || script_mod(staged) ? MODLIB_WHY_SCRIPT : MODLIB_WHY_BAD_FILE, "the zip has a script, a drawing or a page and no game files");
+            else if (!err && (script_mod(staged) || draws(staged)))
+                err = fail(MODLIB_WHY_SCRIPT, MODLIB_NAMES_PROGRAM);
         }
         plat_fs_unlink(path);
         return err;

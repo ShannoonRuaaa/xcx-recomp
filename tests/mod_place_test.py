@@ -125,6 +125,10 @@ class Place(keep.Game):
                             entry, files = self.with_files(after) if 'romfs' in new else hosted('shelf', '2.0', after)
                             self.library((dict(entry, kind='lua' if new in ('ini', 'json') else 'romfs'), files))
                             out = self.run_game('install shelf;replace shelf')
+                            if new == 'json, romfs':   # no zip brings a script: the copy before it stays, on as it was
+                                self.assertEqual(tree(self.root / 'shelf'), before, out)
+                                self.assertEqual(self.on_in(), [] if how == 'off' else was)
+                                continue
                             self.assertEqual(tree(self.root / 'shelf'), after, [x for x in out if x.startswith('message')])
                         else:   # the game ended between the renames and the lists
                             put(self.root / 'shelf', after)

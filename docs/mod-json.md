@@ -210,7 +210,7 @@ parts. `builtin` and `default` belong to the mods that come with the game: see [
 | `CHANGELOG.md`, `CHANGELOG.<language>.md` | the Versions tab | yes |
 | `card/`, `pictures/` | pictures | yes |
 | `collections/` | [collections](#collections) | yes |
-| `main.lua`, or the files `script`, `draw` and `menu` name | the script, at most 64 KiB, or 1 MiB for a `.wasm` one | no: a zip never brings a script |
+| `main.lua`, or the files `script`, `draw` and `menu` name | the script, at most 64 KiB, or 1 MiB for a `.wasm` one | no: a zip never brings a script, and one with a script that its mod runs, beside game files, is not installed |
 
 ## Where the game keeps things
 

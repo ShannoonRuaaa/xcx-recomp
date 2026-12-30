@@ -131,6 +131,38 @@ class ModZip(unittest.TestCase):
                        'text/en.json': 'Mod/Text/en.json', 'tutorial/1.jpg': 'Mod/tutorial/1.jpg',
                        'art/a.png': 'Mod/art/a.png'})
 
+    def test_a_script_beside_game_files(self):
+        """Refused, as by Setup: installed without its script it would be half a mod. One in a folder beside the mod is no part of it."""
+        why = "the zip has a script beside its game files, which can't be installed from a zip"
+        game = 'M/romfs/bdat/a.bdat'
+        json = lambda name, script='main.lua': (name, b'{"script": "%s"}' % script.encode(), 'deflate')
+        for names in (['M/mod.ini', 'M/main.lua'], [json('M/mod.json'), 'M/main.lua'], [json('M/mod.json', 'box.wasm'), 'M/box.wasm'],
+                      ['M/Main.LUA', 'M/x.txt', 'M/Mod.INI'], [json('mod.json', 'x.wasm'), 'x.wasm'], [json('m/mod.json'), 'M/a.lua'],
+                      [('mod.json', b'{"draw": "a.wasm"}', 'deflate'), 'a.wasm'], [('M/mod.json', b'{"menu": {"screen": "a.wasm"}}', 'deflate'), 'M/a.wasm']):
+            for entries in ([game, *names], [*names, game]):
+                with self.subTest(entries):
+                    self.refuses(entries, why)
+        for names in (['M/main.lua'], ['M/mod.ini', 'M/other.lua'], ['N/mod.ini', 'N/main.lua'], ['mod.ini', 'M/main.lua'], ['mod.json', 'a.lua']):
+            with self.subTest(names):
+                self.installs([game, *names], {'romfs/bdat/a.bdat': game})
+        for names in ([json('MM/mod.json'), 'MM/main.lua'], [json('N/mod.json', 'a.wasm'), 'N/a.wasm']):
+            with self.subTest(names):
+                self.assertEqual(self.unpack([game, *names]), ('ok', {'romfs/bdat/a.bdat': game.encode()}))
+        # several romfs folders: the mod of each, and above them
+        two = ['v1/romfs/bdat/a.bdat', 'v1b/romfs/bdat/b.bdat', 'V2/romfs/bdat/c.bdat']
+        for names in ([json('mod.json'), 'main.lua'], [json('V1/mod.json'), 'v1/main.lua'], ['mod.ini', 'main.lua'], ['v2/mod.ini', 'v2/main.lua']):
+            with self.subTest(names):
+                self.refuses([*two, *names], why)
+        for names in ([], [json('v/mod.json'), 'v/main.lua'], [json('mod.json')], [json('v1/mod.json'), 'v2/main.lua'], ['x/mod.ini', 'x/main.lua']):
+            with self.subTest(names):
+                self.assertEqual(self.unpack([*two, *names]), ('ok', {'romfs/' + n.split('romfs/')[1]: n.encode() for n in two}))
+        # a long mod.json, as Setup reads it: a page or a drawing, but no script past 64 KiB; and one that can't be read
+        long = lambda body: ('mod.json', b'{"x": "' + b'x' * 70000 + b'", ' + body + b'}', 'deflate')
+        self.refuses(['M/romfs/bdat/a.bdat', long(b'"menu": {"screen": "a.wasm"}'), 'a.wasm'], why)
+        self.assertEqual(self.unpack([game, long(b'"script": "main.lua"'), 'main.lua'])[0], 'ok')
+        # so many that looking in each would take long
+        self.assertEqual(self.unpack([game, *[(f'n{i}/mod.json', b'{}', 'deflate') for i in range(400)]])[0], 'ok')
+
     def test_variants_beside_romfs(self):
         """a mod's variants (docs/mod-settings.md, "Variants"): the folder variants/ and all below it, as Setup places it"""
         self.installs(['romfs/bdat/a.bdat', 'mod.json', 'variants/timer-wiiu/bdat/common/BTL_Arts.json',
@@ -214,6 +246,10 @@ class ModZip(unittest.TestCase):
         # several romfs folders: the game files, and a mod.json that belongs to none of them is left out
         self.installs(['a/romfs/bdat/a.bdat', 'b/romfs/bdat/b.bdat', 'c/mod.json'],
                       {'romfs/bdat/a.bdat': 'a/romfs/bdat/a.bdat', 'romfs/bdat/b.bdat': 'b/romfs/bdat/b.bdat'})
+
+    def test_a_script_mod_alone_says_why(self):
+        for names in (["mod.ini", "main.lua"], ["bdat/a.bdat", "Mod/mod.ini", "Mod/main.lua"], [("M/mod.json", b"{\"script\": \"a.wasm\"}", "deflate"), "M/a.wasm"]):
+            self.refuses(names, "the zip has a script beside its game files, which can't be installed from a zip")
 
     def test_no_script_or_program_is_placed(self):
         # beside the romfs folder they are left out. Below it they are files of the game like any other: it asks for

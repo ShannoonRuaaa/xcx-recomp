@@ -520,7 +520,7 @@ int cat_queue_status(CatQueueStatus *s) {
     if (q->state == CAT_QUEUE_FAILED) {
         if (q->file_why.archive || q->file_why.layout || q->file_why.other) cat_file_why(&q->file_why, s->why, sizeof s->why);
         else cat_why_text(q->why ? q->why : MODLIB_WHY_OTHER, CAT_JOB_INSTALLING, q->message, s->why, sizeof s->why);
-        s->fetched = !q->files && (q->why == MODLIB_WHY_OFFLINE || q->why == MODLIB_WHY_CHECKSUM || q->why == MODLIB_WHY_SPACE || q->why == MODLIB_WHY_BAD_FILE);
+        s->fetched = !q->files && (q->why == MODLIB_WHY_OFFLINE || q->why == MODLIB_WHY_CHECKSUM || q->why == MODLIB_WHY_SPACE || q->why == MODLIB_WHY_BAD_FILE || q->why == MODLIB_WHY_SCRIPT);
     }
     return s->state;
 }

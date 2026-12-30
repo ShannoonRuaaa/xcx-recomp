@@ -824,7 +824,7 @@ class ModsTest(unittest.TestCase):
 
     INSTALLED, UPDATED, REMOVED, FAILED = 1, 2, 3, 4
     (NONE, OFFLINE, CHECKSUM, SPACE, IN_USE, NEEDS_GAME, NOT_LISTED, OTHER_SITE, LIST_TOO_NEW, KEPT_YOURS, SAME_ID, BAD_FILE,
-     CANT_WRITE, LUA_LIMIT, OTHER, STOPPED, FILES_LIMIT, COOP_ROOM) = range(18)
+     CANT_WRITE, LUA_LIMIT, OTHER, STOPPED, FILES_LIMIT, COOP_ROOM, SCRIPT) = range(19)
 
     def last(self, entries, script, **env):
         """[(id, outcome, reason)] after each step of script, the steps run on their own library."""
@@ -832,10 +832,24 @@ class ModsTest(unittest.TestCase):
             out = self.library(entries, script)
         return [(i, int(o), int(r)) for i, o, r in (line.split()[1:] for line in out if line.startswith('last '))]
 
+    def test_a_linked_zip_whose_mod_json_names_a_program(self):
+        """Not installed without it (mod_zip_test.py has the scripts found by their names). Here the lines mod_library_scan.c reads instead of a zip."""
+        game = {'romfs/bdat/a.bdat': b'x'}
+        for i, (card, said) in enumerate(((b'{}', (self.INSTALLED, self.NONE)), (b'{"script": "gone.lua"}', (self.FAILED, self.SCRIPT)),
+                                          (b'{"draw": "a.wasm"}', (self.FAILED, self.SCRIPT)), (b'{"menu": {"screen": "a.wasm"}}', (self.FAILED, self.SCRIPT)))):
+            data = b''.join(b'%d %s\n' % (len(d), n.encode()) + d for n, d in {**game, 'mod.json': card}.items())
+            path = Path(self.tmp.name) / f'z{i}.zip'
+            path.write_bytes(data)
+            e = dict(id=f'z{i}', kind='romfs', name='Z', author='a', version='1', homepage='https://example.invalid', url='file:' + path.as_posix(),
+                     size=len(data), sha256=hashlib.sha256(data).hexdigest(), install=1, needs=[])
+            with self.subTest(card):
+                self.assertEqual(self.last([e], f'install z{i}'), [(f'z{i}', *said)])
+                self.assertEqual((Path(self.tmp.name) / 'game' / f'z{i}').exists(), said[0] == self.INSTALLED)
+
     def test_the_header_numbers_the_reasons_as_these_tests_do(self):
         text = (ROOT / 'runtime' / 'mod_library.h').read_text(encoding='utf-8')
         names = re.findall(r'MODLIB_WHY_(\w+)(?: = 0)?,? *(?://.*)?\n', text[text.index('MODLIB_WHY_NONE = 0'):text.index('};', text.index('MODLIB_WHY_NONE = 0'))])
-        self.assertEqual([getattr(self, n) for n in names], list(range(18)))
+        self.assertEqual([getattr(self, n) for n in names], list(range(19)))
 
     def test_why_an_install_failed(self):
         good, files = self.hosted('good', {'mod.ini': self.INI % b'good', 'main.lua': b'x=1'})

@@ -585,6 +585,14 @@ class AutoUpdate(keep.Game):
         self.look()
         self.assertEqual((self.files(), self.waiting()), ([], {}))
 
+    def test_a_zip_that_would_lose_its_script_is_fetched_once(self):
+        files = {'romfs/bdat/a.bdat': b'x'}
+        self.have(archive('shelf', '1.0', files))
+        self.library(archive('shelf', '1.1', {**files, 'mod.json': b'{"id": "shelf", "script": "main.lua"}'}))
+        self.held('its mod.json names a script')
+        self.look()
+        self.assertEqual((self.files(), self.here('shelf'), self.waiting()), ([], '1.0', {}), self.log)
+
     def test_a_held_version_is_fetched_once(self):
         self.have(mod('shelf', '1.0'), mod('desk', '1.0'))
         saves, need = {'saves_need': {'which': 'every'}}, {'depends': [{'id': 'desk', 'version': '2.0'}]}

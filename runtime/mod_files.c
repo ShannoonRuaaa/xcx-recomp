@@ -71,7 +71,7 @@ static int library_why(const ModFileError *e) {
     default: return MODLIB_WHY_BAD_FILE;
     }
     if (e->other) return e->other == MOD_FILE_NOT_IT ? MODLIB_WHY_CHECKSUM : e->other == MOD_FILE_NEEDS_GAME ? MODLIB_WHY_NEEDS_GAME
-                              : e->other == MOD_FILE_SCRIPT ? MODLIB_WHY_BAD_FILE : MODLIB_WHY_OTHER;
+                              : e->other == MOD_FILE_SCRIPT ? MODLIB_WHY_SCRIPT : MODLIB_WHY_OTHER;
     return e->layout == MOD_LAYOUT_NO_MEMORY ? MODLIB_WHY_OTHER : MODLIB_WHY_BAD_FILE;
 }
 
@@ -398,12 +398,12 @@ static int read_archive(ModFile *f, const char *path, const char *top, ModArchiv
     }
     const ModLayoutGame game = {game_has, NULL};
     if (!mod_layout_plan(&f->list, &game, top ? pick : NULL, &f->layout)) {
-        if (!f->sha256[0] && f->layout.error == MOD_LAYOUT_NO_FILES && holds_script(&f->list, &f->layout)) return err->other = MOD_FILE_SCRIPT, 0;
+        if (f->layout.error == MOD_LAYOUT_NO_FILES && holds_script(&f->list, &f->layout)) return err->other = MOD_FILE_SCRIPT, 0;
         err->layout = f->layout.error;
         memcpy(err->detail, f->layout.detail, sizeof err->detail);
         return 0;
     }
-    if (!f->sha256[0] && holds_script(&f->list, &f->layout)) return err->other = MOD_FILE_SCRIPT, 0;   // the library's own were looked at there
+    if (holds_script(&f->list, &f->layout)) return err->other = MOD_FILE_SCRIPT, 0;   // the library's own too: its list doesn't say what is in a zip
     for (int i = 0; i < f->layout.npicks; i++) f->unpacked += (uint64_t)f->list.entry[f->layout.picks[i].entry].size;
     f->picked = top != NULL;
     return f->read = 1;
@@ -642,7 +642,7 @@ static int fill_file(Install *in, ModFile *f, const char *staged, ModFileError *
     in->total = in->base + f->unpacked;
     if (!mod_archive_unpack(from, &f->list, f->layout.picks, f->layout.npicks, staged, going, in, &ar))
         return archive_error(err, ar.why, ar.detail);
-    return f->sha256[0] || !names_code(staged, err);
+    return !names_code(staged, err);
 }
 
 static const char *fill(void *ctx, int i, const char *staged, int *why) {

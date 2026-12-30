@@ -66,6 +66,7 @@ const char *menu_text(UiTextId id) {
     case UI_CAT_JOB_WHY_SAME_ID: return "same id";
     case UI_CAT_ORDER_WHY_LUA_LIMIT: return "only %d";
     case UI_CAT_WHY_COOP_ROOM: return "leave the room";
+    case UI_CAT_JOB_WHY_SCRIPT: return "runs code of its own";
     case UI_CAT_JOB_CANT_INSTALL: return "not installed.";
     case UI_CAT_JOB_CANT_UPDATE: return "not updated.";
     case UI_CAT_JOB_CANT_REMOVE: return "not removed.";
@@ -254,8 +255,10 @@ int main(void) {
     SAYS(t, "");
     cat_why_text(MODLIB_WHY_COOP_ROOM, 0, "", t, sizeof t);
     SAYS(t, "leave the room");
+    cat_why_text(MODLIB_WHY_SCRIPT, 0, "", t, sizeof t);
+    SAYS(t, "runs code of its own");
     // one this file does not know yet
-    cat_why_text(MODLIB_WHY_COOP_ROOM + 1, CAT_JOB_UPDATING, "English", t, sizeof t);
+    cat_why_text(MODLIB_WHY_SCRIPT + 1, CAT_JOB_UPDATING, "English", t, sizeof t);
     SAYS(t, "not updated. Why: English");
 
     // the library's reason reaches the row; what the player kept is no failure, and a question is nothing to report

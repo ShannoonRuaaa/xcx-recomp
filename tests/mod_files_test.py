@@ -436,7 +436,7 @@ class ModFilesTest(unittest.TestCase):
         self.assertIn('unknown', self.run_steps(('look', self.down / 'gone.zip')))
 
     def test_a_script_in_a_mod_without_game_files(self):
-        for script, state in ((False, 'done 0'), (True, 'failed 11')):
+        for script, state in ((False, 'done 0'), (True, 'failed 18')):
             data = {'mod.json': json.dumps({'name': 'x', **({'script': 'main.lua'} if script else {})}).encode(), 'readme.txt': b'hi'}
             self.assertIn(f'set {state} own', self.install(self.file('own.zip', make_zip(data))))
             self.assertEqual(self.here(), [] if script else ['own'])
@@ -455,6 +455,14 @@ class ModFilesTest(unittest.TestCase):
                 self.assertTrue(any(line.startswith('why 0 0 4|') for line in self.run_steps(('look', file))))
                 self.install(file)
                 self.assertEqual(self.here(), [])
+                # the library's own file, picked by the player: no other rule
+                data = file.read_bytes()
+                self.entries = [{'id': 'kit', 'kind': 'romfs', 'name': 'Kit', 'version': '1', 'requires': [], 'description': '', 'author': 'A', 'license': '', 'homepage': '',
+                                 'url': 'https://example.com/kit.zip', 'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data)}]
+                out = self.run_steps(('listed', '*', str(len(data))), ('look', file), ('install', file))
+                self.assertIn('is kit|Kit|||1', out)
+                self.assertEqual((sum(line.startswith('why 0 0 4|') for line in out), self.here()), (2, []), out)
+                self.entries = None
         many = {'romfs/chr/np/a.wimdo': b'x', **{f'd{i}/mod.json': b'{}' for i in range(20000)}, **{f'e{i}/a.lua': b'' for i in range(20000)}}
         at = time.monotonic()
         self.assertIn('is many|many|zip||0', self.run_steps(('look', self.file('many.zip', make_zip(many)))))

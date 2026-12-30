@@ -34,7 +34,7 @@ files, pictures, archives inside the archive. Files under the chosen top that th
 (a mod may add files) but named, since a misplaced file is the usual reason a mod does nothing.
 
 runtime/mod_layout.c holds the same rules for the game, and tests/mod_layout_c_test.py compares the two: a change here goes
-there too. Only refuse_script_mod is Setup's alone.
+there too. refuse_script_mod is in runtime/mod_zip.c and runtime/mod_files.c.
 
 A script mod, Lua or WebAssembly (refuse_script_mod), is refused: its script runs from the mod's own folder, never from
 the game's files, and a mod that is a program is unpacked into mods/ by hand (docs/lua-mods.md, docs/wasm-mods.md).

@@ -17,6 +17,7 @@
 #include "mod_ids.h"
 #include "mod_library.h"
 #include "mod_read.h"
+#include "mod_zip.h"
 #include "platform/platform.h"
 #include "romfs_mods.h"
 #include "shader_prepare.h"
@@ -545,11 +546,16 @@ static int one_group(Look *l) {
             modlib_quiet_drop(m->id);
             break;
         }
-        if (err) {
+        const int never = err && (!strcmp(err, MOD_ZIP_SCRIPT) || !strcmp(err, MODLIB_NAMES_PROGRAM));   // it won't be otherwise tomorrow
+        if (err && !never) {
             failed(l, m, err);
             continue;
         }
-        m->staged = 1;
+        m->staged = 1;   // noted by hold, too
+        if (never) {
+            hold(l, &w, m, err, 0);
+            continue;
+        }
         snprintf(dir, sizeof dir, "%s/%s", romfs_mods_dir(), m->id);
         int how;
         const char *no = judge(m, dir, next, why, sizeof why, &how);
