@@ -1140,6 +1140,7 @@ typedef enum {
     UI_CAT_FILE_WHY_NO_FILES,
     UI_CAT_FILE_WHY_NO_GAME,
     UI_CAT_FILE_WHY_SCRIPT,
+    UI_CAT_FILE_WHY_LISTED,
     UI_CAT_FILE_FROM_FILE,   // the button in the catalog's footer line, and its box
     UI_CAT_FILE_LIST_HINT,   // under the list
     UI_CAT_FILE_LOOKING,   // before the first look is done

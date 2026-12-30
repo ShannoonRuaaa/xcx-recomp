@@ -186,6 +186,7 @@ void cat_file_why(const ModFileError *e, char *out, size_t cap) {
     }
     if (!e->archive && !e->layout)
         id = e->other == MOD_FILE_NEEDS_GAME ? UI_CAT_JOB_WHY_NEEDS_GAME : e->other == MOD_FILE_NO_GAME ? UI_CAT_FILE_WHY_NO_GAME
-             : e->other == MOD_FILE_SCRIPT ? UI_CAT_FILE_WHY_SCRIPT : UI_CAT_FILE_WHY_CHANGED;
-    snprintf(out, cap, "%s", menu_text(id));
+             : e->other == MOD_FILE_SCRIPT ? UI_CAT_FILE_WHY_SCRIPT : e->other == MOD_FILE_LISTED ? UI_CAT_FILE_WHY_LISTED : UI_CAT_FILE_WHY_CHANGED;
+    if (id == UI_CAT_FILE_WHY_LISTED) snprintf(out, cap, menu_text(id), e->detail);
+    else snprintf(out, cap, "%s", menu_text(id));
 }

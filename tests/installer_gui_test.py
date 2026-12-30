@@ -650,7 +650,7 @@ class WindowTest(unittest.TestCase):
     def test_an_entry_for_a_newer_version_stays_after_an_action(self):
         from installer import mods
         index = Path(self.tmp.name) / 'index-4.json'
-        index.write_text(json.dumps({'format': 4, 'mods': [{'id': 'later', 'kind': 'shader-pack', 'name': 'Later', 'install': 3}]}))
+        index.write_text(json.dumps({'format': 4, 'mods': [{'id': 'later', 'kind': 'shader-pack', 'name': 'Later', 'install': 4}]}))
         folder = self.folder('a')
         page = self.mods_page(folder, mods.status(folder, mods.fetch_index(str(index))))
         self.assertEqual(list(page.shown), ['later'])

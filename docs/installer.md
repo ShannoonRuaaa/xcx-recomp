@@ -137,6 +137,11 @@ what is in `mods/`:
   in the mod's own folder,
   and no `mod.ini`), `text/<language>.json`, `text/words.json` and `tutorial/<name>.jpg`. A build that reads `index-4.json` but knows only
   way 1 lists it as needing a newer version; the older lists never have it.
+  With `"install": 3` the mod's own files come from the library in the same way, and its game files from the zip on its author's page that
+  `"zip"` names (`url`, `sha256`, `size`; at most 1 GB). Of that zip an install takes `romfs/`, which it must have, and beside it `minimap/`,
+  `mapscreen/`, `collectopedia/`, `variants/` and `art/`; the rest, a script too, is left out (`mod_zip_unpack_game_files` in
+  `runtime/mod_zip.c`, `game_files_plan` in `installer/mod_layout.py`). Nothing is placed until both parts are there and checked. Picking that
+  zip as a file is refused, with the name of the mod to install from the library.
   Only those file names are accepted (`package_name` in `installer/mods.py`). Lua mods are on when listed in
   `mods/enabled.txt` and apply when the game starts; the others switch like game-file mods.
 - A mod that needs a capability the game doesn't have ([mod-state.md](mod-state.md)) shows what it needs, and Install is

@@ -123,12 +123,13 @@ class Place(keep.Game):
                         if how in ('update', 'off'):
                             put(self.root / 'shelf', before)
                             entry, files = self.with_files(after) if 'romfs' in new else hosted('shelf', '2.0', after)
-                            self.library((dict(entry, kind='lua' if new in ('ini', 'json') else 'romfs'), files))
+                            if new == 'json, romfs':   # its script from the library, its game files from the zip
+                                zipped, files = self.with_files({n: d for n, d in after.items() if n.startswith('romfs/')})
+                                entry, own = hosted('shelf', '2.0', {n: d for n, d in after.items() if not n.startswith('romfs/')})
+                                entry.update(install=3, zip={k: zipped[k] for k in ('url', 'sha256', 'size')})
+                                files = {**files, **own}
+                            self.library((dict(entry, kind='lua' if new in ('ini', 'json', 'json, romfs') else 'romfs'), files))
                             out = self.run_game('install shelf;replace shelf')
-                            if new == 'json, romfs':   # no zip brings a script: the copy before it stays, on as it was
-                                self.assertEqual(tree(self.root / 'shelf'), before, out)
-                                self.assertEqual(self.on_in(), [] if how == 'off' else was)
-                                continue
                             self.assertEqual(tree(self.root / 'shelf'), after, [x for x in out if x.startswith('message')])
                         else:   # the game ended between the renames and the lists
                             put(self.root / 'shelf', after)
