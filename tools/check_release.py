@@ -35,6 +35,7 @@ def main():
         with zipfile.ZipFile(package) as z:
             z.extractall(work)
         out = work / 'XCX-Setup'
+        mr.check_list(out)
         mr.check_folder(out)
         mr.check_bundle(out)
     elif package.name.endswith('.tar.gz'):
@@ -48,6 +49,7 @@ def main():
         for entry in ('AppRun', 'xcx-setup', 'python/bin/python3'):
             if not os.access(out / entry, os.X_OK):
                 sys.exit(f'{package.name}: {entry} is not executable after unpacking')
+        mr.check_list(out)
         mr.check_folder(out)
         mrl.check_glibc(out)
         mrl.check_bundle(out)
@@ -57,6 +59,7 @@ def main():
         subprocess.run([str(package), '--appimage-extract'], cwd=work, check=True, stdout=subprocess.DEVNULL,
                        env=dict(os.environ, APPIMAGE_EXTRACT_AND_RUN='1'))
         out = work / 'squashfs-root'
+        mr.check_list(out)
         mr.check_folder(out)
         mrl.check_glibc(out)
         mrl.check_bundle(out)

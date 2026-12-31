@@ -26,7 +26,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import extracted, game_files, ini, mod_folders, nup, whats_new
+from . import extracted, game_files, ini, mod_folders, nup, whats_new, whole
 from .layout import APP_ID, EXE, FFX_LICENSE_FILE, GAME_EXE, SUPPORTED, ffx_windows, version_tag
 from .shaders import (CHOICES, CLEAR_MARK, PREPARED, SEED_FILES, clear_cache, prepared_intact,  # noqa: F401
                       prepared_missing, shader_cache)
@@ -413,9 +413,9 @@ class Check(Step):
     def run(self, ctx):
         layout, rep, dest = ctx.layout, ctx.reporter, ctx.dest
         self.game_closed(ctx)
-        missing = layout.missing()
+        missing = layout.missing() or whole.problems(layout.root)
         if missing:
-            raise InstallError('check.release_incomplete', paths=missing[:5])
+            raise InstallError('check.release_incomplete', paths=whole.named(missing))
         if dest.exists() and not dest.is_dir():
             raise InstallError('check.dest_not_folder', path=str(dest))
         self.dest_ready(ctx)

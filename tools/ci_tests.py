@@ -306,6 +306,8 @@ TESTS = [
     (['tests/mod_catalog_lua_test.py', '-v'], BOTH, [], "a Lua mod's settings in the list of mods: the states and the texts"),
     (['tests/mod_catalog_running_test.py', '-v'], BOTH, [], "a running mod in the Cheats category counts as a cheat for achievements"),
     (['tests/ui_plural_test.py', '-v'], BOTH, [], "counted menu texts: one and many in English"),
+    (['tests/cloth_step_test.py', '-v'], BOTH, [],
+     'runtime/cloth_step.c: fixed-30 Hz cloth stepping and bone interpolation (needs clang)'),
 ]
 
 # (test, the OSes it is left out on, why)
@@ -346,7 +348,8 @@ LEFT_OUT = [
     ('tests/ground_builder_test.py', BOTH, 'run by Map pieces tests'),
     ('tests/map_ground_test.py', BOTH, 'run by Map pieces tests'),
     ('tests/map_sea_test.py', BOTH, 'run by Map pieces tests'),
-    ('tests/thread_stack_test.py, creator_layout_test.py, crash_watch_test.py', BOTH, 'run by Data table merge tests'),
+    ('tests/thread_stack_test.py, creator_layout_test.py, crash_watch_test.py, log_place_test.py', BOTH,
+     'run by Data table merge tests'),
     ('tests/state_log_test.py', BOTH, 'run by Content guard'),
     ('tests/ap_stub_test.py', BOTH, 'run by Mod manager tests'),
     ('tests/appendage_glyph_test.py', WINDOWS, 'its fixtures are POSIX only'),

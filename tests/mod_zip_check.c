@@ -55,7 +55,7 @@ int main(int argc, char **argv) {
     uint8_t *zip = malloc(size > 0 ? (size_t)size : 1);
     if (!zip || fread(zip, 1, (size_t)size, f) != (size_t)size) return 2;
     fclose(f);
-    const char *err = mod_zip_unpack_romfs(zip, (size_t)size, argv[2]);
+    const char *err = (getenv("XCX_TEST_GAME_FILES") ? mod_zip_unpack_game_files : mod_zip_unpack_romfs)(zip, (size_t)size, argv[2]);
     if (err) printf("error: %s\n", err);
     else printf("ok\n");
     free(zip);

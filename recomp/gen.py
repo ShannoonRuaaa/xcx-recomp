@@ -63,6 +63,7 @@ import saves_ask  # noqa: E402
 import stack_size  # noqa: E402
 import squad_position  # noqa: E402
 import dev_warp  # noqa: E402
+import cloth_step  # noqa: E402
 import grass_empty  # noqa: E402
 import render_lists  # noqa: E402
 import enemy_index  # noqa: E402
@@ -285,6 +286,7 @@ class Emitter:
         self.load_menu = load_menu.verified(mod)
         self.tutorials = tutorials.verified(mod)
         self.dev_warp = dev_warp.verified(mod)
+        self.cloth_step = cloth_step.verified(mod)
         self.grass_empty = grass_empty.verified(mod)
         self.render_lists = render_lists.verified(mod)
         self.layout_files = layout_files.verified(mod)
@@ -555,6 +557,8 @@ class Emitter:
                 raise ValueError(f'Session test: hook site {entry:#x} is in a function with an unresolved jump')
             if self.coop_hooks and coop_hooks.entry(mod, entry):
                 raise ValueError(f'Co-op session: hook site {entry:#x} is in a function with an unresolved jump')
+            if self.cloth_step and cloth_step.entry(mod, entry):
+                raise ValueError(f'Cloth step: hook site {entry:#x} is in a function with an unresolved jump')
             if self.native_ui and native_ui.entry(mod, entry):
                 raise ValueError(f'Native UI: hook site {entry:#x} is in a function with an unresolved jump')
             fb = f'fb_{entry:x}'
@@ -605,6 +609,8 @@ class Emitter:
             if self.session_test and (hook := session_test.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.coop_hooks and (hook := coop_hooks.entry(mod, entry)):
+                out.append('    ' + hook)
+            if self.cloth_step and (hook := cloth_step.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.native_ui and (hook := native_ui.entry(mod, entry)):
                 out.append('    ' + hook)
@@ -859,6 +865,8 @@ def chunk_text(name, number, emitter, fns):
         hook_header += '#include "avatar_hair.h"\n'
     if any('avatar_beard_' in s for s in body):
         hook_header += '#include "avatar_beard.h"\n'
+    if any('rt_cloth_step(' in s for s in body):
+        hook_header += '#include "cloth_step.h"\n'
     if any('grass_empty_' in s for s in body):
         hook_header += '#include "grass_empty.h"\n'
     if any('stack_size_' in s for s in body):
@@ -1179,6 +1187,7 @@ def main():
     load_menu.validate_patches(table)
     tutorials.validate_patches(table)
     dev_warp.validate_patches(table)
+    cloth_step.validate_patches(table)
     grass_empty.validate_patches(table)
     stack_size.validate_patches(table)
     mod_state.validate_patches(table)

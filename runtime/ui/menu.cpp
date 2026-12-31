@@ -535,8 +535,9 @@ static int fonts_up(float scale) {
         const char *code = kCjk[i].lang;
         char path[512];
         uint64_t size = 0;
-        if (!plat_font_path(code, path, sizeof path) || !(data[i] = plat_file_read(path, &size))) continue;
-        if (size <= 100) { free(data[i]); data[i] = NULL; continue; }
+        int face;
+        data[i] = menu_font_read(code, path, sizeof path, &size, &face);
+        if (!data[i]) continue;
         merged++;
         ImFontGlyphRangesBuilder b;
         b.AddText(ui_text_in("en", kCjk[i].name));
@@ -565,6 +566,7 @@ static int fonts_up(float scale) {
                                              UI_SWKBD_MOMENTARY_SHIFT, UI_UPD_CARD_KIND, UI_UPD_CARD_TITLE,
                                              UI_UPD_CARD_PRESS, UI_UPD_CARD_IMPORTANT, UI_UPD_CARD_READY,
                                              UI_UPD_CARD_READY_LINE, UI_UPD_CARD_READY_PRESS,     // the update cards
+                                             UI_UPD_CARD_GONE, UI_UPD_CARD_GONE_LINE, UI_UPD_CARD_GONE_PRESS,
                                              UI_COOP_ENDED, UI_COOP_RESTARTING, UI_COOP_YOURS,
                                              UI_COOP_PORT_BUSY};   // the co-op toasts
             for (UiTextId id : entry) b.AddText(ui_text_in(code, id));
@@ -576,10 +578,7 @@ static int fonts_up(float scale) {
         b.BuildRanges(&ranges[i]);
         ImFontConfig mc;
         mc.MergeMode = true;
-#ifndef _WIN32
-        // platform/linux.c uses NotoSansCJK-Regular.ttc. Its faces match kCjk (JP, KR, SC, TC).
-        mc.FontNo = i;
-#endif
+        mc.FontNo = face;
         mc.FontDataOwnedByAtlas = false;
         fa->AddFontFromMemoryTTF(data[i], (int)size, 26.0f * scale, &mc, ranges[i].Data);
     }

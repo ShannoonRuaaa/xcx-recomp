@@ -9,11 +9,11 @@
 #include "ui/page_cursor.h"
 
 enum { VIEW = 300 };
-static struct { float lead, tail; int buttons; bool classic; float apart; } page_is;   // apart: every button on its own line, this far apart
+static struct { float lead, tail; int buttons; bool classic; float apart; bool boxes, tabs; } page_is;   // apart: every button on its own line, this far apart
 static bool last_first;   // the first button is one the cursor starts on only when it is alone (the releases that were skipped)
 static PageCursor cur;
 static bool opening;
-static int at, chosen, bad;
+static int at, chosen, bad, stepped;   // stepped: the tabs asked for, one after another
 static float scroll, scroll_max, open_scroll;
 static int open_item;
 static const char *now = "";
@@ -59,10 +59,12 @@ static void frame(void) {
     if (ImGui::IsKeyPressed(ImGuiKey_PageUp)) ImGui::SetScrollY(ImGui::GetScrollY() - VIEW * 0.8f);
     ImGui::EndChild();
     if (page_is.classic) {
-        if (ImGui::Button("Close", ImVec2(200, 40))) chosen = kCloseButton;
-        page_close(&cur, all);
+        const bool pressed = ImGui::Button("Close", ImVec2(200, 40));
+        if (page_close(&cur, all, pressed)) chosen = kCloseButton;
     }
+    cur.boxes = page_is.boxes, cur.tabs = page_is.tabs;
     at = page_cursor(&cur, page, opening, open_item, open_scroll);
+    stepped += cur.tab_step;
     opening = false;
     scroll = page->Scroll.y, scroll_max = page->ScrollMax.y;
     ImGui::End();
@@ -78,9 +80,11 @@ static void press(ImGuiKey key, int times = 1) {
     }
 }
 
+static bool next_boxes, next_tabs;   // for the pages opened from here on
 static void open(const char *name, float lead, int buttons, float tail, bool classic, int item = kNoItem, float from = 0, float apart = 0) {
     now = name;
-    page_is = {lead, tail, buttons, classic, apart};
+    page_is = {lead, tail, buttons, classic, apart, next_boxes, next_tabs};
+    cur.on_tabs = false, stepped = 0;
     frames(2);
     open_item = item, open_scroll = from, opening = true;
     frames(3);
@@ -191,6 +195,58 @@ static void keys(bool pad) {
     }
 }
 
+// The tabs over the page: Up at its top goes to them, Left and Right ask for the next one there, Down and A come back.
+static void tabs(bool pad) {
+    const ImGuiKey up = pad ? ImGuiKey_GamepadDpadUp : ImGuiKey_UpArrow, down = pad ? ImGuiKey_GamepadDpadDown : ImGuiKey_DownArrow;
+    const ImGuiKey left = pad ? ImGuiKey_GamepadDpadLeft : ImGuiKey_LeftArrow, right = pad ? ImGuiKey_GamepadDpadRight : ImGuiKey_RightArrow;
+    const ImGuiKey a = pad ? ImGuiKey_GamepadFaceDown : ImGuiKey_Enter;
+    next_tabs = true;
+    for (int boxes = 0; boxes < 2; boxes++) {
+        next_boxes = boxes;
+        open("up to the tabs", 16, 8, 900, false);
+        CHECK(at == 0 && !cur.on_tabs);
+        press(right), CHECK(at == 1 && !stepped);   // on the page it goes between the buttons
+        press(up, boxes ? 1 : 2), CHECK(cur.on_tabs && at == kNoItem && scroll == 0);
+        press(up), CHECK(cur.on_tabs);
+        press(right), CHECK(stepped == 1 && cur.on_tabs);
+        press(left, 2), CHECK(stepped == -1 && cur.on_tabs);
+        chosen = kNoItem, press(a), CHECK(chosen == kNoItem && !cur.on_tabs);   // into the page, choosing nothing there
+        press(a), CHECK(chosen >= 0);
+        press(up, 2), CHECK(cur.on_tabs);
+        press(down), CHECK(!cur.on_tabs && at >= 0 && at <= 2 && visible());
+        press(down), CHECK(at == 3);
+
+        open("the tabs from the end of the page", 16, 8, 900, false);
+        press(down, 60), CHECK(scroll == scroll_max);
+        press(up, 80), CHECK(cur.on_tabs && scroll == 0);
+
+        open("the tabs over text alone", 0, 0, 900, false);
+        press(down, 3), CHECK(scroll > 0 && !cur.on_tabs);
+        press(up, 2), CHECK(!cur.on_tabs);
+        press(up, 2), CHECK(cur.on_tabs && scroll == 0);
+        press(down), CHECK(!cur.on_tabs);
+        press(down), CHECK(scroll > 0);
+    }
+    // with a Close button under the page, which keeps ImGui's focus on a page without buttons: A on the tabs doesn't press it
+    next_boxes = false;
+    for (int buttons : {0, 1, 8}) {
+        open("the tabs over a page with Close", 16, buttons, 900, true);
+        press(up, 80), CHECK(cur.on_tabs && scroll == 0);
+        press(right), CHECK(stepped == 1 && cur.on_tabs);
+        chosen = kNoItem, press(a), CHECK(chosen == kNoItem && !cur.on_tabs);
+        press(a), CHECK(buttons ? chosen >= 0 : chosen == kCloseButton);
+    }
+    // cards taller than the view is long: every press goes to the next, and never only scrolls
+    next_boxes = true;
+    open("from card to card", 16, 6, 20, false, kNoItem, 0, 280);
+    for (int i = 1; i < 6; i++) press(down), CHECK(at == i);
+    for (int i = 4; i >= 0; i--) press(up), CHECK(at == i);
+    press(up), CHECK(cur.on_tabs);
+    next_boxes = next_tabs = false;
+    open("no tabs", 16, 8, 900, false);
+    press(up, 5), CHECK(!cur.on_tabs && at == 0);
+}
+
 static void keyboard_only(void) {
     for (int classic = 0; classic < 2; classic++) {
         open("Page Down and Page Up", 60, 8, 900, classic);
@@ -276,7 +332,7 @@ int main(void) {
     io.Fonts->GetTexDataAsRGBA32(&px, &w, &h);
     io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
     ImGui::GetStyle().WindowPadding = ImVec2(0, 0);
-    keys(false), keys(true), keyboard_only(), mouse(), any_order();
+    keys(false), keys(true), tabs(false), tabs(true), keyboard_only(), mouse(), any_order();
     ImGui::DestroyContext();
     return printf(bad ? "%d failed\n" : "ok\n", bad), bad != 0;
 }

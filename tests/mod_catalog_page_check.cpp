@@ -163,8 +163,13 @@ unsigned cfg_version(void) {   // a new one with each language, so the menu read
 int cat_card_path_ok(const char *) { return 1; }
 const char *ov_language(void) { return "en-US"; }
 const char *plat_ui_language(void) { return "en"; }
-int plat_font_path(const char *, char *out, size_t cap) { return snprintf(out, cap, "font.ttf"), 1; }   // Chinese is only picked with a font
-uint8_t *plat_file_read(const char *, uint64_t *n) {
+int plat_font_path(const char *, char *out, size_t cap, int, int *face) { *face = 0; return snprintf(out, cap, "font.ttf"), 1; }   // Chinese is only picked with a font
+uint8_t *plat_file_read(const char *path, uint64_t *n) {
+    if (!strcmp(path, "font.ttf")) {
+        uint8_t *data = (uint8_t *)calloc(1, *n = 128);
+        data[1] = 1;
+        return data;
+    }
     char *t = (char *)malloc(card.size() + 1);
     card_reads++, memcpy(t, card.c_str(), card.size() + 1), *n = card.size();
     return (uint8_t *)t;

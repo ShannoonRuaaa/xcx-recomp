@@ -841,6 +841,7 @@ def main():
     build_fsr4up_source(out)
     collect_licenses(out, sysroot)
     build_entry(out)
+    mr.write_list(out)
     mr.check_folder(out)
     check_glibc(out)
     check_bundle(out)

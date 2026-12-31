@@ -59,6 +59,8 @@ typedef struct {
     float stage_frac;    // UPG_STAGE_BUILDING: 0 to 1, from Setup's progress lines (update/progress.txt)
     bool stage_kept;     // the player asked it to keep building in the world (upg_stage_keep)
     int stage_exit;      // UPG_STAGE_FAILED: Setup's exit code (3: it needs the game files), -1 when it never started
+    char created[24];    // version's release as GitHub dates it (UpdRelease.created), for upd_withdrawn; "" unknown
+    char withdrawn[32];  // the version whose download or package went in this run because its release was withdrawn
 } UpgStatus;
 
 // The release's Setup package for this system with a digest to check it by: Windows *windows*.zip, Linux *.AppImage.
@@ -67,7 +69,8 @@ const UpdAsset *upg_asset(const UpdRelease *r);
 // The Update button is offered: not under RecompLauncher, and the release has such an asset.
 bool upg_offered(const UpdRelease *r);
 // Starts the download of r's package (a copy of what it needs is kept). False when one runs already, when that package
-// is ready already, or when r has none. A package ready for another release (or another file of this one) is dropped.
+// is ready already, or when r has none. A package ready for another release (or another file of this one) is dropped, and
+// so is a build finished from an earlier download of this version.
 bool upg_start(const UpdRelease *r);
 // Stops a download or unpack that runs (it ends as UPG_IDLE with UPG_ERR_CANCELLED, its files removed), or drops a
 // ready package (its folder is removed; the update then does not run at quit). The stop takes effect between reads; a
@@ -79,6 +82,12 @@ void upg_cancel(void);
 // failure stays).
 void upg_skipped(const char *tag);
 UpgStatus upg_status(void);
+// The release of a download that runs, or of a ready package, was withdrawn (upd_withdrawn): it goes, with its background
+// build, and does not install at quit. upg_stage_tick and upg_at_quit look by themselves; the update window calls this so it
+// can say why the release it showed is gone. True with the version while it stays withdrawn.
+bool upg_withdrawn(char *version, size_t n);
+// The same version once, for the title card.
+bool upg_withdrawn_take(char *version, size_t n);
 // Looks at <game>/update/ once per run (later calls return at once): a package left ready by an earlier run becomes
 // UPG_READY, a package whose install ended without its version (result.json written since it started) goes, and the
 // folders of finished or broken-off updates are removed on a thread. upg_status and upg_start do it
@@ -89,7 +98,8 @@ void upg_scan(void);
 bool upg_restart_now(void);
 // Called as the game quits cleanly (the window closed, the game's own exit): starts the helper when a package is ready
 // for a release newer than this one, unless a menu restart (rt_restart_game) already started a copy, Check for
-// updates is off, or it is a test build this game no longer takes (upd_takes); from then on no menu restart starts one
+// updates is off, it is a test build this game no longer takes (upd_takes), or its release was withdrawn (the package
+// then goes); from then on no menu restart starts one
 // (rt_restart_claim).
 void upg_at_quit(void);
 // The last in-game update that did not bring a newer version, from <game>/update/result.json: true with the version it

@@ -593,6 +593,25 @@ class AutoUpdate(keep.Game):
         self.look()
         self.assertEqual((self.files(), self.here('shelf'), self.waiting()), ([], '1.0', {}), self.log)
 
+    def test_a_mod_with_game_files_in_a_zip(self):
+        def way3(version, data):
+            lines = b''.join(b'%d %s\n' % (len(d), n.encode()) + d for n, d in {'romfs/chr/a.bin': data, 'main.lua': b'not this'}.items())
+            url = f'archives/shelf-{version}.zip'
+            entry, files = mod('shelf', version, {'script': 'main.lua'}, {'main.lua': b'x=1'}, kind='lua')
+            pin = {'url': LIBRARY + url, 'size': len(lines), 'sha256': hashlib.sha256(lines).hexdigest()}
+            return dict(entry, install=3, zip=pin), {**files, url: lines}
+        self.have(way3('1.0', b'1'))
+        entry, files = way3('1.1', b'2')
+        self.library((dict(entry, zip=dict(entry['zip'], sha256='0' * 64)), files))
+        self.look()
+        self.assertIn('did not come, tried again another day', '\n'.join(self.log))
+        self.assertEqual((self.here('shelf'), self.waiting()), ('1.0', {}))
+        self.library((entry, files))
+        self.look()
+        self.assertEqual(self.waiting(), {'shelf': '1.1'}, self.log)
+        self.next_start()
+        self.assertEqual((self.root / 'shelf/romfs/chr/a.bin').read_bytes(), b'2')
+
     def test_a_held_version_is_fetched_once(self):
         self.have(mod('shelf', '1.0'), mod('desk', '1.0'))
         saves, need = {'saves_need': {'which': 'every'}}, {'depends': [{'id': 'desk', 'version': '2.0'}]}
