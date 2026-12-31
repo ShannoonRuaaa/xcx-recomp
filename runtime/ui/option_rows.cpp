@@ -46,10 +46,12 @@ static char g_disable_raw[512];          // opt_disable_next_raw: the caller's n
 static bool g_disable_quiet;             // opt_disable_next_quiet: the note in the description only, no line under the label
 static bool g_row_current;               // opt_row_current
 static bool g_indent_next;               // opt_indent_next: the next row is a sub-row
+static const char *g_hint_next;           // opt_hint_next: the line under the next row's label
 static bool g_mark_next, g_mark_flip;    // opt_mark_next: the next row takes a mark; X / right-click asked to flip it
 static const char *g_mark_note;          // opt_mark_next: shown under the next row's value (NULL none)
 static unsigned g_choice_greyed;         // opt_choice_disabled_next: the next choice row's values that can't be picked
 static char g_choice_why[160];           // and why, under a greyed value
+static const char *const *g_credit_names_next;   // opt_choice_credit_names_next: NULL, the names the row shows
 // The greyed value the player stepped onto (shown, not written) and its row's key; idx -1 none. Dropped when that row
 // loses the cursor (g_row_focused: the last row() had it).
 static struct { char key[64]; int idx; } g_preview = {"", -1};
@@ -154,6 +156,10 @@ void opt_disable_next_quiet(const char *note) {
 bool opt_row_current(void) { return g_row_current; }
 
 void opt_indent_next(void) { g_indent_next = true; }
+
+void opt_hint_next(UiTextId hint) { g_hint_next = menu_text(hint); }
+
+void opt_choice_credit_names_next(const char *const *names) { g_credit_names_next = names; }
 
 void opt_choice_disabled_next(unsigned greyed, const char *why) {
     g_choice_greyed = greyed;
@@ -374,6 +380,8 @@ static int row(const char *key, UiTextId label, UiTextId desc, const RowView &v)
     const CfgMeta *m = cfg_meta(key);
     const char *disabled = !g_disable_next ? NULL : g_disable_raw[0] ? g_disable_raw : menu_text(g_disable_note);
     g_disable_next = false;
+    const char *hint = g_hint_next;
+    g_hint_next = NULL;
     const bool quiet = disabled && g_disable_quiet;   // the page says why once
     g_disable_quiet = false;
     bool off = disabled || cfg_from_env(key) != 0;
@@ -518,7 +526,7 @@ static int row(const char *key, UiTextId label, UiTextId desc, const RowView &v)
                      : disabled        ? disabled
                      : off             ? menu_text(UI_MENU_SET_BY_ENV)
                      : m && !m->live ? menu_text(UI_MENU_AFTER_RESTART)
-                                     : NULL;
+                                     : hint;
     // The line under the label and the value: the row's note on the left, the value's under the value. Each keeps to its
     // own room: a value's note too long for the column takes the whole line when nothing else is on it, and what still
     // does not fit is cut with "..." and whole in the description pane.
@@ -752,7 +760,8 @@ bool opt_choice_list(const char *key, UiTextId label, const char *const *values,
     bool dim = shown >= 0 && shown < 32 && (greyed >> shown & 1);
     RowView v = {shown >= 0 ? names[shown] : now, !mine && cur == def, true, mine ? g_choice_why : note, true};
     v.dim = dim;
-    g_choice = {values, names, n, shown >= 0 ? values[shown] : now};
+    g_choice = {values, g_credit_names_next ? g_credit_names_next : names, n, shown >= 0 ? values[shown] : now};
+    g_credit_names_next = nullptr;
     int step = row(key, label, desc, v);
     g_choice.n = 0;
     if (mine && !g_row_focused) g_preview.idx = -1;   // the cursor left the row: back to the setting's value

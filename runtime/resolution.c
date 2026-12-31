@@ -79,9 +79,14 @@ static void decide(void) {
     } else {
         rt_log("resolution: XCX_OUTPUT_RES=%s is not <width>x<height> in 640x360..7680x4320; 1920x1080", o);
     }
+    // The interface's widest shape (full stretches it): 21:9 or 16:9, the old 1 and 0 spellings included.
+    unsigned fit_num = 0, fit_den = 1;   // 0: full
+    const char *fit = cfg_value("XCX_UI_FIT");
+    if (!strcmp(fit, "21:9")) fit_num = 21, fit_den = 9;
+    else if (strcmp(fit, "full") && strcmp(fit, "0")) fit_num = 16, fit_den = 9;
     R.ui_fit = 1.0f;
-    if (cfg_bool("XCX_UI_FIT") && R.ow * 9 > R.oh * 16)
-        R.ui_fit = (16.0f * R.oh) / (9.0f * R.ow);
+    if (fit_num && (uint64_t)R.ow * fit_den > (uint64_t)R.oh * fit_num)
+        R.ui_fit = ((float)fit_num * R.oh) / ((float)fit_den * R.ow);
     const char *s = cfg_value("XCX_RENDER_SCALE");
     int pct = s ? atoi(s) : 0;
     if (pct >= 25) {
@@ -479,8 +484,8 @@ void res_sizes(unsigned out[2], unsigned scene[2]) {
     scene[0] = scene_side(out[0], scale[0]), scene[1] = scene_side(out[1], scale[1]);
 }
 
-// The interface's horizontal scale on a frame wider than the game's 16:9 canvas (nvn_api_cmd.c ui_fit), 1 otherwise.
-// XCX_UI_FIT=0 keeps the stretched interface.
+// The interface's horizontal scale on a frame wider than XCX_UI_FIT's chosen width (nvn_api_cmd.c ui_fit), 1
+// otherwise. full keeps the stretched interface.
 float res_ui_fit(void) {
     return R.on ? R.ui_fit : 1.0f;
 }

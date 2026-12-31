@@ -1,12 +1,12 @@
 # Cheats
 
-Turn on **Cheats** in the Game tab of the in-game menu (F1) and a **Cheats** tab appears. It lists the recomp's
+Turn on **Cheats** in the Game tab of the F1 menu and a **Cheats** tab appears. It lists the recomp's
 built-in cheats, grouped as Adventure, Combat, Items, Item Drops, Weapon Type and Weather, and the cheats of every mod
 folder. When there are both, the **Show** row at the top switches between the two lists (it opens on the cheat files);
 cheats of both can be on at once. A cheat switched on applies at once and stays on after a restart. Turning **Cheats**
 off stops every cheat and hides the tab; the ones chosen come back when it is turned on again (`cheats` in `xcx.ini`).
 
-![The Cheats tab of the F1 menu listing cheats with their On and Off values.](images/cheats-tab.webp)
+![The Cheats tab of the F1 menu: Turn all off with 2 on, then the cheats with their On and Off values.](images/cheats-tab.webp)
 *The Cheats tab*
 
 A cheat can also be on for this run of the game only: the controller button bound to X (left on an Xbox or
@@ -18,7 +18,7 @@ value that is on and stays when another value is picked; while the row is Off, t
 marked. Switching a marked cheat off and on again clears the mark. **Turn all off**, at the top of the tab, says how
 many cheats are on in both lists and switches them all off when pressed twice within three seconds.
 
-![A cheat row marked as on until restart.](images/cheats-until-restart.webp)
+![The Infinite HP row, on, with until restart under it.](images/cheats-until-restart.webp)
 *A cheat on until restart*
 
 Cheats change the running game, and the game saves what it finds in memory. Back up your saves first.

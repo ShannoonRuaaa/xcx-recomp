@@ -32,7 +32,7 @@ source.append(ROOT / 'tests/native_ui/addon_steps.c')  # online_addon_register a
 env = os.environ.copy(); env.update(ASAN_OPTIONS='detect_leaks=1:halt_on_error=1', UBSAN_OPTIONS='halt_on_error=1:print_stacktrace=1', NATIVE_TEST_EXE=str(out / ('host' + EXE)))
 io = ROOT / 'tests/mods/settings_io.c'
 if WIN:
-    io = out / 'io.c'; io.write_text('#include <stddef.h>\nvoid plat_file_mkdir_p(const char*p){(void)p;} int plat_file_write_atomic(const char*p,const void*d,size_t n){(void)p;(void)d;(void)n;return 0;} int plat_fs_kind(const char*p){(void)p;return -1;} int plat_fs_rename(const char*a,const char*b,int d){(void)a;(void)b;(void)d;return 5;} int plat_fs_replace(const char*a,const char*b){(void)a;(void)b;return 5;}\n')
+    io = out / 'io.c'; io.write_text('#include <stddef.h>\nvoid plat_file_mkdir_p(const char*p){(void)p;} int plat_file_write_atomic(const char*p,const void*d,size_t n){(void)p;(void)d;(void)n;return 0;} int plat_file_exists(const char*p){(void)p;return 0;} void plat_file_delete(const char*p){(void)p;} int plat_fs_kind(const char*p){(void)p;return -1;} int plat_fs_rename(const char*a,const char*b,int d){(void)a;(void)b;(void)d;return 5;} int plat_fs_replace(const char*a,const char*b){(void)a;(void)b;return 5;}\n')
 libs = [] if WIN else ['-ldl', '-lm']
 subprocess.run([CC, *flags, out / 'driver.c', *source, io, *core, *libs, '-o', out / ('host' + EXE)], cwd=ROOT, env=env, check=True)
 # Guest-side adapter: the real registry, intent queue and hook code, a scripted pad, no Lua.

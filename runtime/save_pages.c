@@ -11,6 +11,7 @@
 #include "input.h"
 #include "swkbd.h"
 #include "ui_widgets.h"
+#include "saves_need.h"
 #include "platform/platform.h"
 
 static volatile int page;   // read by guest threads (fs_host.c), written by the Save/Load screen's thread
@@ -237,6 +238,7 @@ static int rename_cooldown;   // hook calls (one per frame) that ignore Y after 
                               // still the one the screen reports on the frame the entry returns
 
 uint32_t rt_save_pages_pad(uint64_t scene, uint32_t pad) {
+    if (saves_need_held()) return 0;   // the question about the save under the cursor is up: the cursor stays
     if (rename_cooldown > 0) {
         rename_cooldown--;
         pad &= ~(uint32_t)PAD_Y;
@@ -293,8 +295,9 @@ static void row_label(Cpu *c, uint64_t scene, int row, const char *text) {
 }
 
 enum { TITLE_NONE, TITLE_ARMED, TITLE_HAVE };
-static struct { int state, busy; uint64_t widget; char text[64], empty[48]; } title;   // touched only by the screen's guest thread
+static struct { int state, busy; uint64_t widget; char text[64], empty[48], autosave[48]; } title;   // touched only by the screen's guest thread
 enum { F_TEXT_CALLER_END = 0x55f5c0 };   // return address inside the by-message-id label setter the frame uses
+enum { F_AUTO_CALLER_END = 0x665b68 };   // the autosave row's own label is set just before those; kept to put a mod's name beside it
 enum { F_EMPTY_CALLER_END = 0x665bb8, S_EMPTY_LABEL = 0x17c6589, S_EMPTY_LABEL2 = 0x17a936d, EMPTY_GROUPS = 0x120 };
 // The text of a row without a save is set by the row code at main+0x665bb4, in rect_TextNon and rect_TextNon02 of the
 // row's second widget group (one per row from EMPTY_GROUPS). The first row's text is kept, so each empty row can show
@@ -364,6 +367,7 @@ void rt_save_pages_request(uint32_t mode) {
 }
 
 void rt_save_pages_open(void) {
+    saves_need_screen_opens();
     names_load();
     save_pages_set(last_page);   // Continue on the title may have moved the page to the newest save's
     rt_log("save pages: the screen opens on page %d", last_page + 1);
@@ -375,6 +379,8 @@ void rt_save_pages_text(Cpu *c) {
     uint64_t str = c->x[1];
     if (c->x[30] == MAIN + F_EMPTY_CALLER_END && str > 0x10000 && !title.busy)   // the first empty-row label's text
         snprintf(title.empty, sizeof title.empty, "%.*s", (int)sizeof title.empty - 1, (const char *)(uintptr_t)str);
+    if (c->x[30] == MAIN + F_AUTO_CALLER_END && str > 0x10000 && !title.busy)
+        snprintf(title.autosave, sizeof title.autosave, "%.*s", (int)sizeof title.autosave - 1, (const char *)(uintptr_t)str);
     if (title.state != TITLE_ARMED || title.busy || str < 0x10000 || c->x[30] != MAIN + F_TEXT_CALLER_END) return;
     title.widget = c->x[0];
     frame_handle[0] = last_label.layout, frame_handle[1] = last_label.idx;
@@ -433,9 +439,20 @@ static void title_label(Cpu *c) {
 
 void rt_save_pages_rows(Cpu *c) {
     uint64_t scene = c->x[0];
+    // A slot whose save needs a mod that isn't running says which (saves_need.h), beside its number (the autosave: beside
+    // its own label).
+    char needs[160];
+    if (saves_need_label("gamedataa", needs, sizeof needs) && title.autosave[0]) {   // else the game's own label stays
+        char text[224];
+        snprintf(text, sizeof text, "%s   %s", needs, title.autosave);
+        row_label(c, scene, 0, text);
+    }
     for (int row = 1; row <= SAVE_PAGE_SLOTS; row++) {
-        char text[24];
-        snprintf(text, sizeof text, "No. %02d", save_pages_current() * SAVE_PAGE_SLOTS + row);
+        char text[192], slot[MOD_STATE_SLOT_MAX];
+        int number = save_pages_current() * SAVE_PAGE_SLOTS + row;
+        snprintf(slot, sizeof slot, "gamedata%02d", number);
+        int needy = saves_need_label(slot, needs, sizeof needs);
+        snprintf(text, sizeof text, "%s%sNo. %02d", needs, needy ? "   " : "", number);
         row_label(c, scene, row, text);
     }
     for (int row = 1; row <= SAVE_PAGE_SLOTS && title.empty[0]; row++) {

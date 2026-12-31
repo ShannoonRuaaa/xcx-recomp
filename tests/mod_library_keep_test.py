@@ -519,6 +519,19 @@ class Game(Both, unittest.TestCase):
         got = {name: p.read_text(encoding='utf-8').split() for name, p in got.items() if p.is_file()}
         return {name: ids for name, ids in got.items() if ids}
 
+    def test_the_safe_start_hears_of_a_change_first(self):
+        # before the files of data mods are read again: what comes in may end the game (runtime/mod_safestart.h). The number
+        # is how often they were read before it heard of the change
+        def last(steps):
+            return [line for line in self.run_game(steps, XCX_TEST_SWITCHES='1') if line.startswith('heard')][-1]
+        self.library(hosted('shelf', '1.0'))
+        self.assertEqual(last('install shelf'), 'heard 0')
+        self.assertTrue(last('switch-on shelf'))
+        self.library(hosted('shelf', '1.1'))
+        self.assertEqual(last('switch-off shelf;switch-on shelf;install shelf'), 'heard 0')
+        self.assertEqual(last('switch-on shelf;remove shelf'), 'heard 0')
+        self.assertFalse((self.root / 'shelf').exists())
+
     def test_a_file_held_for_a_moment(self):
         # a virus scanner reads what was just written: the install waits for it
         for name in ('README.md', 'library.ini'):

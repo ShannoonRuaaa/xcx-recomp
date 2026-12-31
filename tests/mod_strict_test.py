@@ -90,7 +90,7 @@ class ModStrict(unittest.TestCase):
         subprocess.run([clang(), '-std=gnu11', '-O1', '-Wall', '-I%s' % rt, '-I%s' % (rt / 'platform'),
                         str(ROOT / 'tests/mod_strict_check.c'),
                         *(str(rt / f) for f in ('mod_strict.c', 'mod_state.c', 'mod_ids.c', 'bdat_merge.c', 'gimk_merge.c',
-                                                'platform/common.c', 'platform/%s.c' % plat)),
+                                                'mod_settings.c', 'mod_in_play.c', 'platform/common.c', 'platform/%s.c' % plat)),
                         *libs, '-o', str(cls.exe)], check=True)
         cls.game = b / 'game'
         (cls.game / 'bdat/us').mkdir(parents=True)

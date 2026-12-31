@@ -37,7 +37,7 @@ const char *mod_whole_game_version(void);
 // (before the title screen, or while a library is being made).
 int mod_whole_notice(char *first, size_t cap);
 
-// The reason a mod left out with unmet (ROMFS_MOD_VERSION, ROMFS_MOD_UNFIT, ROMFS_MOD_VARIANTS, ROMFS_MOD_BUILDING, ROMFS_MOD_UNBUILT, ROMFS_MOD_READY) and why (as
+// The reason a mod left out with unmet (ROMFS_MOD_VERSION, ROMFS_MOD_UNFIT, ROMFS_MOD_VARIANTS, ROMFS_MOD_BUILDING, ROMFS_MOD_UNBUILT, ROMFS_MOD_READY, ROMFS_MOD_ROOM) and why (as
 // romfs_mods_unmet gives them) is not applied, in the words of the log, mods/mod-status.txt and --check-mods; 0 for
 // another unmet (out untouched).
 int mod_whole_reason(int unmet, const char *why, char *out, size_t cap);

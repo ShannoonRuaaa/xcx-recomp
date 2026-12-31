@@ -167,6 +167,8 @@ class PlanTest(unittest.TestCase):
             self.assertEqual(p.root_files, {'m/mod.json': 'mod.json', 'm/cheats/EC4E.txt': 'cheats/EC4E.txt'})
             self.assertFalse(mod_layout.needs_confirm(p))
             self.assertEqual(mod_layout.describe(p, lambda i, **k: i)[0], 'layout.data')
+        p = mod_layout.plan(members('m/mod.json', 'm/Collections/mira-skies.json'), None)   # a mod of collections alone
+        self.assertEqual((p.how, p.files, p.root_files['m/Collections/mira-skies.json']), ('data', {}, 'collections/mira-skies.json'))
         with self.assertRaises(mod_layout.LayoutError) as e:
             mod_layout.plan(members('README.md', 'cheats/EC4E.txt'), self.G)
         self.assertEqual(e.exception.id, 'mods.zip_no_romfs')

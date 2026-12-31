@@ -19,8 +19,8 @@ closing a page that goes wrong.
 | `label` | what the row says, `{name}` for a text of the mod's folder. At most 95 bytes, without a backslash (write `é` as it is, not as `\u00e9`); the menu shows the first 63, without the button icons |
 | `screen` | the `.wasm` with the page; it may be the one of `"script"` or `"draw"` |
 
-Pages need game version 2.0.0. `"mod-screens"` in `"requires"` is needed: a game without pages would show the mod as on, and no row. The rows go to the first mods of the Mods tab that
-want one; the others say so on their row there.
+Pages need game version 2.0.0. `"mod-screens"` in `"requires"` is needed: a game without pages would show the mod as on, and no row. The rows go to the first mods on the **Load order** tab that
+want one; the others say so on their page in the Mod Catalog.
 
 ## The module
 
@@ -108,7 +108,7 @@ handles a player's language: the game fills the text in, measures it and picks t
 | the module | as every module ([wasm-mods.md](wasm-mods.md#on-the-players-pc)) |
 | folder texts | 1,024 names a mod, 16 mods |
 
-A page past the first two, or one that traps, is **closed in the same frame**: the menu under it answers again, a notice on the field and the mod's row on the Mods tab
+A page past the first two, or one that traps, is **closed in the same frame**: the menu under it answers again, a notice on the field and the mod's page in the Mod Catalog
 say that it stopped, and the log has the reason. The row stays, and choosing it starts the page anew. A single shape with a number that is not one, an unknown
 piece, a text that is too long or not printable, and what comes past the paint or the filled-in text of a frame is left out alone, with a line in the log. A text that can't be measured is 0 wide.
 

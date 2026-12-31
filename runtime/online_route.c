@@ -14,9 +14,11 @@
 // and Hybrid run as Simulated, with a log line. The test key XCX_ONLINE_OWNERS (option:owner pairs,
 // "friends:game,create:ext") overrides single options, for tests.
 #include "cfg.h"
+#include "coop_addon.h"
 #include "credits.h"
 #include "host.h"
 #include "mod_catalog_running.h"
+#include "mod_room.h"
 #include "platform/platform.h"
 #include "test_hooks.h"
 #include <stddef.h>
@@ -118,6 +120,9 @@ int online_coop_available(void) { return addon_on; }
 // or joins a room (coop_addon.c begin, native_ui_adapter.c card_call) and by the menus that lead there; any thread, every frame.
 // The mode itself stays as set, so its cards can say why they do nothing.
 int online_kept_out(int mode) { return (mode == ONLINE_COOP || mode == ONLINE_HYBRID) && cat_coop_kept_out(); }
+// mod_room.h: this game is in a room or about to be. An add-on's session (online_ext_session), the built-in one's from before it asks
+// online_kept_out until its end was told, or a card's wait for whichever add-on, which opens before that question too.
+int mod_room_on(void) { return online_ext_on() || coop_addon_in_room() || online_addon_wait() != 0; }
 // The add-on serves Quick Assignment and squad tasks itself: in Co-op no squad of simulated online's runs then.
 int online_addon_serves_squad(void) {
     const unsigned squad = 1u << OPT_QUICK | 1u << OPT_TASKS;

@@ -1,8 +1,10 @@
 # Party AI Positioning
 
-Squad members walk to a foe's back or side before an art that does more from there. The code is `runtime/squad_position.c`; the mod
-`positioning` turns it on and lists the arts. It comes with XCX Recomp, off at first, and needs game version 2.0.0: another version gets
-no hooks.
+Squad members walk to a foe's back or side before an art that does more from there. **Party AI Positioning** is a mod that comes with
+XCX Recomp, off by default: turn it on in the [Mod Catalog](mod-catalog.md) (F1 > **Mods** > **Open the Mod Catalog**). It needs game
+version 2.0.0: another version gets no hooks.
+
+The code is `runtime/squad_position.c`; the mod, `positioning`, turns it on and lists the arts.
 
 ## What happens
 

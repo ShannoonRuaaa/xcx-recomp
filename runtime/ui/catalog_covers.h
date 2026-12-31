@@ -31,7 +31,7 @@ struct CatCover {
     bool settled;      // nothing more is on its way: the picture is here, or there is none
 };
 // The picture at path (an absolute file path, or what cat_picture_path gives for a picture of the library) at the size of
-// kind (CAT_PIC_COVER: a card; CAT_PIC_GALLERY: the mod page), asking the picture thread for it when it is not held yet: the
+// kind (CAT_PIC_COVER: a card; CAT_PIC_GALLERY: the mod page; CAT_PIC_SHELF: a collection), asking the picture thread for it when it is not held yet: the
 // first frames after that get a texture of 0. "" or NULL: none.
 CatCover catalog_picture(const char *path, int kind);
 static inline CatCover catalog_cover(const char *path) { return catalog_picture(path, CAT_PIC_COVER); }

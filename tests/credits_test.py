@@ -84,7 +84,7 @@ class Repo(unittest.TestCase):
         # line, online_route.c); Hybrid as its parts.
         lines = {(k, v): (kind, by, extra) for _, _, kind, k, v, by, extra in credits.cfg_rows.credits()}
         self.assertIn(('ONLINE_MODE', None), lines)
-        self.assertEqual(lines[('ONLINE_MODE', 'coop')][1], 'm90403|WarpedEdge')
+        self.assertEqual(lines[('ONLINE_MODE', 'coop')][1], 'm90403|WarpedEdge|TechnoOerba')
         self.assertEqual(lines[('ONLINE_MODE', 'hybrid')], ('CREDIT_PARTS', None, 'coop|simulated'))
 
 

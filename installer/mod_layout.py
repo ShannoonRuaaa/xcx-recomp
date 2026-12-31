@@ -23,18 +23,18 @@ or loose at the top ("bdat/common.bdat"). plan() reads such an archive the way a
 Beside its game files a mod may carry files the game reads from the mod's own folder, mods/<id>/ (MOD_ROOT): its
 mod.json (runtime/mod_state.c, mod_manifest_read: the names its data tables use), its cheats/ (runtime/cheats.c,
 load_mod), its minimap/ and mapscreen/ tiles (runtime/minimap_tiles.c), its collectopedia/ pictures
-(runtime/collect_sheets.c), its card's card/ pictures (docs/mod-catalog-cards.md), its page (README.md and CHANGELOG.md,
+(runtime/collect_sheets.c), its mod catalog card's card/ pictures and collections/ (docs/mod-catalog-cards.md), its page (README.md and CHANGELOG.md,
 both also per language, and pictures/: docs/mod-page.md), and the text/ and tutorial/ of its tutorial (docs/tutorials.md),
 with art/ also those of a feature whose code is ours (docs/mod-folders.md). They sit next to the romfs folder, or in the top folder when there
 is none, and go to the mod's folder as they are (Plan.root_files). An archive with one mod.json and no game files is a
-mod too, of settings or rules (from_data).
+mod too, of settings, rules or collections (from_data).
 
 Files that are not game files are left out and named: exefs/ (Switch code, which XCX Recomp does not run), read-me
 files, pictures, archives inside the archive. Files under the chosen top that the game does not have are installed
 (a mod may add files) but named, since a misplaced file is the usual reason a mod does nothing.
 
 runtime/mod_layout.c holds the same rules for the game, and tests/mod_layout_c_test.py compares the two: a change here goes
-there too. Only refuse_script_mod is Setup's alone.
+there too. refuse_script_mod is in runtime/mod_zip.c and runtime/mod_files.c.
 
 A script mod, Lua or WebAssembly (refuse_script_mod), is refused: its script runs from the mod's own folder, never from
 the game's files, and a mod that is a program is unpacked into mods/ by hand (docs/lua-mods.md, docs/wasm-mods.md).
@@ -63,6 +63,7 @@ MOD_ROOT = ('mod.json',    # its names for regions, flags, rewards, rows (runtim
             'collectopedia/',   # its collectibles' pictures and region banners (runtime/collect_sheets.c)
             'variants/',   # file sets its settings page picks (runtime/romfs_mods.c, runtime/mod_state.c)
             'card/',       # its card's pictures (runtime/mod_catalog_card.c)
+            'collections/',   # its collections of mods (runtime/mod_catalog_collections.c)
             # its page, also per language (runtime/mod_catalog_docs.h), and the page's pictures
             'README.md', 'README.*.md', 'CHANGELOG.md', 'CHANGELOG.*.md', 'pictures/',
             # docs/mod-folders.md: a feature's texts (runtime/folder_text.c), tutorial pictures (runtime/tutorials_mod.c), artwork

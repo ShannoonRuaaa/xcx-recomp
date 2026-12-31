@@ -73,10 +73,11 @@ bool upg_start(const UpdRelease *r);
 // ready package (its folder is removed; the update then does not run at quit). The stop takes effect between reads; a
 // connection still being made ends at WinHTTP's own timeouts (15 s; curl's on Linux) first.
 void upg_cancel(void);
-// The player skipped a release (Skip this version): a running download stops and a ready package goes, with its
-// background build, as with upg_cancel. With neither, nothing changes (the last failure stays). After a skip the update
-// window can't be opened to cancel it.
-void upg_skipped(void);
+// The player skipped the release tag (Skip this version): a running download of it or of an older one stops and a ready
+// package goes, with its background build, as with upg_cancel; the window no longer shows them, so it could not cancel
+// them. A release's package stays when a candidate is skipped (upd_skip_covers). With neither, nothing changes (the last
+// failure stays).
+void upg_skipped(const char *tag);
 UpgStatus upg_status(void);
 // Looks at <game>/update/ once per run (later calls return at once): a package left ready by an earlier run becomes
 // UPG_READY, a package whose install ended without its version (result.json written since it started) goes, and the
@@ -87,8 +88,9 @@ void upg_scan(void);
 // False otherwise; a package that lost its program is dropped and shows as UPG_ERR_DAMAGED.
 bool upg_restart_now(void);
 // Called as the game quits cleanly (the window closed, the game's own exit): starts the helper when a package is ready
-// for a release newer than this one, unless a menu restart (rt_restart_game) already started a copy or Check for
-// updates is off; from then on no menu restart starts one (rt_restart_claim).
+// for a release newer than this one, unless a menu restart (rt_restart_game) already started a copy, Check for
+// updates is off, or it is a test build this game no longer takes (upd_takes); from then on no menu restart starts one
+// (rt_restart_claim).
 void upg_at_quit(void);
 // The last in-game update that did not bring a newer version, from <game>/update/result.json: true with the version it
 // was for, the helper's message id (installer/text/en.json, "update.*"; may be "") and its exit code (3: it needs the

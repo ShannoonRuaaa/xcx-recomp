@@ -58,6 +58,7 @@ int mod_requires_unmet(const char *folder, char *why, size_t cap) {
     if (why && cap) snprintf(why, cap, "%s", unmet == 1 ? "globe" : "");
     return unmet;
 }
+extern int looks, in_room, room_opens, room_gap, for_coop;   // tests/mod_room_stub.c: a co-op room, and a mod that isn't for co-op, alone
 static int maker_says, again_asked;
 static int maker_state(const char *dir, char *why, size_t cap) {
     const int s = strstr(dir, "/made") ? maker_says : 0;
@@ -86,7 +87,7 @@ const char *mod_whole_game_version(void) { return "2.0.0"; }
 int mod_whole_reason(int unmet, const char *why, char *out, size_t cap) {   // as runtime/mod_whole.c says it
     if (unmet == ROMFS_MOD_VERSION) snprintf(out, cap, "made for game version %s; this game is 2.0.0", why);
     else if (unmet == ROMFS_MOD_UNFIT) snprintf(out, cap, "all or nothing, and not all of it fits: %s", why);
-    else if (unmet == ROMFS_MOD_BUILDING || unmet == ROMFS_MOD_UNBUILT) snprintf(out, cap, "%s", why);
+    else if (unmet == ROMFS_MOD_BUILDING || unmet == ROMFS_MOD_UNBUILT || unmet == ROMFS_MOD_ROOM) snprintf(out, cap, "%s", why);
     else return 0;
     return 1;
 }
@@ -382,6 +383,16 @@ static void many_mods(void) {
     verify(!status_has("left out"), "and mod-status.txt no longer names it");
     verify(romfs_mods_set("m200", 1) == 1 && romfs_mods_priority(ids, 2 * MOST) == ALL && !strcmp(ids[199], "m200"),
            "turned on again: back in its place");
+    // a profile's order: the named mods share out the lines they have; comments and the others keep theirs
+    {
+        static const char want_order[][65] = {"m004", "not-listed", "m002", "m001", "m004"};
+        put("romfs-enabled.txt", "# top\nm001\nm002\n# between\nm003\nm002\nm004\n");
+        verify(romfs_mods_set_order(want_order, 5) == 1 && list_has("# top\nm004\nm002\n# between\nm003\nm002\nm001\n"),
+               "a profile's order: into the lines those mods had, of one listed twice the first");
+        verify(romfs_mods_set_order(want_order, 5) == -1, "in that order already: nothing written");
+        verify(romfs_mods_start_rank("not-listed") == -1, "a mod that wasn't on at the start has no place in that list");
+        verify(romfs_mods_set_order(want_order, 0) == -1, "no order: nothing written");
+    }
     // moved to a place, in one write: the others keep their order, comments their lines
     {
         static const char start[] = "# top\nm001\nm002\n# between\ngone\nm003\nm004\n";   // "gone": no folder in mods/
@@ -513,6 +524,9 @@ int main(void) {
     verify(MADE() == ROMFS_NEXT_MADE && (prepared == one || !strncmp(prepare_said, "a=a/romfs/bdat/x.bdat level", 27)),
            "made again, for the one mod left (whether one mod's file is merged is the merge's to say)");
     verify(romfs_mods_in_tables("a") && !romfs_mods_in_tables("b"), "only a loaded mod with tables is in them");
+    mod_boot_off_now = 1;
+    verify(romfs_mods_next() == ROMFS_NEXT_LATER, "a start without mods merges nothing");
+    mod_boot_off_now = 0;
     put("romfs-enabled.txt", "a\nb\n");
     __atomic_store_n(&next_check_ms, 0, __ATOMIC_RELAXED);
     romfs_mods_next_waits(NULL);
@@ -813,6 +827,71 @@ int main(void) {
     verify(romfs_mods_settled() && romfs_mods_unmet("made", why, sizeof why) == ROMFS_MOD_UNBUILT, "asked to settle, it is the new one");
     maker_says = 0, romfs_mods_reload(), romfs_mods_check_files();
     romfs_mods_builder(NULL);
+    // a mod that isn't for co-op and is on the list when a room is on: out until the room is over, then in with no change of the list
+    char ids3[ROMFS_MODS_MAX][65];
+    in_room = 1;
+    put("romfs-enabled.txt", "alone\na\n");
+    verify(romfs_mods_unmet("alone", why, sizeof why) == ROMFS_MOD_ROOM, "out before the list was looked at too");
+    logged[0] = 0;
+    game_reads();
+    verify(romfs_mods_unmet("alone", why, sizeof why) == ROMFS_MOD_ROOM && strstr(logged, "alone left out: it isn't for co-op"), "left out, and the log says why");
+    verify(looks == 1, "and the script host is told, once");
+    verify(!romfs_mod_file("rom:/f/alone_only.bin", out, sizeof out) && romfs_mods_enabled(ids3, ROMFS_MODS_MAX) == 1 && romfs_mods_numbered(ids3, ROMFS_MODS_MAX) == 2,
+           "its files are not served; it keeps its numbers");
+    const uint32_t in_it = romfs_mods_generation();
+    game_reads();
+    verify(romfs_mods_generation() == in_it, "and it is not looked at over and over");
+    in_room = 0;
+    verify(romfs_mods_settled() && romfs_mods_generation() != in_it && !romfs_mods_unmet("alone", why, sizeof why), "the room is over: it comes in");
+    verify(romfs_mod_file("rom:/f/alone_only.bin", out, sizeof out), "with its files");
+    // it is in when a room is asked for: a look at the mods meanwhile leaves it in, and the room is refused for it
+    in_room = 1;
+    put("romfs-enabled.txt", "a\nalone\nb\n");
+    game_reads();
+    put("romfs-enabled.txt", "b\na\nalone\n");
+    game_reads();
+    verify(!romfs_mods_unmet("alone", why, sizeof why) && romfs_mod_file("rom:/f/alone_only.bin", out, sizeof out), "in before the room: it stays in");
+    in_room = 0;
+    put("romfs-enabled.txt", "a\nalone\nb\n");
+    room_opens = 2;   // after alone was judged
+    game_reads();
+    verify(in_room, "the room opened during the look");
+    game_reads();
+    verify(!romfs_mods_unmet("alone", why, sizeof why), "in before the room that opened during a look: it stays in");
+    in_room = 0;
+    for_coop = 1;   // its files change, and change back in a room
+    put("romfs-enabled.txt", "a\nb\nalone\n");
+    game_reads();
+    in_room = 1;
+    for_coop = 0;
+    put("romfs-enabled.txt", "a\nalone\nb\n");
+    game_reads();
+    verify(romfs_mods_unmet("alone", why, sizeof why) == ROMFS_MOD_ROOM, "it was let in as one for co-op: out");
+    for (int k = 1; k <= 8; k++) {   // one room ends and the next is on, at each look at it in turn
+        put("romfs-enabled.txt", "a\n");
+        game_reads();
+        room_gap = k;
+        put("romfs-enabled.txt", "a\nalone\n");
+        game_reads();
+        game_reads();
+        room_gap = 0;
+        verify(romfs_mods_unmet("alone", why, sizeof why) == ROMFS_MOD_ROOM, "no way in between two rooms");
+    }
+    in_room = 0;
+    // the room opens after the mod was let in and before the map says so: looked at again, and out
+    put("romfs-enabled.txt", "a\n");
+    game_reads();
+    put("romfs-enabled.txt", "a\nalone\n");
+    room_opens = 2;   // one look for each mod
+    game_reads();
+    verify(in_room, "the room opened during the look");
+    game_reads();
+    verify(romfs_mods_unmet("alone", why, sizeof why) == ROMFS_MOD_ROOM, "the next look has it out");
+    looks = 0;
+    put("romfs-enabled.txt", "a\n");
+    game_reads();
+    verify(looks == 1, "taken off the list while it waits: the script host is told");
+    in_room = 0;
     put("romfs-enabled.txt", "numbered\na\n");
     logged[0] = 0;
     game_reads();

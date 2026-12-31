@@ -94,6 +94,13 @@ class ModSettingsKeepTest(unittest.TestCase):
         self.assertEqual(values, 'on=0 level=2 mode=0 size=4')
         self.assertIn('2', note)
 
+    def test_every_write_is_told(self):
+        """The safe start keeps its record by it. The program ends with 3 when a write was told twice, or not, or none was made."""
+        self.ini.write_text('version=1\non=b:0\nlevel=i:2\n', newline='\n')
+        said = self.run_check('load', 'set:level:3', 'put:level=i:7', 'put:level=7', 'replace:level=i:8', 'restore')
+        self.assertEqual(said[-4:], ['put 0', 'put 1', 'replace 0', 'restore 1 1 1'])
+        self.assertEqual(self.ini.read_text(), 'version=1\nlevel=i:8\n')
+
     def test_the_good_file_says_nothing_and_gets_no_copy(self):
         self.ini.write_text('version=1\non=b:0\nlevel=i:2\nmode=e:bright\nsize=i:9\n')
         self.assertEqual(self.load(), ('on=0 level=2 mode=1 size=9', ''))
@@ -257,6 +264,52 @@ class ModSettingsKeepTest(unittest.TestCase):
         self.assertEqual(self.run_check('other', 'load')[0], 'line Stored settings rejected; using defaults.')
         self.ini.write_text('version=1\n')
         self.assertEqual(len(self.run_check('other', 'load')), 1)
+
+    # without the page: a script mod that has not run yet (the catalog's profiles write its file)
+
+    def test_the_values_of_a_file_without_its_page(self):
+        self.assertEqual(self.run_check('stored'), ['stored result=0'])
+        self.ini.write_text('version=1\non=b:0\ngarbage\nmode=e:bright\n')
+        self.assertEqual(self.run_check('stored'), ['stored on=b:0 mode=e:bright result=1'])
+        self.ini.write_text('version=2\non=b:0\n')
+        self.assertEqual(self.run_check('stored'), ['stored result=-1'])
+
+    def test_replaced_values_are_checked_at_the_next_start(self):
+        self.assertEqual(self.run_check('replace:level=i:7,mode=e:bright,size=i:99'), ['replace 0'])
+        self.assertEqual(self.ini.read_text(), 'version=1\nlevel=i:7\nmode=e:bright\nsize=i:99\n')
+        self.assertFalse(self.copy.exists())   # there was no file
+        values, note = self.load()
+        self.assertEqual(values, 'on=1 level=7 mode=1 size=4')   # 99 does not fit
+        self.assertIn('1', note)
+
+    def test_replacing_copies_a_file_that_loses_a_value(self):
+        self.ini.write_text('version=1\nlevel=i:7\n', newline='\n')
+        self.run_check('replace:level=i:8,on=b:0')
+        self.assertFalse(self.copy.exists())
+        old = self.ini.read_text()
+        self.run_check('replace:level=i:9')
+        self.assertEqual(self.copy.read_text(), old)
+        self.run_check('replace:on=b:1')
+        self.assertEqual(self.copy.read_text(), old)   # the first copy stays
+        self.assertEqual(self.ini.read_text(), 'version=1\non=b:1\n')
+
+    def test_values_the_file_cannot_hold_are_refused(self):
+        self.assertEqual(self.run_check('replace:level=7,=i:1,mode=e:a\nsize=i:9,on=b:0'), ['replace 3'])
+        self.assertEqual(self.ini.read_text(), 'version=1\non=b:0\n')
+
+    def test_a_refused_value_does_not_lose_the_old_one_without_a_copy(self):
+        old = 'version=1\nlevel=i:7\non=b:1\n'
+        self.ini.write_text(old, newline='\n')
+        self.assertEqual(self.run_check('replace:level=7,on=b:0'), ['replace 1'])
+        self.assertEqual(self.copy.read_text(), old)
+
+    def test_no_copy_no_replace(self):
+        old = 'version=1\nlevel=i:7\n'
+        self.ini.write_text(old, newline='\n')
+        for copy in self.copies:
+            copy.mkdir()
+        self.assertEqual(self.run_check('replace:on=b:0'), ['replace -1'])
+        self.assertEqual(self.ini.read_text(), old)
 
 
 if __name__ == '__main__':

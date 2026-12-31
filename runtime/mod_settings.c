@@ -19,22 +19,29 @@
 #endif
 static atomic_flag gate=ATOMIC_FLAG_INIT;
 static ModSnapshot snapshot;
-static ModAction queue[MOD_ACTION_MAX];
-static int queued,active,stopped;
+static ModAction queue[MOD_UI_MAX*MOD_FIELD_MAX];   // one per field: the host's own always fit
+static int queued,active,stopped,started;
 static ModIntent intents[MOD_ACTION_MAX];static int intent_count;
 static char directory[4096];
 static void take(void) { while (atomic_flag_test_and_set_explicit(&gate,memory_order_acquire)) {} }
 static void release(void) { atomic_flag_clear_explicit(&gate,memory_order_release); }
 void mod_ui_reset(const char *root) {
     take(); uint64_t generation=snapshot.generation+1; memset(&snapshot,0,sizeof snapshot);snapshot.generation=generation;snapshot.session=1;
-    queued=active=stopped=intent_count=0;snprintf(directory,sizeof directory,"%s",root?root:""); release();
+    started=1;queued=active=stopped=intent_count=0;snprintf(directory,sizeof directory,"%s",root?root:""); release();
+}
+// The host's value for a field: the page has it, though the mod did not take it yet (with the gate taken).
+static void show_native(ModView *v,const ModAction *a) {
+    for (int i=0;i<v->field_count;++i) if (!strcmp(a->field,v->fields[i].id)) {v->fields[i].value=a->value;v->persistence_dirty=1;}
 }
 void mod_ui_publish(const ModView *view) {
     take(); int slot=-1;
     for (int i=0;i<snapshot.count;++i) if (!strcmp(view->id,snapshot.mods[i].id)) slot=i;
     if (slot<0 && snapshot.count<MOD_UI_MAX) slot=snapshot.count++;
     for (int i=0;slot<0 && i<snapshot.count;++i) if (snapshot.mods[i].status==MOD_DISABLED) slot=i;   // full: that of one that is off
-    if (slot>=0 && !stopped) {snapshot.mods[slot]=*view;++snapshot.changes;}
+    if (slot>=0 && !stopped) {
+        snapshot.mods[slot]=*view;++snapshot.changes;
+        for (int i=0;i<queued;++i) if (queue[i].native && !strcmp(queue[i].mod,view->id)) show_native(&snapshot.mods[slot],&queue[i]);
+    }
     release();
 }
 void mod_ui_only(int (*known)(void *of,const char *id),void *of) {
@@ -61,6 +68,17 @@ int mod_ui_loaded(const char *id,const char *page) {
     for(int i=0;i<snapshot.count&&!ok;++i)ok=!strcmp(id,snapshot.mods[i].id)&&snapshot.mods[i].status==MOD_LOADED&&(!page||!strcmp(page,snapshot.mods[i].page_id));
     release();return ok;
 }
+int mod_ui_host_started(void) { take();int yes=started;release();return yes; }
+int mod_ui_own_page(const char *id) {
+    take();int yes=0;
+    for(int i=0;i<snapshot.count&&!yes;++i)yes=!strcmp(id,snapshot.mods[i].id)&&snapshot.mods[i].status==MOD_LOADED&&snapshot.mods[i].field_count;
+    release();return yes;
+}
+int mod_ui_status(const char *id) {
+    take();int status=0;
+    for(int i=0;i<snapshot.count&&!status;++i)if(!strcmp(id,snapshot.mods[i].id))status=snapshot.mods[i].status;
+    release();return status;
+}
 uint64_t mod_ui_changes(void) { take();const uint64_t n=snapshot.changes;release();return n; }
 int mod_ui_running(char (*ids)[65],int cap) {
     take();int n=0;
@@ -70,26 +88,43 @@ int mod_ui_running(char (*ids)[65],int cap) {
     }
     release();return n;
 }
-void mod_ui_interaction(int enabled) {
-    take(); if (active!=enabled) {active=enabled;++snapshot.session;if (!active) queued=intent_count=0;} release();
+int mod_ui_started(const char *id) {
+    int in=0;take();
+    for(int i=0;i<snapshot.count&&!in;++i)if(!strcmp(snapshot.mods[i].id,id))in=snapshot.mods[i].status==MOD_LOADED||snapshot.mods[i].status==MOD_FAULTED;
+    release();return in;
 }
-int mod_ui_submit(const ModAction *a) {
-    int ok=0;take();
+void mod_ui_interaction(int enabled) {
+    take();
+    if (active!=enabled) {
+        active=enabled;++snapshot.session;
+        if (!active) {
+            int kept=0;
+            for (int i=0;i<queued;++i) if (queue[i].native) queue[kept++]=queue[i];
+            queued=kept;intent_count=0;
+        }
+    }
+    release();
+}
+static int submit(const ModAction *a,int native) {
+    int ok=0,m=-1,f=-1;take();
     if (!memchr(a->mod,0,sizeof a->mod) || !memchr(a->field,0,sizeof a->field)) goto done;
-    if (!active || stopped || a->generation!=snapshot.generation || a->session!=snapshot.session) goto done;
-    int m=-1,f=-1;
+    if (stopped || a->generation!=snapshot.generation || (!native && (!active || a->session!=snapshot.session))) goto done;
     for (int i=0;i<snapshot.count;++i) if (!strcmp(a->mod,snapshot.mods[i].id)) m=i;
     if (m<0 || snapshot.mods[m].status!=MOD_LOADED) goto done;
     for (int i=0;i<snapshot.mods[m].field_count;++i) if (!strcmp(a->field,snapshot.mods[m].fields[i].id)) f=i;
     if (f<0) goto done;
     ModField *field=&snapshot.mods[m].fields[f];
     if (a->type!=field->type || a->value<field->minimum || a->value>field->maximum) goto done;
-    for (int i=0;i<queued;++i) if (!strcmp(a->mod,queue[i].mod) && !strcmp(a->field,queue[i].field)) {queue[i]=*a;ok=1;goto done;}
-    if (queued<MOD_ACTION_MAX) {queue[queued++]=*a;ok=1;snapshot.notice[0]=0;}
+    for (int i=0;i<queued;++i) if (!strcmp(a->mod,queue[i].mod) && !strcmp(a->field,queue[i].field)) {native|=queue[i].native;queue[i]=*a;queue[i].native=native;ok=1;goto done;}
+    if (native || queued<MOD_ACTION_MAX) {queue[queued]=*a;queue[queued++].native=native;ok=1;snapshot.notice[0]=0;}
     else snprintf(snapshot.notice,sizeof snapshot.notice,"Settings queue is full; try again.");
- done: release();return ok;
+ done:
+    if (ok && native) {show_native(&snapshot.mods[m],a);++snapshot.changes;}
+    release();return ok;
 }
-int mod_ui_action_current(const ModAction *a) {take();int ok=!stopped&&active&&a->generation==snapshot.generation&&a->session==snapshot.session;release();return ok;}
+int mod_ui_submit(const ModAction *a) {return submit(a,0);}
+int mod_ui_native_submit(const ModAction *a) {return submit(a,1);}
+int mod_ui_action_current(const ModAction *a) {take();int ok=!stopped&&a->generation==snapshot.generation&&(a->native||(active&&a->session==snapshot.session));release();return ok;}
 int mod_ui_pop(ModAction *out) { take();int ok=queued>0&&!stopped;if(ok) {*out=queue[0];memmove(queue,queue+1,(size_t)(--queued)*sizeof *queue);} release();return ok; }
 void mod_ui_shutdown(void) { take();stopped=1;active=0;queued=intent_count=0;++snapshot.session;release(); }
 void mod_ui_start_failed(const char *reason) {
@@ -104,7 +139,9 @@ void mod_settings_directory(const char *dir) {take();if(!directory[0]&&dir)snpri
 
 // A mod's settings file (copy 0), or one of the copies kept beside it: <id>.ini.bak, <id>.ini.bak2 ... <id>.ini.bak9.
 #define COPIES 9
+// The id may come from a profile's file: never a path out of the folder.
 static int setting_name(const char *id,int copy,char *out,size_t size) {
+    if(!id[0]||strpbrk(id,"/\\:"))return 0;
     if(copy>1)return snprintf(out,size,"%s.ini.bak%d",id,copy)<(int)size;
     return snprintf(out,size,"%s.ini%s",id,copy?".bak":"")<(int)size;
 }
@@ -198,8 +235,9 @@ void mod_settings_load_line(const ModView *v,char *out,size_t cap) {
     else snprintf(out,cap,"%s",v->note_kind==MOD_NOTE_UNREADABLE||v->note_kind==MOD_NOTE_REJECTED?english[v->note_kind]:"");
 }
 
-#define SETTINGS_BYTES 4096   // the most a settings file has: a longer one is not read
-// One writer at a time: a save reads the file, may copy it and writes it again, and pages save from more than one thread.
+#define SETTINGS_BYTES MOD_SETTINGS_BYTES   // the most a settings file has: a longer one is not read
+#define SETTINGS_LINE 72      // a value in it: "e:" and an id of 64, its NUL
+// One writer at a time: a page's save (the Lua thread's too) and mod_settings_put read a file and write it again.
 // The system's own lock and not a PlatMutex: the mod tests build this file without platform/.
 #ifdef _WIN32
 static SRWLOCK files=SRWLOCK_INIT;
@@ -219,7 +257,8 @@ _Static_assert(MOD_FIELD_MAX<=32,"Stored.fit has one bit for each field");
 typedef struct {
     int whole;                  // the file as a whole is none this build understands: no value of it is used
     int unfit;                  // fields whose stored value the page no longer allows, or that are stored twice
-    int lost;                   // a save would lose something: the whole file, a line that is no "key=value", or an unfit value
+    int lost;                   // a save would lose something: the whole file, or a line that is no "key=value"
+    unsigned lost_fields;       // or the stored value of these fields, one bit each: unfit, or there twice
     unsigned fit;               // the fields with a stored value that fits, one bit each
     int value[MOD_FIELD_MAX];   // theirs
     size_t kept;                // bytes of the lines of keys this page doesn't have, moved to the start of the text
@@ -258,7 +297,7 @@ static Stored stored_read(const ModView *page,const ModWas *was,char *text,size_
                     int ok=!(seen&bit)&&stored_value(&page->fields[field],value,&s.value[field]);
                     if(!ok&&!(seen&bit)&&was)old_names->value(was,page,field,page->fields[field].id,value,&s.value[field],&ok);
                     if(ok)s.fit|=bit;
-                    else {if(!(seen&bit)||(s.fit&bit))++s.unfit;s.fit&=~bit;s.lost=1;}
+                    else {if(!(seen&bit)||(s.fit&bit))++s.unfit;s.fit&=~bit;s.lost_fields|=bit;}
                     seen|=bit;
                 }
             }
@@ -283,15 +322,78 @@ static Stored stored_read(const ModView *page,const ModWas *was,char *text,size_
     }
     return s;
 }
-// "version=1" and the page's values. The length.
-static size_t page_text(const ModView *view,char *out,size_t cap) {
+void mod_settings_today(const ModView *page,const ModStoredValue *values,int count,void (*each)(void *ctx,const char *key,const char *value),void *ctx) {
+    unsigned own=0;int fit=1;
+    for(int i=0;i<count;++i) {
+        int field=-1,value;
+        for(int f=0;f<page->field_count;++f)if(!strcmp(values[i].key,page->fields[f].id))field=f;
+        if(field>=0)own|=1u<<field;
+        fit&=field>=0&&stored_value(&page->fields[field],values[i].value,&value);
+    }
+    ModWas *was=fit?NULL:names_open(page,1);   // reads the mod's file: only when a value has no place
+    int from[MOD_FIELD_MAX],age[MOD_FIELD_MAX]={0},to[MOD_FIELD_MAX]={0};   // the value a field takes, and what it is there
+    for(int f=0;f<MOD_FIELD_MAX;++f)from[f]=-1;
+    unsigned fits=0;
+    for(int i=0;was&&i<count;++i)for(int f=0;f<page->field_count;++f) {
+        int value=0,ok=0;
+        const int a=old_names->value(was,page,f,values[i].key,values[i].value,&value,&ok);
+        const int today=!strcmp(values[i].key,page->fields[f].id);
+        if(!a||((own&(1u<<f))&&!today)||(age[f]&&a>=age[f]))continue;
+        age[f]=a;from[f]=i;to[f]=value;fits=ok?fits|1u<<f:fits&~(1u<<f);
+    }
+    for(int i=0;i<count;++i) {
+        int taken=0,wanted=0,today=0;   // a field takes it; one would, but it doesn't fit there; it has today's name
+        for(int f=0;f<page->field_count;++f) {
+            today|=!strcmp(values[i].key,page->fields[f].id);
+            if(from[f]!=i)continue;
+            wanted=1;
+            if(!(fits&(1u<<f)))continue;
+            const ModField *x=&page->fields[f];
+            char text[SETTINGS_LINE];
+            if(x->type==MOD_ENUM)snprintf(text,sizeof text,"e:%s",x->options[to[f]].id);
+            else snprintf(text,sizeof text,"%c:%d",x->type==MOD_BOOL?'b':'i',to[f]);
+            each(ctx,x->id,text);taken=1;
+        }
+        if(!taken&&(wanted||today||!was||!old_names->named(was,values[i].key)))each(ctx,values[i].key,values[i].value);
+    }
+    names_close(was);
+}
+// "version=1" and the page's values, but the lines in held for the fields of the mask. The length.
+static size_t page_text(const ModView *view,unsigned mask,char held[][SETTINGS_LINE],char *out,size_t cap) {
     size_t at=(size_t)snprintf(out,cap,"version=1\n");
     for(int i=0;i<view->field_count;++i) {
         const ModField *f=&view->fields[i];
-        if(f->type==MOD_ENUM)at+=(size_t)snprintf(out+at,cap-at,"%s=e:%s\n",f->id,f->options[f->value].id);
+        if(mask&(1u<<i))at+=(size_t)snprintf(out+at,cap-at,"%s=%s\n",f->id,held[i]);
+        else if(f->type==MOD_ENUM)at+=(size_t)snprintf(out+at,cap-at,"%s=e:%s\n",f->id,f->options[f->value].id);
         else at+=(size_t)snprintf(out+at,cap-at,"%s=%c:%d\n",f->id,f->type==MOD_BOOL?'b':'i',f->value);
     }
     return at;
+}
+
+// Values mod_settings_put wrote for a page that isn't there yet, by mod, until a page reads them. The mod may be running
+// with its page as it was: a save of that page leaves such a value alone, until the player changes that setting there.
+typedef struct Waiting {
+    struct Waiting *next;
+    char id[65];
+    char had[SETTINGS_BYTES+1];size_t had_n;   // the file as the running page read or last saved it: what its fields had
+    char (*keys)[65];int count;
+} Waiting;
+static Waiting *waiting;   // with files taken
+static Waiting *waiting_of(const char *id) {
+    Waiting *w=waiting;
+    while(w&&strcmp(w->id,id))w=w->next;
+    return w;
+}
+static int waits(const Waiting *w,const char *key) {
+    for(int i=0;w&&i<w->count;++i)if(!strcmp(w->keys[i],key))return i+1;
+    return 0;
+}
+static void waiting_drop(Waiting *w,const char *key) {
+    const int i=waits(w,key);
+    if(i)memmove(w->keys[i-1],w->keys[i],(size_t)(--w->count-(i-1))*sizeof *w->keys);
+}
+static void waiting_free(Waiting *w) {
+    for(Waiting **p=&waiting;w&&*p;p=&(*p)->next)if(*p==w){*p=w->next;free(w->keys);free(w);return;}
 }
 static void load_page(ModView *view) {
     char data[SETTINGS_BYTES+1];
@@ -306,6 +408,12 @@ static void load_page(ModView *view) {
     if(s.whole){set_note(view,MOD_NOTE_REJECTED,0,NULL);return;}
     for(int i=0;i<view->field_count;++i)if(s.fit&(1u<<i))view->fields[i].value=s.value[i];
     if(s.unfit)set_note(view,MOD_NOTE_UNFIT,s.unfit,NULL);
+    Waiting *w=waiting_of(view->id);
+    if(w) {
+        for(int i=0;i<view->field_count;++i)if(s.fit&(1u<<i))waiting_drop(w,view->fields[i].id);
+        w->had_n=page_text(view,0,NULL,w->had,sizeof w->had);
+        if(!w->count)waiting_free(w);
+    }
 }
 void mod_settings_load(ModView *view) {
     if(!directory[0])return;
@@ -313,17 +421,29 @@ void mod_settings_load(ModView *view) {
     load_page(view);
     files_release();
 }
-// Appends the kept lines, whole ones only, up to SETTINGS_BYTES: when not all have room, those of the settings' old names
-// come first, which the version before needs. 0 when some were left out.
-static int keep_lines(const ModView *page,char *data,size_t *at,char *kept,size_t n) {
+// The value of key's first line in a file's text (n bytes and a NUL) into out: 0 when it has none that fits there.
+static int line_value(const char *text,const char *key,char *out,size_t cap) {
+    const size_t k=strlen(key);
+    for(const char *line=strchr(text,'\n');line;line=strchr(line,'\n')) {   // past the version line
+        ++line;
+        if(strncmp(line,key,k)||line[k]!='=')continue;
+        const size_t len=strcspn(line+k+1,"\r\n");
+        if(len>=cap)return 0;
+        memcpy(out,line+k+1,len);out[len]=0;return 1;
+    }
+    return 0;
+}
+// Appends the kept lines, whole ones only, up to SETTINGS_BYTES: when not all have room, the values that wait for another
+// page come first, then the settings' old names, which the version before needs. 0 when some were left out.
+static int keep_lines(const ModView *page,char *data,size_t *at,char *kept,size_t n,const Waiting *w) {
     if(*at+n<=SETTINGS_BYTES){memcpy(data+*at,kept,n);*at+=n;return 1;}
     ModWas *was=names_open(page,1);
-    for(int pass=0;pass<2;++pass) {
+    for(int pass=0;pass<3;++pass) {
         for(char *line=kept;line<kept+n;) {
             char *end=memchr(line,'\n',(size_t)(kept+n-line)),*eq=memchr(line,'=',(size_t)(end-line));
             const size_t len=(size_t)(end+1-line);
             *eq=0;
-            const int turn=was&&old_names->named(was,line)?0:1;
+            const int turn=waits(w,line)?0:was&&old_names->named(was,line)?1:2;
             *eq='=';
             if(turn==pass) {
                 if(*at+len>SETTINGS_BYTES)break;
@@ -361,34 +481,226 @@ static int keep_file(const char *id,int move) {
 // Saves the page's values and the lines of the keys it doesn't have. When that loses something of the file as it is, the
 // file is kept as a copy first. No copy, no save.
 static int save_page(ModView *view) {
-    char path[4096],old[SETTINGS_BYTES+1],data[SETTINGS_BYTES+1],name[80]="";
+    char path[4096],old[SETTINGS_BYTES+1],data[SETTINGS_BYTES+1],held[MOD_FIELD_MAX][SETTINGS_LINE],name[80]="";
     if(!setting_path(view->id,0,path,sizeof path)) {set_note(view,MOD_NOTE_NO_PLACE,0,NULL);view->persistence_dirty=1;return 0;}
     plat_file_mkdir_p(directory);
     size_t n=0;
     const int result=settings_read(view->id,0,old,SETTINGS_BYTES,&n);
     if(result==SETTINGS_ELSEWHERE) {set_note(view,MOD_NOTE_NO_PLACE,0,NULL);view->persistence_dirty=1;return 0;}
     int ok=1,copy=0,lost=result<0;
+    unsigned hold=0;
+    Waiting *w=waiting_of(view->id);
     if(result>0)old[n]=0;
-    size_t at=page_text(view,data,sizeof data);
+    if(w&&result>0) {   // the settings that wait and that the player left alone since
+        memcpy(data,w->had,w->had_n);data[w->had_n]=0;
+        ModWas *was=names_open(view,1);
+        const Stored had=stored_read(view,was,data,w->had_n);
+        names_close(was);
+        for(int i=0;i<view->field_count;++i) {
+            const ModField *f=&view->fields[i];
+            if(waits(w,f->id)&&f->value==(had.fit&(1u<<i)?had.value[i]:f->default_value)&&line_value(old,f->id,held[i],SETTINGS_LINE))hold|=1u<<i;
+        }
+    }
+    size_t at=page_text(view,hold,held,data,sizeof data);
     if(result>0) {
         const Stored s=stored_read(view,NULL,old,n);
-        lost=s.lost||(!s.whole&&view->stored_unread);   // unread: read now, not at the start: its values are none of this page's
-        if(!keep_lines(view,data,&at,old,s.whole?0:s.kept))lost=1;
+        lost=s.lost||(s.lost_fields&~hold)||(!s.whole&&view->stored_unread);   // unread: read now, not at the start: its values are none of this page's
+        if(!keep_lines(view,data,&at,old,s.whole?0:s.kept,w))lost=1;
     }
     if(lost)ok=(copy=keep_file(view->id,result<0))>0;
     if(copy)setting_name(view->id,copy,name,sizeof name);
     ok=ok&&plat_file_write_atomic(path,data,at);
     if(!ok&&copy&&result<0&&setting_path(view->id,copy,old,sizeof old))plat_fs_rename(old,path,1);   // back in its place
+    if(ok&&w) {
+        for(int i=0;i<view->field_count;++i)if(!(hold&(1u<<i)))waiting_drop(w,view->fields[i].id);
+        w->had_n=page_text(view,0,NULL,w->had,sizeof w->had);
+        if(!w->count)waiting_free(w);
+    }
     view->persistence_dirty=!ok;
     if(ok)view->stored_unread=0;
     set_note(view,!ok?MOD_NOTE_FAILED:copy?MOD_NOTE_SAVED_COPY:MOD_NOTE_SAVED,0,name);
     return ok;
 }
+static void (*on_save)(const char *id,const ModView *page);
+void mod_settings_on_save(void (*fn)(const char *id,const ModView *page)) {on_save=fn;}
+static void saved(const char *id,const ModView *page) {if(on_save)on_save(id,page);}
 int mod_settings_save(ModView *view) {
     files_take();
     const int ok=save_page(view);
-    files_release();
+    files_release();if(ok)saved(view->id,view);
     return ok;
+}
+
+// The next "key=value" line of a file's text (cut up), NULL at its end. Lines that are none are passed over.
+static char *next_value(char **at,char **value) {
+    while(*at) {
+        char *line=*at,*end=strchr(line,'\n');
+        if(end)*end++=0;
+        *at=end;
+        size_t n=strlen(line);if(n&&line[n-1]=='\r')line[--n]=0;
+        char *eq=strchr(line,'=');
+        if(eq&&eq!=line){*eq=0;*value=eq+1;return line;}
+    }
+    return NULL;
+}
+// Past the version line of a file this build understands, else NULL.
+static char *values_of(char *text,size_t n) {
+    text[n]=0;
+    if(memchr(text,0,n)||strncmp(text,"version=1",9))return NULL;
+    char *at=text+9;
+    if(*at=='\r')++at;
+    return *at=='\n'?at+1:*at?NULL:at;
+}
+int mod_settings_stored(const char *id,void (*each)(void *ctx,const char *key,const char *value),void *ctx) {
+    char text[SETTINGS_BYTES+1],*value;size_t n=0;
+    if(!directory[0])return 0;
+    const int result=settings_read(id,0,text,SETTINGS_BYTES,&n);
+    if(result<=0)return result?-1:0;
+    char *at=values_of(text,n);
+    if(!at)return -1;
+    for(char *key;(key=next_value(&at,&value));)each(ctx,key,value);
+    return 1;
+}
+static int storable(const char *key,const char *value) {
+    if(!key[0]||strlen(key)>64||strchr(key,'=')||!value[0]||!strchr("bie",value[0])||value[1]!=':')return 0;
+    for(const char *c=key;*c;++c)if((unsigned char)*c<=' ')return 0;
+    for(const char *c=value;*c;++c)if((unsigned char)*c<' ')return 0;
+    return 1;
+}
+static int replace_file(const char *id,const ModStoredValue *values,int count) {
+    char path[4096],old[SETTINGS_BYTES+1],data[SETTINGS_BYTES+1],*value;
+    if(!setting_path(id,0,path,sizeof path))return -1;
+    size_t at=(size_t)snprintf(data,sizeof data,"version=1\n"),n=0;int refused=0;
+    for(int i=0;i<count;++i) {
+        if(!storable(values[i].key,values[i].value)){++refused;continue;}
+        const size_t more=(size_t)snprintf(data+at,sizeof data-at,"%s=%s\n",values[i].key,values[i].value);
+        if(more>=sizeof data-at)return -1;
+        at+=more;
+    }
+    plat_file_mkdir_p(directory);
+    const int result=settings_read(id,0,old,SETTINGS_BYTES,&n);
+    if(result<0)return -1;
+    if(result) {
+        char *line=values_of(old,n);int lost=!line&&n;
+        for(char *key;line&&!lost&&(key=next_value(&line,&value));) {
+            int listed=0;
+            for(int i=0;i<count&&!listed;++i)listed=!strcmp(key,values[i].key)&&storable(key,values[i].value);
+            lost=!listed;
+        }
+        if(lost&&!keep_file(id,0))return -1;
+    }
+    if(!plat_file_write_atomic(path,data,at))return -1;
+    waiting_free(waiting_of(id));
+    return refused;
+}
+int mod_settings_replace(const char *id,const ModStoredValue *values,int count) {
+    files_take();
+    const int refused=replace_file(id,values,count);
+    files_release();if(refused>=0)saved(id,NULL);
+    return refused;
+}
+static int puttable(const ModStoredValue *v) {return storable(v->key,v->value)&&strlen(v->value)<SETTINGS_LINE;}
+// Whether a list has a puttable value for the key; from: its entries from there on only.
+static int listed(const ModStoredValue *values,int from,int count,const char *key,size_t n) {
+    for(int i=from;i<count;++i)if(strlen(values[i].key)==n&&!memcmp(values[i].key,key,n)&&puttable(&values[i]))return 1;
+    return 0;
+}
+static int put_file(const char *id,const ModStoredValue *values,int count) {
+    char path[4096],old[SETTINGS_BYTES+1],data[SETTINGS_BYTES+1],check[SETTINGS_BYTES+1];
+    if(strlen(id)>64||!setting_path(id,0,path,sizeof path))return -1;
+    size_t at=(size_t)snprintf(data,sizeof data,"version=1\n"),n=0;int refused=0,lost=0;
+    for(int i=0;i<count;++i) {
+        if(!puttable(&values[i])){++refused;continue;}
+        if(listed(values,i+1,count,values[i].key,strlen(values[i].key)))continue;   // the last one counts
+        const size_t more=(size_t)snprintf(data+at,sizeof data-at,"%s=%s\n",values[i].key,values[i].value);
+        if(more>=sizeof data-at)return -1;
+        at+=more;
+    }
+    if(refused==count)return refused;
+    plat_file_mkdir_p(directory);
+    const int result=settings_read(id,0,old,SETTINGS_BYTES,&n);
+    if(result<0)return -1;
+    if(blank(old,n))n=0;
+    old[n]=0;
+    if(n) {
+        memcpy(check,old,n);
+        const char *line=values_of(check,n);
+        lost=!line;
+        for(line=line?old+(line-check):NULL;line&&*line;) {   // the other lines, as they are
+            const size_t len=strcspn(line,"\n"),bare=len&&line[len-1]=='\r'?len-1:len,key=strcspn(line,"=\n");
+            if(bare&&!(key<len&&listed(values,0,count,line,key))) {
+                if(at+bare+1>SETTINGS_BYTES)lost=1;
+                else {memcpy(data+at,line,bare);at+=bare;data[at++]='\n';}
+            }
+            line+=len+(line[len]=='\n');
+        }
+    }
+    Waiting *w=waiting_of(id);
+    if(!w) {
+        if(!(w=calloc(1,sizeof *w)))return -1;
+        strcpy(w->id,id);memcpy(w->had,old,n);w->had_n=n;w->next=waiting;waiting=w;
+    }
+    char (*keys)[65]=realloc(w->keys,(size_t)(w->count+count)*sizeof *keys);
+    if(keys)w->keys=keys;
+    if(!keys||(lost&&!keep_file(id,0))||!plat_file_write_atomic(path,data,at)) {
+        if(!w->count)waiting_free(w);
+        return -1;
+    }
+    for(int i=0;i<count;++i)if(puttable(&values[i])&&!waits(w,values[i].key))strcpy(w->keys[w->count++],values[i].key);
+    return refused;
+}
+int mod_settings_put(const char *id,const ModStoredValue *values,int count) {
+    files_take();
+    const int refused=count>0?put_file(id,values,count):0;
+    files_release();if(refused>=0&&refused<count)saved(id,NULL);   // else nothing was written
+    return refused;
+}
+
+int mod_settings_file_read(const char *id,char text[MOD_SETTINGS_BYTES+1],size_t *n) {
+    char path[4096];
+    *n=0;text[0]=0;
+    if(!directory[0]||strlen(id)>64||!setting_path(id,0,path,sizeof path))return -2;
+    files_take();
+    const int result=settings_read(id,0,text,SETTINGS_BYTES,n);
+    files_release();
+    if(result>0)text[*n]=0;
+    return result<0?-1:result;
+}
+int mod_settings_file_restore(const char *id,const char *text,size_t n) {
+    char path[4096],now[SETTINGS_BYTES+1];size_t have=0;
+    if(!directory[0]||strlen(id)>64||n>SETTINGS_BYTES||!setting_path(id,0,path,sizeof path))return 0;
+    files_take();
+    const int there=settings_read(id,0,now,SETTINGS_BYTES,&have);
+    int ok=text?there==1&&have==n&&!memcmp(now,text,n):!there;
+    const int write=!ok&&there>=0;
+    if(write) {
+        if(text)plat_file_mkdir_p(directory),ok=plat_file_write_atomic(path,text,n);
+        else plat_file_delete(path),ok=!plat_file_exists(path);
+        if(ok)waiting_free(waiting_of(id));
+    }
+    files_release();if(ok&&write)saved(id,NULL);
+    return ok;
+}
+void mod_settings_page_from(ModView *page,const char *bytes) {
+    char text[SETTINGS_BYTES+1];
+    for(int i=0;i<page->field_count;++i)page->fields[i].value=page->fields[i].default_value;
+    const size_t n=bytes?strlen(bytes):0;
+    if(!n||n>SETTINGS_BYTES)return;
+    memcpy(text,bytes,n+1);
+    ModWas *was=names_open(page,1);
+    const Stored s=stored_read(page,was,text,n);
+    names_close(was);
+    for(int i=0;!s.whole&&i<page->field_count;++i)if(s.fit&(1u<<i))page->fields[i].value=s.value[i];
+}
+int mod_settings_values_in(const char *bytes,void (*each)(void *ctx,const char *key,const char *value),void *ctx) {
+    char text[SETTINGS_BYTES+1],*value;
+    const size_t n=strlen(bytes);
+    if(n>SETTINGS_BYTES)return -1;
+    memcpy(text,bytes,n);
+    char *at=values_of(text,n);
+    if(!at)return -1;
+    for(char *key;(key=next_value(&at,&value));)each(ctx,key,value);
+    return 1;
 }
 
 // Shared by the overlay and native paths. The overlay path needs the Mods overlay active and its session; a native

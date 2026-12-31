@@ -259,7 +259,7 @@ static void say_cost(void) {
 static void let_go(void) {
     if (mod.lib) say_cost();
     if (mod.api) mod.api->end(WASM_MOD_SCREEN);
-    if (mod.lib) plat_lib_close(mod.lib);
+    wasm_lib_close(mod.lib, mod.row.id);
     mod_store_close(mod.store);
     mod.lib = NULL, mod.api = NULL, mod.store = NULL;   // called every frame while no page is up
 }
@@ -299,7 +299,7 @@ static int load(WasmPageMeasure measure) {
     if (!wasm) return fail("its .wasm file is not there, can't be read or is larger than 1 MB"), 0;
     wasm_hash(wasm, n, sha);
     free(wasm);
-    mod.lib = wasm_lib_open(sha, &mod.api, &why);
+    mod.lib = wasm_lib_open(sha, mod.row.id, &mod.api, &why);
     if (!mod.lib) mod.api = NULL;
     if (!mod.api) return fail(why), 0;
     if (!mod.api->screen) return fail("its module has no page (screen_open, screen_input and screen_draw)"), 0;

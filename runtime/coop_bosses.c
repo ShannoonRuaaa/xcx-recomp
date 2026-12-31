@@ -46,6 +46,7 @@ enum {
     ROWS_READY = 0x100, ROWS_BANK0 = 0x10, ROWS_BANK1 = 0x88, ROWS_TABLE = 0x78, ROWS_COUNT = 0x80, ROW_BYTES = 0x98,
     ROW_LEVEL_LOW = 0x30, ROW_LEVEL_HIGH = 0x34,
     ACTOR_PLACE = 0x50, ACTOR_HANDLE = 0x130, ACTOR_BATTLE = 0x200, ACTOR_DATA = 0x28c, BATTLE_HP = 0x250,
+    STORY = 0x7867a,            // the story number (what the scripts' getScenario reads) in the game's save data
     REQUEST_ARGUMENT = 0x64,    // what RequestEnpop passes the request (main+0x3df650)
 };
 
@@ -63,6 +64,9 @@ typedef struct {
     uint64_t spawner;
     uint16_t bank, row;
     uint32_t stations;          // bit s: the game at station s asked for it
+    int past;                   // the owner's story is past it: its spawner gets `flags` back once the boss is gone
+    int alive;                  // its boss was there
+    uint16_t flags;             // the spawner's asked for, appeared and extinct bits before the request
 } Followed;
 
 static atomic_int on;
@@ -83,14 +87,18 @@ static Bound bound[COOP_BOSS_BOUND];
 static CoopBossRequest asked[COOP_MAX_PEERS + 1][COOP_BOSS_REQUESTS];
 static uint16_t handled[COOP_MAX_PEERS + 1][COOP_BOSS_REQUESTS];
 static uint16_t said[COOP_MAX_PEERS + 1][COOP_BOSS_REQUESTS][2];    // the serial and the answer of the last line
+static struct {
+    uint16_t serial;
+    uint16_t looks;                     // in a row that found the owner's own game to place a boss its story is past
+} own_time[COOP_MAX_PEERS + 1][COOP_BOSS_REQUESTS];
 static uint8_t due[COOP_MAX_PEERS + 1];     // its requests came again: those not done are looked at once more
 static Followed followed[COOP_BOSS_FOLLOWED];
-static int probing;
+static int probing, asking;
 
 void coop_bosses_begin(uint64_t of_thread, unsigned self, unsigned owner) {
     memset(waits, 0, sizeof waits), memset(asked, 0, sizeof asked), memset(handled, 0, sizeof handled);
     memset(followed, 0, sizeof followed), memset(bound, 0, sizeof bound), memset(said, 0, sizeof said);
-    memset(due, 0, sizeof due);
+    memset(due, 0, sizeof due), memset(own_time, 0, sizeof own_time);
     updating = 0, updating_copy = 0, updating_bound = NULL, updating_at_limit = 0, lines = 0, frame = 0, crowded = 0;
     thread = of_thread, own_station = self, owner_station = owner;
     atomic_store_explicit(&on, 1, memory_order_release);
@@ -107,7 +115,7 @@ static uint16_t u16(uint64_t base, unsigned offset) {
     return v;
 }
 
-// ---- a joined game
+static uint16_t story(void) { return u16(coop_u64(COOP_MAIN(0x1dc1408), 0), STORY); }
 // That row of a bank whose rows are loaded now, as the spawning update finds it (main+0x383ea8..0x383ef8); 0 for none.
 static uint64_t row_of(uint32_t bank, uint32_t row) {
     uint64_t rows = coop_u64(COOP_MAIN(0x1d59838), 0);
@@ -120,6 +128,7 @@ static uint64_t row_of(uint32_t bank, uint32_t row) {
     if (!coop_pointer(table) || (int32_t)row < 0 || row >= coop_u32(rows, at + ROWS_COUNT)) return 0;
     return table + (uint64_t)row * ROW_BYTES;
 }
+// ---- a joined game
 // The spawner places no level of its own: its row's level range is empty (main+0x384b4c..0x384b78 then passes 0).
 static int no_level(uint64_t spawner) {
     uint64_t r = row_of(coop_u32(spawner, SPAWNER_BANK), coop_u32(spawner, SPAWNER_ROW));
@@ -210,7 +219,8 @@ static void wait_for(uint64_t spawner, uint16_t data, const float place[3]) {
     }
     serial = (uint16_t)(serial == UINT16_MAX ? 1 : serial + 1);
     uint16_t bank = (uint16_t)coop_u32(spawner, SPAWNER_BANK), row = (uint16_t)coop_u32(spawner, SPAWNER_ROW);
-    w->r = (CoopBossRequest){serial, bank, row, data, {place[0], place[1], place[2]}};
+    w->r = (CoopBossRequest){serial, bank, row, data, {place[0], place[1], place[2]},
+                             u16(spawner, SPAWNER_FLAGS) & FLAG_REQUESTED ? story() : 0};
     w->spawner = spawner, w->seen = frame;
     if (lines++ < 32)
         rt_log("coop: a boss of this game's (%u, bank %u row %u) waits for the owner's", data, w->r.bank, w->r.row);
@@ -343,16 +353,46 @@ static uint64_t spawner_of(Cpu *c, unsigned bank, unsigned row) {
     }
     return 0;
 }
-static void follow(uint64_t spawner, uint16_t bank, uint16_t row, unsigned s) {
+// A spawner asked for is done with. A boss the owner's story was past ends nothing in the owner's quest: its spawner
+// has the bits back that the request cleared and its end set, which the owner's scripts read (CheckEnpop,
+// CheckExtinctEnpop) and without which a later RequestEnpop does nothing (main+0x3835ec). Only once nothing of it lives,
+// and only in a spawner that is still that one.
+enum { FLAGS_KEPT = FLAG_REQUESTED | FLAG_APPEARED | FLAG_EXTINCT };
+static void unfollow(Followed *f) {
+    uint64_t spawner = f->spawner;
+    if (f->past && row_of(f->bank, f->row) && coop_u32(spawner, SPAWNER_BANK) == f->bank &&
+        coop_u32(spawner, SPAWNER_ROW) == f->row && !coop_u32(spawner, SPAWNER_LIVE)) {
+        uint16_t flags = (uint16_t)((u16(spawner, SPAWNER_FLAGS) & ~FLAGS_KEPT) | f->flags);
+        memcpy((void *)(uintptr_t)(spawner + SPAWNER_FLAGS), &flags, sizeof flags);
+    }
+    memset(f, 0, sizeof *f);
+}
+// The request for it still stands: the spawner is that one, not extinct, and asked for or with its enemy alive.
+static int stands(const Followed *f) {
+    uint16_t flags = u16(f->spawner, SPAWNER_FLAGS);
+    return coop_u32(f->spawner, SPAWNER_BANK) == f->bank && coop_u32(f->spawner, SPAWNER_ROW) == f->row &&
+           coop_boss_stands(flags & FLAG_REQUESTED, coop_u32(f->spawner, SPAWNER_LIVE), (flags & FLAG_EXTINCT) != 0);
+}
+// A boss the owner's story is past is over when its request stands no more, when it was there and is gone (its spawner
+// may be asked for by nothing but its row, so its bits alone do not say so), or when its bank is not loaded now.
+static int over(Followed *f) {
+    uint32_t live = coop_u32(f->spawner, SPAWNER_LIVE);
+    if (!stands(f) || !row_of(f->bank, f->row) || (f->alive && !live)) return 1;
+    f->alive |= live != 0;
+    return 0;
+}
+static void follow(uint64_t spawner, uint16_t bank, uint16_t row, unsigned s, int past, uint16_t flags) {
     Followed *f = &followed[0];
     for (unsigned i = 0; i < COOP_BOSS_FOLLOWED; i++) {
         if (followed[i].spawner == spawner) {
             followed[i].stations |= 1u << s;
+            // asked for in the ordinary way before, and past now: from this request on its bits go back
+            if (past && !followed[i].past) followed[i].past = 1, followed[i].alive = 0, followed[i].flags = flags & FLAGS_KEPT;
             return;
         }
         if (!followed[i].spawner) f = &followed[i];
     }
-    *f = (Followed){spawner, bank, row, 1u << s};
+    *f = (Followed){spawner, bank, row, 1u << s, past, 0, flags & FLAGS_KEPT};
 }
 // One look at the request i of the game at station s; 1 when it is done with: the owner's spawner took the request.
 // Every other answer can change (the spawner's bank loads, its enemy goes, its removal ends), so it is looked at again
@@ -370,10 +410,18 @@ static int ask(Cpu *c, unsigned s, unsigned i) {
     int verdict = coop_boss_verdict(spawner != 0, own, spawner ? coop_u32(spawner, SPAWNER_LIVE) : 0,
                                     spawner ? coop_u32(spawner, SPAWNER_QUEUED) : 0,
                                     spawner ? coop_u8(spawner, SPAWNER_STATE) : 0, flags & FLAG_REQUESTED);
+    int past = coop_boss_past(r->story, story(), flags & (FLAG_REQUESTED | FLAG_EXTINCT));
+    if (own_time[s][i].serial != r->serial || verdict != COOP_BOSS_OWN || !past) own_time[s][i].looks = 0;
+    own_time[s][i].serial = r->serial;
+    if (verdict == COOP_BOSS_OWN && past && own_time[s][i].looks < COOP_BOSS_PATIENCE) own_time[s][i].looks++;
+    past = coop_boss_impatient(verdict, past, own_time[s][i].looks, spawner ? coop_u8(spawner, SPAWNER_STATE) : 0);
+    if (past) verdict = COOP_BOSS_ASK;
     uint64_t done = 0;
     if (verdict == COOP_BOSS_ASK) {
+        asking = 1;
         done = coop_call(c, COOP_MAIN(0x3835a4), spawner, REQUEST_ARGUMENT, 1, 0, 0) & 1;
-        if (done) follow(spawner, r->bank, r->row, s);
+        asking = 0;
+        if (done) follow(spawner, r->bank, r->row, s, past, flags);
     }
     uint16_t answer = (uint16_t)(1 + verdict * 2 + (done != 0));
     int told = said[s][i][0] == r->serial && said[s][i][1] == answer;
@@ -402,11 +450,12 @@ void coop_bosses_requested(unsigned s, const uint8_t *f, unsigned count) {
 void coop_bosses_left(unsigned s) {
     if (s == 0 || s > COOP_MAX_PEERS) return;
     memset(asked[s], 0, sizeof asked[s]), memset(handled[s], 0, sizeof handled[s]);
-    memset(said[s], 0, sizeof said[s]);
+    memset(said[s], 0, sizeof said[s]), memset(own_time[s], 0, sizeof own_time[s]);
     due[s] = 0;
     for (unsigned i = 0; i < COOP_BOSS_FOLLOWED; i++) {
         followed[i].stations &= ~(1u << s);
-        if (!followed[i].stations) memset(&followed[i], 0, sizeof followed[i]);
+        // one the owner's story is past is kept until its boss is gone: its spawner's bits go back then
+        if (!followed[i].stations && !followed[i].past) memset(&followed[i], 0, sizeof followed[i]);
     }
 }
 
@@ -420,6 +469,8 @@ void coop_bosses_update(Cpu *c) {
             if (waits[i].r.serial && frame - waits[i].seen > COOP_BOSS_STALE) memset(&waits[i], 0, sizeof waits[i]);
         return;
     }
+    for (unsigned i = 0; i < COOP_BOSS_FOLLOWED; i++)
+        if (followed[i].past && over(&followed[i])) unfollow(&followed[i]);
     // A joined game sends its requests when they change and every second (coop_game.c): that is the pace at which
     // the ones not done are looked at again, since the look walks both containers with guest calls.
     for (unsigned s = 1; s <= COOP_MAX_PEERS; s++) {
@@ -431,6 +482,18 @@ void coop_bosses_update(Cpu *c) {
     }
 }
 
+// The owner's own quest asks a spawner for its boss (a script's RequestEnpop or ForceRequestEnpop) while the one placed
+// for another game is there: a side mission can have both games at the same step whatever their story numbers are. The
+// boss is the owner's from then on, and its end counts in the owner's quest.
+void rt_coop_boss_requested(Cpu *c) {
+    if (asking || !here() || !owner()) return;
+    for (unsigned i = 0; i < COOP_BOSS_FOLLOWED; i++) {
+        if (!followed[i].spawner || followed[i].spawner != c->x[0]) continue;
+        followed[i].past = 0;
+        if (!followed[i].stations) memset(&followed[i], 0, sizeof followed[i]);
+    }
+}
+
 // The condition method of a spawner the owner asked for another game answers "passes" while that request stands;
 // every other spawner, and this one after, gets the game's own answer.
 int rt_coop_boss_condition(Cpu *c) {
@@ -439,10 +502,8 @@ int rt_coop_boss_condition(Cpu *c) {
     for (unsigned i = 0; i < COOP_BOSS_FOLLOWED; i++) {
         Followed *f = &followed[i];
         if (!f->spawner || f->spawner != spawner) continue;
-        uint16_t flags = u16(spawner, SPAWNER_FLAGS);
-        if (coop_u32(spawner, SPAWNER_BANK) != f->bank || coop_u32(spawner, SPAWNER_ROW) != f->row ||
-            !coop_boss_stands(flags & FLAG_REQUESTED, coop_u32(spawner, SPAWNER_LIVE), (flags & FLAG_EXTINCT) != 0)) {
-            memset(f, 0, sizeof *f);
+        if (!stands(f)) {
+            unfollow(f);
             return 0;
         }
         c->x[0] = 1;

@@ -158,6 +158,8 @@ int main(void) {
     }
     verdict = ROMFS_MOD_BUILDING;
     WANT(mod_game_there("both") == -1, "being made");
+    verdict = ROMFS_MOD_ROOM;
+    WANT(mod_game_there("both") == -1, "not for co-op, and in a room: its script waits too");
     verdict = ROMFS_MOD_VERSION, data_on = 0;
     WANT(mod_game_there("both") == 1, "left out for good");
     verdict = 0;

@@ -241,16 +241,16 @@ class Installer(unittest.TestCase):
 
     def test_our_folders(self):
         """builtin_mods.c's list of our ids: moved, waiting, ships, has game files; the moved ones, and how many of them have no folder."""
-        self.assertEqual(self.ours('t.moved'), 'missing 2, 1 0 1 0, moved: t.moved t.gone')
+        self.assertEqual(self.ours('t.moved'), 'missing 2, 1 0 1 0 1, moved: t.moved t.gone')
         (self.mods / 't.moved' / 'romfs').mkdir(parents=True)
-        self.assertEqual(self.ours('t.moved'), 'missing 2, 1 0 1 0, moved: t.moved t.gone')   # an empty romfs is no game file
+        self.assertEqual(self.ours('t.moved'), 'missing 2, 1 0 1 0 1, moved: t.moved t.gone')   # an empty romfs is no game file
         (self.mods / 't.moved' / 'romfs' / 'a.bin').write_text('x')
-        self.assertEqual(self.ours('t.moved'), 'missing 2, 1 0 1 1, moved: t.moved t.gone')
+        self.assertEqual(self.ours('t.moved'), 'missing 2, 1 0 1 1 1, moved: t.moved t.gone')
         (self.mods / 't.moved' / 'mod.json').write_text('{}')
-        self.assertEqual(self.ours('t.moved'), 'missing 1, 1 0 1 1, moved: t.moved t.gone')
-        self.assertEqual(self.ours('t.waits'), 'missing 1, 0 1 0 0, moved: t.moved t.gone')   # never ours to show
-        self.assertEqual(self.ours('t.off'), 'missing 1, 0 0 1 1, moved: t.moved t.gone')     # the exe installs it: as before
-        self.assertEqual(self.ours('t.other'), 'missing 1, 0 0 0 0, moved: t.moved t.gone')
+        self.assertEqual(self.ours('t.moved'), 'missing 1, 1 0 1 1 1, moved: t.moved t.gone')
+        self.assertEqual(self.ours('t.waits'), 'missing 1, 0 1 0 0 0, moved: t.moved t.gone')   # never ours to show
+        self.assertEqual(self.ours('t.off'), 'missing 1, 0 0 1 1 0, moved: t.moved t.gone')     # the exe installs it: as before
+        self.assertEqual(self.ours('t.other'), 'missing 1, 0 0 0 0 0, moved: t.moved t.gone')
 
     def test_the_bytes_the_exe_ships(self):
         def file(name, mod, path):
@@ -313,7 +313,7 @@ class Sources(unittest.TestCase):
         """The game's list of our mods: every feature declared in C, every mod folder of ours, every row of the one-time copy."""
         rt = ROOT / 'runtime'
         listed = re.search(r'#define OUR_MODS(.*?)\n#endif', (rt / 'builtin_mods.c').read_text(encoding='utf-8'), re.S).group(1)
-        ids = re.findall(r'\{"([a-z0-9.-]+)", [01]\}', listed)
+        ids = re.findall(r'\{"([a-z0-9.-]+)", [01], [01]\}', listed)
         self.assertEqual(len(ids), len(set(ids)))
         want = {m for f in rt.glob('catalog_feature_*.c') for m in re.findall(r'\.id = "([^"]+)"', f.read_text(encoding='utf-8'))}
         want |= {d.name for d in (ROOT / 'tools/data/builtin-mods').iterdir() if d.is_dir()}

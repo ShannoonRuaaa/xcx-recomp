@@ -57,16 +57,25 @@ typedef struct {
 #pragma clang diagnostic pop
 
 // Every mod of ours with a folder, and whether that folder is the mod yet (builtin_mods.h). moved goes to 1 in the change that
-// makes the feature's code read its switch and choices from the folder (mod_switch.h).
+// makes the feature's code read its switch and choices from the folder (mod_switch.h). core: in the catalog's collection of what we
+// call the core experience (mod_catalog_collections.c); ours to say, so not a line of the folder.
 typedef struct {
     const char *id;
-    int moved;
+    int moved, core;
 } OurMod;
 #ifndef OUR_MODS   // tests/builtin_mods_check.c gives a list of its own
-#define OUR_MODS {"battle-spoils", 1}, {"classic.enemy-index", 1}, {"positioning", 1}, {"stack-size", 1}, {"target-lines", 1}, \
-                 {"creator.hairstyles", 1}, {"feats", 1}, {"kill-chain", 1},
+#define OUR_MODS \
+    {"battle-spoils", 1, 1}, \
+    {"target-lines", 1, 1}, \
+    {"stack-size", 1, 1}, \
+    {"classic.enemy-index", 1, 1}, \
+    {"feats", 1, 1}, \
+    {"positioning", 1, 1}, \
+    {"kill-chain", 1, 1}, \
+    {"creator.hairstyles", 1, 1}, \
+    {"creator.facial-hair", 1, 1},
 #endif
-static const OurMod our_mods[] = {OUR_MODS {0, 0}};
+static const OurMod our_mods[] = {OUR_MODS {0, 0, 0}};
 
 #define RECORD "builtin-mods.txt"
 #define PATH_CAP 4200   // as romfs_mods.c
@@ -114,6 +123,11 @@ const char *builtin_mods_moved_at(int i) {
     for (const OurMod *m = our_mods; m->id; m++)
         if (builtin_mods_moved(m->id) && !i--) return m->id;
     return NULL;
+}
+
+int builtin_mods_core(const char *id) {
+    const OurMod *m = our_mod(id);
+    return m && m->core;
 }
 
 int builtin_mods_waiting(const char *id) { return our_mod(id) && !builtin_mods_moved(id) && !shipped(id, NULL); }

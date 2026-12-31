@@ -31,7 +31,16 @@ int coop_players_leave(Cpu *c, unsigned station, uint64_t actor, int attached, i
 // All of them and this game's own object: 1 once done.
 int coop_players_end(Cpu *c, uint64_t actor, int attached, int late);
 
+// The levels this game's characters have now: its player's, then those of the companions in party entries 1 to 3, which only
+// the owner's game shows to the others (0: none). 0 while the save cannot be read.
+enum { COOP_LEVEL_BYTES = 4 };
+int coop_players_levels(uint8_t out[COOP_LEVEL_BYTES]);
+// What station's game told of its own. 1 when it was taken; the characters here get them in the update.
+int coop_players_levels_given(unsigned station, const uint8_t *fields, size_t size);
 unsigned coop_players_shown(void);   // the stations whose player stands in this world, bit s for station s
+// The station whose player's character stands in party entry `entry` here; 0 for a companion or nobody, and with *leaving
+// set while the game takes the character out, for good or to build it with other looks: its models are freed then.
+unsigned coop_players_station_in(unsigned entry, int *leaving);
 int coop_players_rides(void);           // this game's player rides its Skell
 unsigned coop_players_companions_ride(void);    // on the owner's game: bit e, the companion in party entry e rides
 void coop_players_companion_reports(unsigned station, unsigned entries);   // what station's game reported of those
@@ -50,6 +59,8 @@ int coop_players_elsewhere(uint64_t actor);
 // Before the game queues a record for the other games: 1 to leave it out.
 int rt_coop_record_queue(Cpu *c);
 int rt_coop_record_publish(Cpu *c);
+// After the game looked up the station a record about the character in party entry w1 goes to: x0 is that character's game.
+void rt_coop_record_station(Cpu *c);
 // Before the game builds a party member again because its gear changed.
 void rt_coop_player_dressed(Cpu *c);
 // Before the game writes a save.
@@ -58,5 +69,7 @@ void rt_coop_save(Cpu *c);
 int rt_coop_member_free(Cpu *c);
 // The owner's Active Members screen handles a press (main+0x89d2bc): 1 when an entry another player holds was refused.
 int rt_coop_member_pick(Cpu *c);
+// The game's command that places a party member runs (main+0x123890): 1 when it is left out, as the member stands there.
+int rt_coop_member_place(Cpu *c);
 
 #endif

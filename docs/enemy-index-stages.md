@@ -1,5 +1,8 @@
 # Enemy Index entries that fill in by defeats
 
+**Classic: Enemy Index** is a mod that comes with XCX Recomp, off by default: turn it on in the [Mod Catalog](mod-catalog.md)
+(F1 > **Mods** > **Open the Mod Catalog**).
+
 In the original release, an enemy's Enemy Index entry filled in as you fought it. The Definitive Edition shows
 everything as soon as a fight starts. A mod can bring the steps back by naming the runtime's `enemy-index-stages`
 feature. Without such a mod, the Enemy Index is the Definitive Edition's.

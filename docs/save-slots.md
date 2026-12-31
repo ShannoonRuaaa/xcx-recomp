@@ -9,7 +9,7 @@ Status: checked on Linux with scripted input and screenshots ([ui-testing.md](ui
 - L and R change the page while the screen is idle (rows loaded, no message open). The page wraps around.
 - The screen title ends with the page between the game's own L and R button icons, for example `<title>   [L] Page 2/10 [R]`. The icons are drawn by the game's inline icon text. They follow the Button Icon Type setting (Nintendo, PlayStation, Xbox, Steam, keyboard), also with no controller connected.
 - A page change plays the sound the game's own screens play when L or R switches a tab.
-- Each manual row shows its slot number (`No. 04`) in the corner where the auto save row has its label. An empty row shows the number after its usual "no save" text.
+- Each manual row shows its slot number (`No. 04`) in the corner where the auto save row has its label. A save that needs a mod which is not running says so before it ("Needs Quiet Camps   No. 04", in English in every language, with the mod's id when its name has characters the row's typeface lacks), the auto save too ([mod-state.md](mod-state.md), "Saves that need a mod"). An empty row shows the number after its usual "no save" text.
 - The auto save is one slot for every page. Continue on the title screen loads the newest save, as it does without pages. It looks at the auto save and the three slots of the page that holds the newest manual save.
 - The open part of the title bar, past the small slash, shows the page's name. It is `Page 2` until the player gives the page another name.
 - Y opens the host's text entry, the one the game's character naming uses. Y is a controller's Y, or V or M, which are Y by default. The keyboard works with a controller. A name has up to 24 characters. Empty text puts `Page N` back.

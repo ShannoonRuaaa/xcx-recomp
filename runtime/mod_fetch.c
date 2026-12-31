@@ -87,11 +87,40 @@ static void query_header(HINTERNET request, const wchar_t *name, char *out, size
     if (!WideCharToMultiByte(CP_UTF8, 0, w, -1, out, (int)cap, NULL, NULL)) out[0] = 0;
 }
 
+// The calls run beside this thread (WINHTTP_FLAG_ASYNC), as only then may a request be closed while one of them waits for the network: that
+// is how a stop ends a download at once. on_net says on a thread of WinHTTP's how a call ended; HANDLE_CLOSING is the last it says.
+typedef struct { HANDLE ended, closed; volatile LONG ok; volatile DWORD got; } Net;
+static void CALLBACK on_net(HINTERNET h, DWORD_PTR ctx, DWORD status, LPVOID info, DWORD len) {
+    Net *net = (Net *)ctx;
+    (void)h, (void)info;
+    if (!net) return;
+    if (status == WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING) {
+        SetEvent(net->closed);
+    } else if (status == WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE || status == WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE ||
+               status == WINHTTP_CALLBACK_STATUS_READ_COMPLETE || status == WINHTTP_CALLBACK_STATUS_REQUEST_ERROR) {
+        net->got = status == WINHTTP_CALLBACK_STATUS_READ_COMPLETE ? len : 0;
+        net->ok = status != WINHTTP_CALLBACK_STATUS_REQUEST_ERROR;
+        SetEvent(net->ended);
+    }
+}
+// Whether the call that was started (what it returned) ended well; 0 as well once the caller stops the download, or when WinHTTP's own time
+// limits (below) never came.
+static int net_wait(Net *net, BOOL started, const FetchJob *job) {
+    if (!started) return 0;
+    for (int i = 0; i < 2400; i++) {
+        if (WaitForSingleObject(net->ended, 50) == WAIT_OBJECT_0) return net->ok != 0;
+        if (job && job->stop && *job->stop) return 0;
+    }
+    return 0;
+}
+
 static const char *fetch_os(const char *url, PlatFile *out, uint64_t max, FetchProgress progress, void *ctx,
                             FetchJob *job) {
     const char *err = "the download failed";
     wchar_t *wurl = widen(url);
     HINTERNET session = NULL, connect = NULL, request = NULL;
+    Net net = {CreateEventW(NULL, FALSE, FALSE, NULL), CreateEventW(NULL, TRUE, FALSE, NULL), 0, 0};
+    int told = 0;   // on_net hears of the request
     URL_COMPONENTS u = {sizeof u};
     wchar_t host[256], path[2048];
     u.lpszHostName = host; u.dwHostNameLength = 256;
@@ -104,8 +133,8 @@ static const char *fetch_os(const char *url, PlatFile *out, uint64_t max, FetchP
     if (wcslen(path) + wcslen(extra) + 1 > 2048) goto done;
     wcscat(path, extra);
     session = WinHttpOpen(L"XCX-Recomp-mods", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
-                          WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!session) goto done;
+                          WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
+    if (!session || !net.ended || !net.closed) goto done;
     WinHttpSetTimeouts(session, 15000, 15000, 30000, 30000);
     DWORD redirect = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
     WinHttpSetOption(session, WINHTTP_OPTION_REDIRECT_POLICY, &redirect, sizeof redirect);
@@ -113,9 +142,12 @@ static const char *fetch_os(const char *url, PlatFile *out, uint64_t max, FetchP
     if (!connect) goto done;
     request = WinHttpOpenRequest(connect, L"GET", path, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                                  WINHTTP_FLAG_SECURE);
-    if (!request ||
-        !WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
-        !WinHttpReceiveResponse(request, NULL)) {
+    DWORD_PTR self = (DWORD_PTR)&net;
+    told = request && WinHttpSetOption(request, WINHTTP_OPTION_CONTEXT_VALUE, &self, sizeof self) &&
+           WinHttpSetStatusCallback(request, on_net, WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS | WINHTTP_CALLBACK_FLAG_HANDLES, 0) != WINHTTP_INVALID_STATUS_CALLBACK;
+    if (!told) goto done;
+    if (!net_wait(&net, WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, self), job) ||
+        !net_wait(&net, WinHttpReceiveResponse(request, NULL), job)) {
         err = "the server could not be reached; check the internet connection";
         if (job) job->unreachable = true;
         goto done;
@@ -146,15 +178,15 @@ static const char *fetch_os(const char *url, PlatFile *out, uint64_t max, FetchP
     static __thread char buf[1 << 16];
     uint64_t done_bytes = 0;
     for (;;) {
-        DWORD got = 0;
         if (job && job->stop && *job->stop) {
             err = MOD_FETCH_STOPPED;
             goto done;
         }
-        if (!WinHttpReadData(request, buf, sizeof buf, &got)) {
+        if (!net_wait(&net, WinHttpReadData(request, buf, sizeof buf, NULL), job)) {
             err = "the download broke off";
             goto done;
         }
+        const DWORD got = net.got;
         if (!got) break;
         if (done_bytes + got > max) {
             err = MOD_FETCH_TOO_BIG;
@@ -168,9 +200,13 @@ static const char *fetch_os(const char *url, PlatFile *out, uint64_t max, FetchP
         done_bytes += got;
         if (progress) progress(done_bytes, total, ctx);
     }
-    err = NULL;
+    err = total && done_bytes < total ? "the download broke off" : NULL;   // WinHTTP takes an early end of the connection for the end of the file
 done:
+    if (err && job && job->stop && *job->stop) err = MOD_FETCH_STOPPED, job->unreachable = job->local = false;   // whatever the call it ended said
     if (request) WinHttpCloseHandle(request);
+    if (told) WaitForSingleObject(net.closed, INFINITE);   // until then a call may still write to buf and net
+    if (net.ended) CloseHandle(net.ended);
+    if (net.closed) CloseHandle(net.closed);
     if (connect) WinHttpCloseHandle(connect);
     if (session) WinHttpCloseHandle(session);
     free(wurl);

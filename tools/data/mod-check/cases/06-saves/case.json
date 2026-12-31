@@ -1,0 +1,6 @@
+{
+  "about": "A mod whose saves need it",
+  "game": {"rules": "used"},
+  "notes": [],
+  "setup": {"kind": "romfs", "saves": "every"}
+}

@@ -974,7 +974,9 @@ class Compile(Step):
         clang = subprocess.run([str(layout.clang), '--version'], capture_output=True, text=True).stdout
         tools = [layout.tools / n for n in ('build_game.py', 'build_shaders.py', 'romfs_index.py', 'check_content.py')]
         pgo = layout.pgo(game_version(ctx))
-        return fingerprint('compile-2', ctx.keys['lift'], layout.runtime, self.runtime_lib(ctx), layout.deps or 'system',
+        # VERSION: the game carries it (build_game.py port_version), and two releases may differ in nothing else
+        return fingerprint('compile-2', ctx.keys['lift'], layout.root / 'VERSION', layout.runtime,
+                           self.runtime_lib(ctx), layout.deps or 'system',
                            layout.sysroot or 'host', *tools, clang, *[d.name for d in layout.dlls], pgo or 'no profile')
 
     @staticmethod

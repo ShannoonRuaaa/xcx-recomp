@@ -10,6 +10,8 @@ int plat_fs_kind(const char *path) {   // PLAT_FS_MISSING -1, FILE 0, DIR 1, LIN
     struct stat st;
     return lstat(path,&st)?-1:S_ISLNK(st.st_mode)?2:S_ISDIR(st.st_mode)?1:0;
 }
+int plat_file_exists(const char *path) {return plat_fs_kind(path)==0;}
+void plat_file_delete(const char *path) {unlink(path);}
 int plat_fs_rename(const char *from,const char *to,int durable) {(void)durable;return plat_fs_kind(to)>=0||rename(from,to)?5:0;}
 int plat_fs_replace(const char *from,const char *to) {return rename(from,to)?5:0;}
 int plat_file_write_atomic(const char *path,const void *data,size_t n) {

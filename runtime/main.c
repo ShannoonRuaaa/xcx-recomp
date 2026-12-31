@@ -1,7 +1,11 @@
 #include "mod_archive.h"
+#include "mod_boot.h"
+#include "mod_catalog_ask.h"
 #include "mod_check.h"
+#include "mod_auto_update.h"
 #include "mods.h"
 #include "mod_wasm.h"
+#include "wasm_lib.h"
 #include "wasm_make.h"
 #include "mod_data_pages.h"
 // xcx.exe entry: reserves the guest address space, parses the command line and runs one mode.
@@ -21,6 +25,8 @@
 //                       separated XCX_PROBE_MASK_NAMES are masked as user names too; needs no game files
 //     --probe-discord   the Discord Rich Presence exchange (discord_rpc.c) once, without the game and without the
 //                       setting being on; skips without a Discord client
+//     --probe-playtime  play time (playtime.c): its file's parsing, a missing, a valid and a damaged file, the
+//                       periodic save and the tick's cap; needs no game files
 //     --boot            run the game to the first NVN call
 //     --seconds S       run the game (implies --boot's start-up) until the world clock (game time since the first
 //                       present) passed S seconds, then exit 0 at that present
@@ -51,11 +57,11 @@
 #include "creator_layout.h"
 #include "creator_modify.h"
 #include "pii_mask.h"
+#include "mod_safestart.h"
 #include "plan_log.h"
+#include "run_marker.h"
 #include "state_log.h"
 #include "test_hooks.h"
-#include "mod_journal.h"
-#include "mod_library.h"
 #include "mod_whole.h"
 #include "romfs_mods.h"
 #include "update_check.h"
@@ -658,7 +664,9 @@ static void crash_guest(void) {
 static void crash_host_frame(int i, uintptr_t pc, const char *module, uintptr_t offset) {
     char d[160];
     if (module) {
-        crash_out("  host frame %2d: %s+%#llx\n", i, *module ? module : "outside every module", (unsigned long long)offset);
+        const char *mod = wasm_lib_mod(pc - offset);
+        crash_out("  host frame %2d: %s+%#llx%s%s\n", i, *module ? module : "outside every module", (unsigned long long)offset,
+                  mod ? " in the mod " : "", mod ? mod : "");
         return;
     }
     uint64_t g = lifted_function(pc);
@@ -732,6 +740,8 @@ static void crash_handler(const PlatCrash *x) {
         crash_out(", %s address %#llx", x->access == 1 ? "writing" : x->access == 8 ? "executing" : "reading",
                   (unsigned long long)x->addr);
     crash_out("\n");
+    const char *mod = x->module ? wasm_lib_mod(rip - x->offset) : NULL;
+    if (mod) crash_out("  in the code of the mod %s\n", mod);
     if (x->cxx_type)
         crash_out("  C++ type %s%s%s\n", x->cxx_type, x->cxx_what ? ", what(): " : "", x->cxx_what ? x->cxx_what : "");
     uint64_t f = x->module ? 0 : lifted_function(rip);
@@ -757,20 +767,27 @@ _Noreturn void rt_crash_fatal(const char *msg) {
 
 // ---- the run marker: a run that ends without a report or a clean exit leaves it behind
 // logs\running, beside crash.txt, written at the start of a game run: its process id and start time, and "freeze" or
-// "freeze recovered" once the run wrote a freeze report. Every exit the game makes itself goes through plat_exit, which
+// "freeze recovered" once the run wrote a freeze report, or "start stopped" (rt_start_stopped). Every exit the game makes itself goes through plat_exit, which
 // removes it (the guest's ExitProcess, closing the window, the end of a --seconds run, our own crash report), and so do
 // the ends the OS makes on purpose (plat_exit_hook: Ctrl+C, the console closed, log-off, SIGHUP). What leaves it behind
 // is an end nothing in the process saw: a fail-fast (heap corruption 0xc0000374, a failed security check 0xc0000409: no
 // exception handler runs), another program ending the game (a launcher's Stop, Task Manager), or Windows closing a
-// window that stopped responding. The next start reports it when the OS recorded that end or the run had frozen, and
+// window that stopped responding. The next start reports it when the OS recorded that end or the run was still frozen, and
 // otherwise only logs it: an end by another program is on purpose, not a crash (run_marker_check).
 static int64_t g_run_start;
 static int g_second_copy;   // another copy ran in this folder when this one started (run_marker_check)
+int rt_second_copy(void) { return g_second_copy; }
+static int64_t g_hung_before;   // run_marker_check
+int64_t rt_hung_before(void) { return g_hung_before; }
+int64_t rt_run_start(void) { return g_marker_path[0] ? g_run_start : 0; }
 static volatile int32_t g_exiting;   // the marker is gone for good: a report written meanwhile must not bring it back
+
+static char g_marker_aside[sizeof g_marker_path + 8];
+static volatile int32_t g_marker_frozen;   // the state last written says that no frame comes
 
 static void run_marker_clear(void) {
     __atomic_store_n(&g_exiting, 1, __ATOMIC_SEQ_CST);
-    if (g_marker_path[0]) plat_file_delete(g_marker_path);
+    if (g_marker_path[0]) run_marker_leave(g_marker_path, g_marker_aside, __atomic_load_n(&g_marker_frozen, __ATOMIC_SEQ_CST));
 }
 
 // What every exit runs (plat_exit_hook). The room first: its other members are told at once.
@@ -780,9 +797,10 @@ static void exit_hook(void) {
     wasm_make_stop();
 }
 
-// state: "", "freeze" or "freeze recovered". Written whole or not at all (a hard reset right after must not leave a
+// state: "", "start stopped", "freeze" or "freeze recovered". Written whole or not at all (a hard reset right after must not leave a
 // cut file); if the process began to exit meanwhile, the marker goes again.
 static void run_marker_write(const char *state) {
+    __atomic_store_n(&g_marker_frozen, !strcmp(state, "freeze") || !strcmp(state, "start stopped"), __ATOMIC_SEQ_CST);
     if (!g_marker_path[0] || __atomic_load_n(&g_exiting, __ATOMIC_SEQ_CST)) return;
     char text[96];
     int n = snprintf(text, sizeof text, "pid %u\nstart %lld\n%s%s", plat_process_id(), (long long)g_run_start, state,
@@ -829,16 +847,15 @@ static void run_marker_check(void) {
     }
     snprintf(cut + 1, sizeof g_marker_path - (size_t)(cut + 1 - g_marker_path), "running");   // in place of crash.txt
     g_run_start = (int64_t)(plat_unix_time_ns() / 1000000000ull);
+    run_marker_aside(g_marker_path, g_marker_aside, sizeof g_marker_aside);
+    g_hung_before = run_marker_take_aside(g_marker_aside);
+    if (g_hung_before) rt_log("crash: the run before this one was closed while it showed no frame");
     uint64_t size = 0;
     char *old = (char *)plat_file_read(g_marker_path, &size);   // NULL for an empty one, which is a leftover too
     if ((old || plat_file_exists(g_marker_path)) && report_claim()) {
-        unsigned pid = 0;
-        long long start = 0;
-        const char *p = old ? strstr(old, "pid ") : NULL;
-        if (p) pid = (unsigned)strtoul(p + 4, NULL, 10);
-        p = old ? strstr(old, "start ") : NULL;
-        if (p) start = strtoll(p + 6, NULL, 10);
-        int froze = old && strstr(old, "freeze"), recovered = old && strstr(old, "freeze recovered");
+        const RunMarker mark = run_marker_read(old);
+        const unsigned pid = mark.pid;
+        const long long start = mark.start;
         // that process still runs: a second copy started in this folder, and the first one's run goes on. A process id
         // is soon reused, so the process found must also have started when the marker says (a few seconds before it)
         int64_t began = pid && pid != plat_process_id() ? plat_process_start_time(pid) : -1;
@@ -850,14 +867,15 @@ static void run_marker_check(void) {
             g_marker_path[0] = 0;   // this copy neither writes nor removes the other's marker
             return;
         }
-        // A report only with a sign of a crash: a record the system made of that end (a fail-fast, a window Windows
-        // closed as not responding), or a freeze the run had reported. Without one, another program ended the game on
-        // purpose (a launcher's Stop, Task Manager): only a log line, since a report would read every such stop as a
-        // crash.
+        // A report only with a sign of a crash (run_marker.h). Without one, another program ended the game on purpose:
+        // only a log line, since a report would read every such stop as a crash.
         g_records_len = 0;
         g_records[0] = 0;
         int n = pid && start ? plat_crash_records(pid, start - 5, g_run_start, report_record, NULL) : -2;
-        if (n <= 0 && !froze) {
+        // a start that hung makes the next one ask (mod_boot.h); events 1000 and 1002 as plat_crash_records names them
+        if (run_marker_hung(&mark, strstr(g_records, "(event 1000)") != NULL, strstr(g_records, "(event 1002)") != NULL))
+            g_hung_before = start;
+        if (!run_marker_crashed(&mark, n)) {
 #ifdef _WIN32
             const char *why = n == -2 ? "its run marker held no process id"
                             : n < 0   ? "the Application event log could not be read"
@@ -866,7 +884,8 @@ static void run_marker_check(void) {
             const char *why = n == -2 ? "its run marker held no process id" : "this platform keeps no record of it";
 #endif
             rt_log("crash: the run before this one (process %u) ended without a report or a normal exit, and %s: taken "
-                   "as ended by another program (a launcher's Stop, Task Manager), so no crash.txt", pid, why);
+                   "as ended by another program (a launcher's Stop, Task Manager), so no crash.txt%s", pid, why,
+                   mark.stopped ? "; it had shown no frame for too long" : mark.recovered ? "; it had frozen before and recovered from that" : "");
             report_release();
             free(old);
             rt_log("run marker: pid %u", plat_process_id());
@@ -894,8 +913,8 @@ static void run_marker_check(void) {
         crash_line("That happens when Windows ends the game at once (a fail-fast, such as heap corruption 0xc0000374 or a "
                    "failed security check 0xc0000409, which no crash handler sees), or when Windows closes a window that "
                    "stopped responding. A frozen game ended from Task Manager gets this report too.\n");
-        if (recovered) crash_line("That run wrote a freeze report earlier and recovered from it: crash.1.txt.\n");
-        else if (froze) crash_line("That run wrote a freeze report and was still frozen when it ended: crash.1.txt.\n");
+        if (mark.recovered) crash_line("That run wrote a freeze report earlier and recovered from it: crash.1.txt.\n");
+        else if (mark.froze) crash_line("That run wrote a freeze report and was still frozen when it ended: crash.1.txt.\n");
         crash_out("What the system recorded about that process:\n");
         for (char *r = g_records, *e; *r && (e = strchr(r, '\n')); r = e + 1) crash_out("  %.*s\n", (int)(e - r), r);
         if (n == -2) crash_out("  not looked up: the run marker held no process id (an empty or damaged file)\n");
@@ -934,6 +953,8 @@ static void run_marker_check(void) {
     run_marker_write("");
 }
 
+void rt_start_stopped(int is) { run_marker_write(is ? "start stopped" : ""); }
+
 // ---- the freeze report (boot.c freeze_watch): no frame for a while with the window visible and in focus. The game
 // is left running; the report stays open for the line saying it recovered.
 static PlatAppend *g_freeze_file;
@@ -969,16 +990,25 @@ void rt_freeze_report(unsigned secs) {
     report_release();
 }
 
+// The line added to the freeze report, when it is still this run's last one, and the run marker's state.
+static void freeze_note(const char *line, const char *state) {
+    if (!report_claim()) return;
+    if (g_crash_file && g_crash_file == g_freeze_file) crash_file_only(line, strlen(line));
+    run_marker_write(state);
+    report_release();
+}
+// A freeze after one the game came back from: the report is written once per run, but the run is frozen again when it ends in it.
+void rt_freeze_again(unsigned secs) {
+    rt_log("freeze: no frame for %u s, again; the report is of the first time", secs);
+    char line[96];
+    snprintf(line, sizeof line, "\nFrozen again later: no frame for %u s.\n", secs);
+    freeze_note(line, "freeze");
+}
 void rt_freeze_recovered(unsigned secs) {
     rt_log("freeze: frames presented again, recovered after %u s", secs);
-    if (!report_claim()) return;
-    if (g_crash_file && g_crash_file == g_freeze_file) {
-        char line[96];
-        int n = snprintf(line, sizeof line, "\nRecovered after %u s: frames were presented again.\n", secs);
-        crash_file_only(line, (size_t)n);
-    }
-    run_marker_write("freeze recovered");
-    report_release();
+    char line[96];
+    snprintf(line, sizeof line, "\nRecovered after %u s: frames were presented again.\n", secs);
+    freeze_note(line, "freeze recovered");
 }
 
 // ---- self-test: layout, dispatch table, host-function registry, without game files
@@ -1201,8 +1231,10 @@ static const char USAGE[] =
     "                    the priority of the environment variable XCX_KEY: it wins over xcx.ini. Repeatable.\n"
     "  --fullscreen      --set FULLSCREEN=1\n"
     "  --windowed        --set FULLSCREEN=0\n"
+    "  --no-mods         this one start without any mod; the mods, their settings and the saves stay as they are\n"
     "  --exefs DIR, --romfs DIR, --profile DIR\n"
     "                    the game's ExeFS, RomFS and save folders (default: exefs/, romfs/, profile/ beside the exe)\n"
+    "  --mod-catalog     open the mod catalog on Collections once, at the title screen\n"
     "  --help            this text\n"
     "\n"
     "modes (none: play the game):\n"
@@ -1210,7 +1242,8 @@ static const char USAGE[] =
     "  --boot                     run the game to the first NVN call\n"
     "  --selftest | --probe-loader | --probe-cfg | --probe-cheats | --probe-kernel | --probe-ipc | --probe-services |\n"
     "  --probe-fs | --probe-gfx-abi | --probe-nvn | --probe-nvn-tex | --probe-window | --probe-shader | --probe-vkmem |\n"
-    "  --probe-vkexec | --probe-vkdevice | --probe-movie | --probe-mask | --probe-discord | --prepare-shaders |\n"
+    "  --probe-vkexec | --probe-vkdevice | --probe-movie | --probe-mask | --probe-playtime | --probe-discord |\n"
+    "  --prepare-shaders |\n"
     "  --warm-shaders             checks and set-up steps (runtime/main.c)\n"
     "  --check-mods               as a start does with the mods (built-in mods put in place, numbers handed out to the\n"
     "                             profile), check every mod that is on and is all or nothing, names its game versions or\n"
@@ -1316,18 +1349,10 @@ static int restart_game(const char *split, const char *at) {
 int rt_restart_game(void) { return restart_game(NULL, NULL); }
 int rt_restart_split(const char *size, const char *at) { return restart_game(size, at); }
 
-// Before anything reads the mods folder: a change of versions or an install that a start or a close of the game cut off is finished, in
-// every start of the game itself (not --boot and the checks), and versions that waited for this start take their places (mod_journal.h). Those only in a player's own start: not
-// in a driven one (--seconds, --shot, a test key), and never under another copy of the game that runs in this folder.
-static void mods_change_places(int driven) {
-    const char *mods = romfs_mods_dir();
-    if (!mods) return;
-    if (!g_second_copy && !coop_couch_guest()) {
-        mod_journal_whole(modlib_version_whole);
-        mod_journal_start(mods, !driven && !TEST_HOOKS_ON(), modlib_placed);
-        modlib_put_back();
-    }
-    mod_journal_runs(mods);
+// How a mod's library went (wasm_make.h). One made just now lets its mod come in, maybe long after it was turned on.
+static void mod_made(int now) {
+    if (now) mod_safestart_came();
+    rt_mods_look_again();
 }
 
 int main(int argc, char **argv) {
@@ -1389,6 +1414,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     const char *mode = NULL;
+    int no_mods = 0;   // --no-mods: also for a launcher or an installer to pass (mod_boot.h)
     for (int i = 1; i < argc; i++) {
         const char **path = !strcmp(argv[i], "--exefs") ? &cfg.exefs : !strcmp(argv[i], "--romfs") ? &cfg.romfs
                           : !strcmp(argv[i], "--profile") ? &cfg.profile : NULL;
@@ -1404,6 +1430,10 @@ int main(int argc, char **argv) {
         } else if (!strcmp(argv[i], "--shot")) {
             if (++i == argc) return usage(argv[0]);
             cfg.shot = argv[i];
+        } else if (!strcmp(argv[i], "--mod-catalog")) {
+            catalog_ask();   // the catalog opens on Collections once, at the title screen (mod_catalog_ask.h)
+        } else if (!strcmp(argv[i], "--no-mods")) {
+            no_mods = 1;
         } else if (!mode && !strncmp(argv[i], "--", 2)) {
             mode = argv[i];
         } else {
@@ -1418,23 +1448,29 @@ int main(int argc, char **argv) {
     if (!mode) run_marker_check();   // after log_open: the logs have moved, xcx.1.log is the run before
     test_hooks_init();   // after the settings and the log: whether any test key is set (test_hooks.h)
     if (TEST_HOOKS_ON() && test_key_set("XCX_TEST_CREATOR_LAYOUT")) creator_layout_want(1);   // docs/creator-layout.md
-    wasm_make_init(!mode, mode ? NULL : rt_mods_look_again);   // makes mods with a .wasm ready for this PC; before anything looks at the mods
+    mod_safestart_waits(wasm_make_waits);
+    wasm_make_init(!mode, mode ? NULL : mod_made);   // makes mods with a .wasm ready for this PC; before anything looks at the mods
     creator_modify_init();   // the creator's Modify row needs the 8-row list while the hairstyles mod is on
     if (!mode) {
         profile_fallback(&cfg);
         cfg.boot = cfg.seconds > 0;   // --seconds starts the game like --boot, with its checkpoints
-        mods_change_places(cfg.seconds > 0 || cfg.shot);
+        // after run_marker_check, before anything reads the mods: whether this start has any, and the safe start (mod_boot.h)
+        mod_boot_begin(no_mods, cfg.seconds > 0 || cfg.shot);
         mod_data_pages_install();   // before the Lua mods: their register asks whether a mod.json has the page
         upd_init();   // the update check's state file (update_check.c); the check itself waits for the title screen
-        // the installed version's notes and whether this is its first start (What's new); a driven start (--seconds, an
-        // input script, a test key) neither shows it nor records it, so the player still gets it at their own first start
+        // A driven start (--seconds, an input script, a test key) is not play: it shows play time but adds nothing, and
+        // neither shows nor records What's new, so the player still gets it at their own first start.
         const char *input_script = cfg_get("XCX_INPUT_SCRIPT");
+        cfg.scripted = cfg.seconds > 0 || TEST_HOOKS_ON() || (input_script && *input_script);
+        playtime_init();   // playtime.c: read the total for the Game tab now, then count for as long as the game plays
         if (!coop_couch_guest())   // the first game shows it
-            upd_whats_new_init(cfg.seconds > 0 || TEST_HOOKS_ON() || (input_script && *input_script));
+            upd_whats_new_init(cfg.scripted);
         discord_init();   // discord_rpc.c: the presence thread (idle while XCX_DISCORD_RPC is off)
         if (cfg_bool("XCX_MOD_AUTHOR_MODE")) rt_mods_author((unsigned)plat_now_ns() | 1u);   // its seed: in the log
         mod_wasm_init();   // mods whose script is a .wasm
         if (!cfg.shot && !cfg.seconds) rt_mods_start();
+        mod_auto_update_start(cfg.seconds > 0 || cfg.shot);
+        rt_start_at(START_BOOT);
         coop_couch_init();
         coop_addon_init();   // after the mods (an add-on a mod registered keeps the place), before the Online mode applies
         rt_boot();
@@ -1462,6 +1498,7 @@ int main(int argc, char **argv) {
     if (!strcmp(mode, "--probe-movie")) return probe_movie();
     if (!strcmp(mode, "--probe-mask")) return probe_mask();
     if (!strcmp(mode, "--probe-discord")) return probe_discord();
+    if (!strcmp(mode, "--probe-playtime")) return probe_playtime();
     if (!strcmp(mode, "--prepare-shaders")) return vk_pipeline_prepare_shaders();
     if (!strcmp(mode, "--warm-shaders")) return vk_pipeline_warm_shaders();
     if (!strcmp(mode, "--check-mods")) {   // as a start: its numbers come from the profile the game uses

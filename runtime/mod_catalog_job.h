@@ -27,6 +27,8 @@ int cat_job_remove_part(int row, const char *part);
 
 // The site a row's homepage is on, for "Get it from %s": Nexus Mods, GameBanana, else the address's host. "" when it has none.
 void cat_row_site(const CatRow *r, char *out, size_t cap);
+// The host of a part's own page, when it is another than the homepage's (www. aside); else "".
+void cat_part_site(const CatRow *r, const char *page, char *out, size_t cap);
 
 // "Version 1.2 is in the library. You have 1.0." for a row with CAT_F_UPDATE; 0 and "" for any other.
 int cat_update_line(const CatRow *r, char *out, size_t cap);

@@ -16,6 +16,7 @@
 #include "coop_addon.h"
 #include "host.h"
 #include "input.h"
+#include "mod_boot.h"
 #include "ov.h"
 #include "platform/platform.h"
 
@@ -98,6 +99,7 @@ static void npad_states(Cpu *c, uint32_t want) {
         s.attributes = ATTR_CONNECTED;
         input_poll(&s.buttons, &s.lx, &s.ly, &s.rx, &s.ry);
         cheats_keys(s.buttons);
+        mod_boot_pad(s.buttons);   // L and R held at the start: without mods
     }
     *out = s;
     ret_x(c, 1);

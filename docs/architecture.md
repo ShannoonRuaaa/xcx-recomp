@@ -68,6 +68,10 @@ MacNativeGames cannot run on x86-64 as is: its CPU path executes ARM64 code nati
   documented IPC protocol over `plat_ipc_*` to the first `discord-ipc-0..9` pipe that answers, sending the game and
   port versions and the process's start every 60 s. Off by default. When enabled it uses the XCX Recomp application
   and logo unless overridden in `xcx.ini`. The IPC tests are in `tests/discord_frames_check.py`.
+- Play time (`playtime.c`, after TotK Recomp's; [playtime.md](playtime.md)). A host thread adds one second at a time
+  when the window has the focus and the game presented a frame, capped at two seconds a wake, and writes
+  `playtime.txt` in the profile folder every 30 s and at exit. Game > Stats shows the total and the current run; a
+  driven start (`--seconds`, an input script, a test key) shows it but adds nothing.
 - OS calls the host makes go through `runtime/platform/` (`platform.h`, `win32.c`), so a Linux or macOS host adds one file instead of touching the rest. The split is not finished: `tools/check_platform.py` lists the Win32 uses left in the other files.
 
 #### Threads and cores
@@ -210,6 +214,11 @@ Every guest thread is a host thread. XCX assumes Horizon's scheduler: three appl
   `2` (*All water*) does both.
 - [Target Lines](target-lines.md) (the mod `target-lines`, `vk_lines.c`, live, off by default). A few triangles drawn into the
   window image after the draw that brings the scene there and before the interface's, so the interface covers them.
+- Color (`color_*` rows, `vk_color.c`, after TotK Recomp's). On the SDR present, when contrast or
+  saturation differs from 100%, a compute pass (`shaders/color_grade.comp`) applies them in that order to
+  the crop rectangle of the game's image and writes an RGBA16F copy of its size, which FSR 1 or the blit then scales
+  to the window; at the neutral values nothing is recorded. The HUD is adjusted with the picture; the F1 menu is drawn
+  over the swapchain image afterwards and is not. An HDR10 swapchain uses the HDR pass below instead.
 - HDR (`hdr = 1`, `vk_hdr.c`, after TotK Recomp's). The game's tonemap pass scales its r11g11b10f scene by the
   exposure gain, clamps it to 0..1 and grades it through a 16x16x16 LUT, writing back into the same image; FXAA draws
   that into the 8-bit window texture, which clips it, and the HUD goes on top. With HDR on, the tonemap's fragment

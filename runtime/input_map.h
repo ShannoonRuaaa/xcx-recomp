@@ -102,6 +102,11 @@ const char *input_key_layout_to_write(const InputMap *m);
 // The layout for a XCX_PAD_LAYOUT value: "nintendo" or "xbox" (any case); anything else ("auto", NULL) picks Nintendo
 // when the pad's east button is labelled A (a Switch Pro Controller, a GuliKit) and Xbox otherwise.
 int input_pad_layout_pick(const char *setting, int east_labelled_a);
+// Whether SDL passes gamepad presses and stick movements to the game while its window has no focus
+// (XCX_PAD_BACKGROUND, input.c start): "1" on, "0" off. Anything else ("auto", NULL) is on unless Steam started the
+// game: then the focus goes to Steam's overlay and menus, whose gamepad it is while they are open; elsewhere the
+// gamepad keeps playing while another window has the focus.
+int input_pad_background_pick(const char *setting, int under_steam);
 // down[pad] != 0 for the gamepad inputs held. Returns the Switch button bits (0..15) the layout's pad table presses.
 uint64_t input_map_pad_buttons(const uint8_t down[PAD_COUNT], int layout);
 

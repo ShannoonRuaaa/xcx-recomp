@@ -88,7 +88,7 @@ static void show(char *out, size_t cap, const char *s, size_t n) {
 }
 
 static int severity_of(int code, int effect) {
-    if (effect >= MOD_EFFECT_PAGE) return MOD_NOTE_ERROR;
+    if (effect >= MOD_EFFECT_SAVES) return MOD_NOTE_ERROR;
     if (effect != MOD_EFFECT_NONE || code == MOD_NOTE_FILE_UTF8) return MOD_NOTE_WARN;
     return MOD_NOTE_INFO;
 }
@@ -1090,12 +1090,12 @@ const char *mod_note_code_name(int code) {
         "unknown-key", "misspelled-key", "key-belongs-in-card", "key-not-in-card", "key-twice", "key-missing", "wrong-type", "too-long", "empty-text",
         "too-many", "too-few", "out-of-range", "unknown-word", "bad-id", "bad-name", "bad-tag", "bad-link", "bad-picture", "webp-picture",
         "bad-version", "bad-form", "own-number", "settings-refused", "old-name-skipped", "rules-refused", "requires-unmet", "id-not-folder", "bad-script-name", "script-missing", "script-big",
-        "script-compiled", "script-link", "wasm-requires", "wasm-api", "wasm-file", "bad-draw-name", "draw-requires", "menu-refused", "ini-line"};
+        "script-compiled", "script-link", "wasm-requires", "wasm-api", "wasm-file", "bad-draw-name", "draw-requires", "draw-none", "menu-refused", "ini-line"};
     _Static_assert(sizeof names / sizeof *names == MOD_NOTE_CODES, "a name for each ModNoteCode");
     return code >= 0 && code < MOD_NOTE_CODES ? names[code] : names[0];
 }
 const char *mod_note_effect_name(int effect) {
-    static const char *const names[] = {"none", "cut", "default", "value", "entry", "settings", "rules", "names", "script", "file", "all-but-script", "mod"};
+    static const char *const names[] = {"none", "cut", "default", "value", "entry", "saves", "settings", "rules", "names", "script", "file", "all-but-script", "mod"};
     _Static_assert(sizeof names / sizeof *names == MOD_EFFECTS, "a name for each ModNoteEffect");
     return effect >= 0 && effect < MOD_EFFECTS ? names[effect] : names[0];
 }

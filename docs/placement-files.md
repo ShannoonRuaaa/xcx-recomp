@@ -8,7 +8,7 @@ combines them onto the game's copy (`runtime/gimk_merge.c`): two mods that each 
 Primordia can both be on.
 
 The combined file and a report go to `<profile>/bdat-merge/`, next to the merged data tables
-([bdat-merge.md](bdat-merge.md)), and the Mods tab and the log say what was left out.
+([bdat-merge.md](bdat-merge.md)), and the Mod Catalog's **Load order** tab and the log say what was left out.
 
 ## The file
 
@@ -139,7 +139,7 @@ a region names; the list has room for other makers of new folders. Any other fil
 combined. Two mods' whole copies of such a file combine onto the base, so every label of each is kept (as
 labels a mod adds); a sound file's ids are then kept as each copy gives them. When such a file has no mod's whole
 copy and can't be combined (every record refused, a JSON file that can't be read, the combined file can't be
-written), the base itself is served, with the reason in the log and the Mods tab: no objects of that kind, rather than
+written), the base itself is served, with the reason in the log and on the Load order tab: no objects of that kind, rather than
 a file the game was told exists and can't open. Only when the base can't be written to the profile either is the file
 missing.
 
@@ -166,7 +166,7 @@ data tables are row by row:
 
 A single mod's whole copy, with no JSON, is used as it is. When nothing can be combined (the game's file can't be
 read, a mod's file can't be read, no copy is left, the profile can't be written), the highest mod's whole copy is
-used, else the game's own (a file the game lacks: its empty base, see "An empty base"), and the log and the Mods tab
+used, else the game's own (a file the game lacks: its empty base, see "An empty base"), and the log and the Load order tab
 say why.
 
 ## Cost
