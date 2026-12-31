@@ -583,6 +583,25 @@ def build_wasm2c_tool(out, llvm):
 
 # ---- checks ----------------------------------------------------------------------------------------------------------
 
+def write_list(out):
+    """The package's list of its own files, once they are all in place (installer/whole.py)."""
+    sys.path.insert(0, str(ROOT))
+    from installer import whole
+    print(f'{whole.LIST}: {whole.write(out)} files')
+
+
+def check_list(out):
+    """An unpacked package agrees with its list: Setup refuses one that does not."""
+    sys.path.insert(0, str(ROOT))
+    from installer import whole
+    if not (out / whole.LIST).is_file():
+        sys.exit(f'{whole.LIST} is not in the package')
+    bad = whole.problems(out)
+    if bad:
+        sys.exit(f'{whole.LIST} does not fit the package: {whole.named(bad)}')
+    print(f'{whole.LIST}: the package agrees with it')
+
+
 def check_folder(out):
     """check_content over every file of the release folder; a hit stops the build."""
     bad = []
@@ -601,7 +620,7 @@ def check_bundle(out):
     env = clean_env(out / 'python')
     py = out / 'python' / 'python.exe'
     r = subprocess.run([py, '-m', 'installer', '--lang', 'en-US', '--dest', chk / 'install', '--temp', chk / 'temp'],
-                       cwd=out, env=env, capture_output=True, text=True, timeout=600)
+                       cwd=out, env=env, capture_output=True, encoding='utf-8', errors='replace', timeout=600)
     events = [json.loads(line) for line in r.stdout.splitlines() if line.startswith('{')]
     errors = [e['id'] for e in events if e['type'] == 'error']
     started = any(e['type'] == 'start' and e.get('release') == (out / 'VERSION').read_text().strip() for e in events)
@@ -727,6 +746,7 @@ def main():
     build_wasm2c_tool(out, llvm)
     if not args.src:
         collect_licenses(out)
+    write_list(out)
     check_folder(out)
     check_bundle(out)
     sizes(out)

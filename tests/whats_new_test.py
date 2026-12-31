@@ -213,6 +213,16 @@ class NotesTest(unittest.TestCase):
             'hide: 261\nText\n': 'line 2: a block starts with one of',
             'hide: 261\nhide: 999\n': 'line 2: hide: no changelog/999.md',
             'hide: 204b\n': 'line 1: hide: changelog/204.md has one line, so no 204b',
+            'person: WarpedEdge\nsetting: XCX_BLOOM\nx\n': 'line 2: a person has no button',
+            'person: WarpedEdge\nx\nperson: warpededge\nx\n': 'line 3: "warpededge" twice',
+            'person: WarpedEdge\n' + 'x' * 501 + '\n': '501 characters of text; 500 at most for "person:"',
+            'person: WarpedEdge\n' + '\u20ac' * 214 + '\n': '642 bytes of text; 639 at most',
+            'person: Nobody\nx\n': 'person: Nobody is credited in no changelog line',
+            'modders:\n': 'line 1: "modders:" takes one line of up to 160 characters (got 0)',
+            'modders: ' + 'x' * 161 + '\n': 'line 1: "modders:" takes one line of up to 160 characters (got 161)',
+            'modders: One\nmore\n': 'line 2: a block starts with one of',
+            'mod: T\nopens: mod:a\nby: A\ncategory: nonsense\nx\n': 'line 4: "nonsense" is no category of the Mod Catalog',
+            'mod: T\nopens: mod:a\nby: A\ncategory: battle classic visuals\nx\n': 'line 4: category: takes one or two categories',
             'also: T\n' + 'x' * 81 + '\n': '81 characters of text; 80 at most for "also:"',
             'card: ' + 'T' * 61 + '\nx\n': 'a title of 61 characters; 60 at most',
         }
@@ -331,6 +341,42 @@ class NotesTest(unittest.TestCase):
             for line in ('Bloom follows the sun', '30 manual save slots', 'Mods load from subfolders', 'Faster tests'):
                 self.assertIn(line, page)
 
+    def test_what_each_person_did_and_the_lines_for_modders(self):
+        text = ('person: warpededge\nBloom that follows\nthe sun.\nmodders: Mods load from subfolders.\n'
+                'card: Bloom\nGlow\nmodders: Tests are faster.\n')
+        with Release(dict(FRAGMENTS, **{'highlights.md': text})) as r:
+            err = io.StringIO()
+            with redirect_stdout(io.StringIO()), redirect_stderr(err):
+                self.assertEqual(gc.main(['--dir', str(r.dir), '--mods', str(r.mods)]), 0)
+            silent = next(l for l in err.getvalue().splitlines() if 'without a line on what they did' in l)
+            self.assertIn('TechnoOerba', silent)
+            self.assertNotIn('WarpedEdge', silent)
+            self.assertEqual(r.release('0.3.0'), 0)
+            got = json.loads(r.install('0.3.0')[1].read_text(encoding='utf-8'))
+            log = (r.base / 'CHANGELOG.md').read_text(encoding='utf-8')
+        self.assertEqual(got['credits'], [{'name': 'WarpedEdge', 'text': 'Bloom that follows the sun.'}])   # the name as the lines have it
+        self.assertEqual(got['sections'][-1], {'name': gc.MODDERS_SECTION, 'lines': ['Mods load from subfolders.', 'Tests are faster.']})
+        self.assertNotIn(gc.MODDERS_SECTION, log)   # the window's only
+
+    def test_a_mods_categories(self):
+        text = 'mod: Far Mod\nopens: mod:far\nby: You\ncategory: battle, classic\nFrom the library\n'
+        with Release(dict(FRAGMENTS, **{'highlights.md': text})) as r:
+            r.mod('a-mod', category=['visuals', 'battle', 'classic'])
+            r.mod('b-mod', category='battle')
+            self.assertEqual(r.release('0.3.0'), 0)
+            mods = json.loads(r.install('0.3.0')[1].read_text(encoding='utf-8'))['mods']
+        self.assertEqual([(m['id'], m['category']) for m in mods],
+                         [('far', ['battle', 'classic']), ('a-mod', ['visuals', 'battle']), ('b-mod', ['battle'])])
+
+    def test_setup_leaves_out_broken_credits_and_categories(self):
+        notes = {'version': '0.3.0', 'credits': [7, {'name': 'A'}, {'name': 'B', 'text': 'did', 'x': 1}, {'name': 3, 'text': 'x'}],
+                 'mods': [{'id': 'a', 'name': 'A', 'category': 'battle'}, {'id': 'b', 'name': 'B', 'category': ['battle', 4]}]}
+        got = whats_new.clean(notes)
+        self.assertEqual(got['credits'], [{'name': 'B', 'text': 'did'}])
+        self.assertNotIn('category', got['mods'][0])
+        self.assertEqual(got['mods'][1].get('category', []), ['battle'])
+        self.assertNotIn('credits', whats_new.clean({'version': '0.3.0', 'credits': 'x'}))
+
     def test_a_shipped_mod_the_window_cannot_show_stops_the_run(self):
         for card, why in (({'author': 'A'}, 'a-mod: no tagline'), ({'tagline': 't'}, 'a-mod: no author'),
                           ({'tagline': 'x' * 161, 'author': 'A'}, 'a-mod: the tagline takes 161 bytes; 160 at most'),
@@ -375,16 +421,95 @@ class NotesTest(unittest.TestCase):
         self.assertNotIn('Proposed', outs[1][1])
         self.assertTrue(plain)
 
-    def test_contributors_once_by_name_and_hidden_areas_stay_out_of_sections(self):
+    def test_contributors_once_and_hidden_areas_stay_out_of_sections(self):
         with Release(FRAGMENTS) as r:
             r.release()
             notes = json.loads(r.notes.read_text(encoding='utf-8'))
-        # sorted without regard to case; technooerba (#302) is TechnoOerba (#261), whose first spelling stays
-        self.assertEqual(notes['contributors'], ['Fainted93', 'Helper', 'TechnoOerba', 'WarpedEdge', 'Writer'])
+        # the most lines first, then by name; technooerba (#302) is TechnoOerba (#261), whose first spelling stays
+        self.assertEqual(notes['contributors'], ['TechnoOerba', 'WarpedEdge', 'Fainted93', 'Helper', 'Writer'])
         self.assertEqual([s['name'] for s in notes['sections']], ['Crashes', 'Graphics', 'Game and menus', 'Mods'])
         shown = '\n'.join(line for s in notes['sections'] for line in s['lines'])
         self.assertNotIn('Faster tests', shown)
         self.assertNotIn('about fog', shown)
+
+    def test_someone_who_goes_by_another_name(self):
+        """The files keep the GitHub name; the notes, the release page and CHANGELOG.md have the other one."""
+        lines = {'1.md': 'area: Mods\n- Rooms (#1, by goes-by, Helper and Zoe)\n- goes-by stays in a text (#1)\n',
+                 '2.md': 'area: Mods\n- More rooms (#2, by Helper, Zoe, and goes-by)\n',
+                 'highlights.md': 'mod: Their mod\nopens: mod:theirs\nby: goes-by\nThe tagline.\n\nperson: goes-by\nCo-op.\n'}
+        with mock.patch.object(gc.credits, 'people', lambda: {'SHOWN': {'Goes-By': 'Anders', 'other': 'Else'}}), Release(lines) as r:
+            page = gc.render(gc.gather([r.dir / '1.md', r.dir / '2.md']))
+            r.release()
+            r.install()
+            got = json.loads((r.base / 'game' / 'whats-new.json').read_text(encoding='utf-8'))
+            page += (r.base / 'CHANGELOG.md').read_text(encoding='utf-8')
+        self.assertEqual(got['contributors'], ['Anders', 'Helper', 'Zoe'])   # by the name shown
+        self.assertEqual(got['credits'], [{'name': 'Anders', 'text': 'Co-op.', 'github': 'goes-by'}])
+        self.assertEqual([m['author'] for m in got['mods']], ['Anders'])
+        self.assertEqual(page.count('- Rooms (#1, by Anders, Helper and Zoe)'), 2)   # the release page and CHANGELOG.md
+        self.assertEqual(page.count('(#2, by Helper, Zoe, and Anders)'), 2)
+        self.assertNotIn('by goes-by', page)
+        self.assertIn('- goes-by stays in a text (#1)', page)
+
+    def test_people_have_the_order_of_their_blocks(self):
+        files = {'1.md': 'area: Mods\n- One (#1, by Ann, Bob, Cy and Dee)\n- Two (#1, by Dee, Bob)\n',
+                 'highlights.md': 'person: Cy\nc\nperson: Ann\na\n'}
+        with Release(files) as r:
+            r.release()
+            notes = json.loads(r.notes.read_text(encoding='utf-8'))
+        self.assertEqual(notes['contributors'], ['Cy', 'Ann', 'Bob', 'Dee'])
+        self.assertEqual([c['name'] for c in notes['credits']], ['Cy', 'Ann'])
+
+    def test_people_sorted_by_commits(self):
+        text = ('# why\ncard: T\nx\n\nperson: Ann\na\nmore\n\nperson: Bob\n# his own note\nb\n# a note that stays\n\nperson: cy\nc\n# hers\nc2\n\nperson: Dee\nd\n\nmodders: m\n')
+        want = ('# why\ncard: T\nx\n\nperson: cy\nc\n# hers\nc2\n\nperson: Bob\n# his own note\nb\n# a note that stays\n\nperson: Ann\na\nmore\n\nperson: Dee\nd\n\nmodders: m\n')
+        by = lambda login, name='x', parents=1: {'author': {'login': login} if login else None, 'commit': {'author': {'name': name}}, 'parents': [0] * parents}
+        pages = [{'total_commits': 8, 'commits': [by('Cy'), by(None, 'C. Y.'), by('Ann', parents=2), by('Ann', parents=2)]},
+                 {'total_commits': 8, 'commits': [by('CY'), by('Bob'), by('Bob'), by('Eve')]}]
+        asked = []
+        def answer(url, timeout):
+            asked.append(url)
+            return io.BytesIO(json.dumps(pages[len(asked) - 1]).encode())
+        with Release({'highlights.md': text}) as r, mock.patch.object(gc.urllib.request, 'urlopen', answer), \
+                mock.patch.object(gc, 'git', lambda *a: 'release-0.3\n'), mock.patch.dict(gc.credits.NO_ACCOUNT, {'C. Y.': 'cy'}):
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                self.assertEqual(gc.main(['--sort-people', 'v0.2.1', '--dir', str(r.dir)]), 0)
+            self.assertEqual((r.dir / 'highlights.md').read_text(encoding='utf-8'), want)   # Ann has merges only: as Dee, 0
+        self.assertEqual(out.getvalue().splitlines()[0], 'Commits on release-0.3 since v0.2.1:')
+        self.assertEqual(' '.join(out.getvalue().splitlines()[1:]).split(), ['3', 'cy', '2', 'Bob', '0', 'Ann', '0', 'Dee'])
+        self.assertIn('without a person: block: eve (1)', err.getvalue())
+        self.assertEqual([u.partition('/compare/')[2] for u in asked], [f'v0.2.1...release-0.3?per_page=100&page={n}' for n in (1, 2)])
+        with mock.patch.object(gc, 'git', lambda *a: 'pr/release-notes\n'):
+            self.assertEqual(gc.counted_branch(), 'master')
+        self.assertEqual(gc.sorted_people(want, {}), want)
+
+    def test_sorting_people_without_an_answer_changes_nothing(self):
+        def fails(url, timeout):
+            raise OSError('no network')
+        def stops(url, timeout):
+            return io.BytesIO(b'{"total_commits": 3, "commits": []}')
+        def cut_off(url, timeout):
+            raise gc.http.client.IncompleteRead(b'{')
+        def a_list(url, timeout):
+            return io.BytesIO(b'[1]')
+        for answer, said in ((fails, 'no network'), (stops, 'only 0 of 3'), (cut_off, 'IncompleteRead'), (a_list, 'since v0.2.1')):
+            with self.subTest(said), Release({'highlights.md': 'person: Ann\na\n'}) as r, mock.patch.object(gc.urllib.request, 'urlopen', answer):
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    self.assertEqual(gc.main(['--sort-people', 'v0.2.1', '--dir', str(r.dir)]), 1)
+                self.assertEqual((r.dir / 'highlights.md').read_text(encoding='utf-8'), 'person: Ann\na\n')
+                self.assertIn(said, err.getvalue())
+
+    def test_more_contributors_than_the_window_shows(self):
+        define = re.search(r'#define UPD_WN_PEOPLE (\d+)', (ROOT / 'runtime' / 'update_check.h').read_text(encoding='utf-8'))
+        self.assertEqual(int(define.group(1)), gc.WINDOW_PEOPLE)
+        for n in (gc.WINDOW_PEOPLE, gc.WINDOW_PEOPLE + 1):
+            with self.subTest(n), Release({f'{i}.md': f'area: Graphics\n- Change (#{i}, by P{i})\n' for i in range(1, n + 1)}) as r:
+                err = io.StringIO()
+                with redirect_stdout(io.StringIO()), redirect_stderr(err):
+                    self.assertEqual(gc.main(['--dir', str(r.dir)]), 0)
+                self.assertEqual('raise UPD_WN_PEOPLE' in err.getvalue(), n > gc.WINDOW_PEOPLE)
 
     def test_no_fragments_no_notes_no_file(self):
         with Release({}) as r:

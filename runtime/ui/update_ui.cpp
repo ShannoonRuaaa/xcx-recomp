@@ -67,6 +67,7 @@ int g_card_frames;           // frames it was drawn in
 char g_card_version[32], g_card_name[96];
 bool g_card_critical;
 bool g_card_ready;           // the card says the background build is done (not that a release is out)
+bool g_card_gone;            // the card says a downloaded release was withdrawn
 bool g_card_name_checked;    // the release title's glyphs were looked for in the font (it is dropped when any is missing)
 // The last in-game update that did not finish (update/result.json), read once per opening of the window
 bool g_last_read, g_last_failed;
@@ -102,6 +103,7 @@ struct WnItem {              // a large card, or a small item (from UPD_WN_CARDS
 };
 struct WnMod {
     bool button = false;     // its page can be asked for
+    std::string author, badge[2];   // badge: its categories, in the menu language
     std::string name, tagline, by, cover;   // in the menu language; cover: its picture's file, "" none
     int hue = 0, motif = 0;  // the pattern in place of a picture, from its id
 };
@@ -109,15 +111,17 @@ std::vector<WnItem> g_wn_item;
 std::vector<WnMod> g_wn_mod;
 const char *g_wn_lang;       // the menu language they are in
 char g_wn_notice[640];       // the notice's, the same way
+std::vector<std::string> g_wn_done;   // what each contributor did, the same way
 bool g_wn_armed;             // A, Enter and Space were all up for 0.4 s since it opened: a player tapping A through the
                              // title screen after an update never fires Try it or the Credits link by accident
 double g_wn_up_since = -1;   // ImGui time those keys have been up since (-1: one is down)
 bool g_wn_credits;           // the Credits link was chosen: F1 shows its Credits tab (menu.cpp upd_ui_take_credits)
-constexpr int kFirstTry = kNoItem, kCreditsLink = -2, kSkippedLink = kStartLast;   // where the cursor is, besides an item's number and kCloseButton
+constexpr int kFirstTry = kNoItem, kCreditsLink = -2, kSkippedLink = kStartLast, kNoticeBox = kStartLast - 1;   // where the cursor is, besides an item's number and kCloseButton
 int g_wn_cursor = kFirstTry;   // where it starts
+PageCursor g_wn_cur;         // this frame's boxes and buttons, and the cursor on them or on the tabs (ui/page_cursor.h)
 float g_wn_scroll;           // how far down the page is; where it starts at the opening
 // The window's tabs. A release shows those it has something for, and no strip with only one of them.
-enum { WN_FEATURES, WN_MODS, WN_CHANGES, WN_TABS };
+enum { WN_FEATURES, WN_MODS, WN_CHANGES, WN_PEOPLE, WN_TABS };
 int g_wn_tab;
 struct WnPlace { int cursor = kFirstTry; float scroll = 0; };
 WnPlace g_wn_place[WN_TABS];   // where the player left the release's other tabs
@@ -183,13 +187,19 @@ UiTextId wn_word(const UpdHighlight &h) { return opens_known(h.opens) ? UI_WN_OP
 const UpdWhatsNew *wn_now(void) { return upd_whats_new_at(g_wn_rel); }
 
 bool wn_has(const UpdWhatsNew &wn, int tab) {
-    return tab == WN_FEATURES ? wn.highlight_count || wn.also_count : tab == WN_MODS ? wn.mod_count > 0 : wn.notes != nullptr;
+    return tab == WN_FEATURES ? wn.highlight_count || wn.also_count : tab == WN_MODS ? wn.mod_count > 0
+           : tab == WN_PEOPLE ? wn.people_count > 0 : wn.notes != nullptr;
 }
-int wn_tab_count(const UpdWhatsNew &wn) { return wn_has(wn, WN_FEATURES) + wn_has(wn, WN_MODS) + wn_has(wn, WN_CHANGES); }
+int wn_tab_count(const UpdWhatsNew &wn) {
+    int n = 0;
+    for (int i = 0; i < WN_TABS; i++) n += wn_has(wn, i);
+    return n;
+}
 // The first tab, with the notice and the skipped releases' line. A release with nothing but a notice has them on this page alone.
-int wn_first_tab(const UpdWhatsNew &wn) { return wn_has(wn, WN_FEATURES) ? WN_FEATURES : wn_has(wn, WN_MODS) ? WN_MODS : WN_CHANGES; }
-// The one that thanks the contributors: the features', else over the changes.
-int wn_people_tab(const UpdWhatsNew &wn) { return wn_has(wn, WN_FEATURES) ? WN_FEATURES : wn_has(wn, WN_CHANGES) ? WN_CHANGES : wn_first_tab(wn); }
+int wn_first_tab(const UpdWhatsNew &wn) {
+    for (int i = 0; i < WN_TABS; i++) if (wn_has(wn, i)) return i;
+    return WN_CHANGES;
+}
 
 // A new mod as the window shows it. Its picture is the installed mod's own; the window reads nothing else of the mods, nor the library.
 WnMod wn_mod_of(const UpdMod &m) {
@@ -203,8 +213,9 @@ WnMod wn_mod_of(const UpdMod &m) {
     if (m.author[0]) {
         char by[128];
         snprintf(by, sizeof by, menu_text(UI_CAT_SETS_BY), m.author);
-        o.by = by;
+        o.by = by, o.author = m.author;
     }
+    for (int i = 0; i < 2 && m.category[i][0]; i++) o.badge[i] = menu_text((UiTextId)(UI_CAT_CATEGORY_OTHER + cat_category_of(m.category[i])));
     static CatRow row;   // too large for the stack
     cat_card_defaults(&row, m.id);
     o.hue = row.hue, o.motif = row.motif;
@@ -224,6 +235,11 @@ void wn_texts(void) {
     char plain[sizeof UpdHighlight::text];
     notes_md_plain(wn->notice.text, g_wn_notice, sizeof g_wn_notice);
     g_wn_lang = menu_lang();
+    g_wn_done.clear();
+    for (int i = 0; i < wn->people_count; i++) {
+        notes_md_plain(wn->done[i], plain, sizeof plain);
+        g_wn_done.push_back(plain);
+    }
     g_wn_mod.clear();
     for (int i = 0; i < wn->mod_count; i++) g_wn_mod.push_back(wn_mod_of(wn->mod[i]));
     g_wn_item.assign((size_t)(UPD_WN_CARDS + wn->also_count), WnItem());
@@ -256,6 +272,7 @@ void open_whats_new(const char *why, bool ours, int cursor = kFirstTry, float sc
     g_wn_tab = tab < 0 ? wn_first_tab(*wn_now()) : tab;
     g_wn_cursor = cursor;
     g_wn_scroll = scroll;
+    g_wn_cur.on_tabs = false;
     g_window = g_status = false;
     g_wn = g_wn_new = true;
     wn_texts();
@@ -396,7 +413,24 @@ void close_page(void) {
 
 }   // namespace
 
+static void plate_open(const char *why);
+
 // ---- the title screen: the day's check and the card
+
+// The card of a release withdrawn since the last look; true when there was one to tell of.
+static bool gone_card(bool menu_open, uint64_t now) {
+    char v[32];
+    if (!upg_withdrawn_take(v, sizeof v)) return false;
+    if (menu_open) return true;
+    snprintf(g_card_version, sizeof g_card_version, "%s", v);
+    g_card_name[0] = 0;
+    g_card_critical = g_card_ready = false;
+    g_card_gone = g_card_name_checked = true;
+    g_card_at_ms = now;
+    g_card_drawn_ms = 0, g_card_frames = 0;
+    rt_log("update: card: %s was withdrawn", v);
+    return true;
+}
 
 void upd_ui_tick(bool menu_open) {
     g_st_fresh = false;   // a new frame: the next question reads a new snapshot
@@ -414,7 +448,7 @@ void upd_ui_tick(bool menu_open) {
             // update just installed, which goes on a thread of its own; update_get.c)
             upg_scan();
         } else {       // into the world: no update card there (only the build's own ready card, below, when the player
-                       // kept the build going in the world)
+                       // kept the build going in the world, and the card of a withdrawn release)
             g_title_at_ms = 0, g_card_at_ms = 0, g_card_done = true;
             g_wn_want_menu = false;   // What's new waits for the next title screen
         }
@@ -430,14 +464,19 @@ void upd_ui_tick(bool menu_open) {
         g_card_name[0] = 0;
         g_card_critical = false;
         g_card_ready = g_card_name_checked = true;
+        g_card_gone = false;
         g_card_at_ms = now;
         g_card_drawn_ms = 0, g_card_frames = 0;
         rt_log("update: card: %s is built", built);
     }
+    // a downloaded release was withdrawn: a card says so (in the world too, when the check ends there), or the window that
+    // is open does
+    if (!wn_first && (!menu_open || g_window || g_status)) gone_card(menu_open, now);
     // F1 while the card is up: it opens the update window (not when What's new asked for F1: that window opens below)
     if (menu_open && !g_menu_was_open && g_card_at_ms && !g_wn_want_menu) {
         g_card_at_ms = 0;
-        open_window("from the title card");
+        if (g_card_gone) plate_open("from the title card");   // with nothing newer the status window has the details
+        else open_window("from the title card");
     }
     if (!menu_open && g_menu_was_open) {
         g_window = g_status = false;
@@ -454,6 +493,7 @@ void upd_ui_tick(bool menu_open) {
     bool card_over = g_card_drawn_ms && now - g_card_drawn_ms > (uint64_t)(kCardSecs * 1000) && g_card_frames >= kCardFrames;
     if (g_card_at_ms && card_over) g_card_at_ms = 0;
     if (!title || g_card_done || menu_open || now < g_next_look_ms) return;
+    if (g_card_at_ms && g_card_gone) return;   // another release's card comes after this one
     g_next_look_ms = now + 500;
     // What's new comes first: the first start on a new version opens F1 with it (menu.cpp upd_ui_take_open); the card
     // waits until it has been seen
@@ -462,6 +502,9 @@ void upd_ui_tick(bool menu_open) {
         g_wn_want_menu = true;
         return;
     }
+    // the same answer can withdraw one release and bring the next: the withdrawn one's card first, or it would take the
+    // place of the other, which shows only once
+    if (upg_withdrawn(built, sizeof built) && gone_card(menu_open, now)) return;
     UpdStatus st;
     if (newest(st)) {
         g_card_done = true;
@@ -476,7 +519,7 @@ void upd_ui_tick(bool menu_open) {
         bool says_more = r->name[0] && !strstr(r->name, r->version);
         snprintf(g_card_name, sizeof g_card_name, "%s", says_more ? r->name : "");
         g_card_critical = st.critical != nullptr;   // any release since the installed one
-        g_card_ready = g_card_name_checked = false;
+        g_card_ready = g_card_gone = g_card_name_checked = false;
         g_card_at_ms = now;
         g_card_drawn_ms = 0, g_card_frames = 0;
         rt_log("update: title card for %s", r->tag);
@@ -515,11 +558,12 @@ void upd_ui_card(ImDrawList *dl, float X, float Y, float H, bool pad) {
         }
     }
     auto width = [&](float sz, const char *t, const char *e = nullptr) { return f->CalcTextSizeA(sz * u, FLT_MAX, 0, t, e).x; };
-    const ImU32 accent = g_card_critical ? kAmber : kMint;
+    const ImU32 accent = g_card_critical || g_card_gone ? kAmber : kMint;
     char title[128];
-    snprintf(title, sizeof title, ui_text(g_card_ready ? UI_UPD_CARD_READY : UI_UPD_CARD_TITLE), g_card_version);
-    const char *line2 = g_card_ready ? ui_text(UI_UPD_CARD_READY_LINE) : g_card_critical ? ui_text(UI_UPD_CARD_IMPORTANT) : g_card_name;
-    const char *press = ui_text(g_card_ready ? UI_UPD_CARD_READY_PRESS : UI_UPD_CARD_PRESS), *mark = strstr(press, "%s");
+    snprintf(title, sizeof title, ui_text(g_card_gone ? UI_UPD_CARD_GONE : g_card_ready ? UI_UPD_CARD_READY : UI_UPD_CARD_TITLE), g_card_version);
+    const char *line2 = g_card_gone ? ui_text(UI_UPD_CARD_GONE_LINE) : g_card_ready ? ui_text(UI_UPD_CARD_READY_LINE) : g_card_critical ? ui_text(UI_UPD_CARD_IMPORTANT) : g_card_name;
+    const char *press = ui_text(g_card_gone ? UI_UPD_CARD_GONE_PRESS : g_card_ready ? UI_UPD_CARD_READY_PRESS : UI_UPD_CARD_PRESS),
+               *mark = strstr(press, "%s");
     const char *kind = ui_text(UI_UPD_CARD_KIND);
     const float capgap = roundf(3 * scale);
     const float capw = pad ? look::cap_width("-", scale, true) + capgap + look::cap_width("+", scale, true)
@@ -909,6 +953,8 @@ static StatusText status_text(const UpdStatus &st) {
         ago(when, sizeof when, st.checked_at);
         snprintf(t.head, sizeof t.head, menu_text(UI_UPD_ST_CURRENT), when);
         t.col = kMint;
+        char gone[32];
+        if (upg_withdrawn(gone, sizeof gone)) snprintf(t.why, sizeof t.why, menu_text(UI_UPD_WITHDRAWN), gone);
         // a newer release the player skipped, named here (the menu has no undo for a skip; after a failed check the
         // last good check takes this line)
         if (st.skipped[0]) snprintf(t.last, sizeof t.last, menu_text(UI_UPD_ST_SKIPPED), st.skipped);
@@ -1003,6 +1049,8 @@ void upd_ui_window(const char *version, uint32_t w, uint32_t h, float scale, boo
     const bool back_only = !r && kept_only(kept, sizeof kept);
     if (!r && !back_only) {   // skipped elsewhere, the setting turned off, or the launcher: nothing to show
         g_window = false;
+        char gone[32];        // the release it showed was withdrawn: the status window says so
+        if (upg_withdrawn(gone, sizeof gone)) open_status("the release was withdrawn");
         return;
     }
     if (back_only != g_window_back) {   // Check now found a release (or the release went): the other buttons, from the start
@@ -1119,6 +1167,12 @@ void upd_ui_window(const char *version, uint32_t w, uint32_t h, float scale, boo
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + row_gap - gs.ItemSpacing.y);
         ImGui::SetCursorPosX(pad_x);
     };
+    char gone[32];   // another release was downloaded and then withdrawn (said also when this one has no package yet)
+    if (r && upg_withdrawn(gone, sizeof gone)) {
+        char msg[320];
+        snprintf(msg, sizeof msg, menu_text(UI_UPD_WITHDRAWN), gone);
+        line(msg, kAmber);
+    }
     if (r && upg_offered(r)) {
         const UpgStatus u = upg_status();
         const bool busy = u.state == UPG_DOWNLOADING || u.state == UPG_VERIFYING || u.state == UPG_UNPACKING;
@@ -1457,9 +1511,9 @@ static void status_window(const char *version, uint32_t w, uint32_t h, float sca
 
 // ---- What's new: the installed version's notes, once after an update (over the title screen, with no F1 behind it), and
 // from F1: the version plate's windows have a button for it, and under RecompLauncher the plate opens it. In the update
-// window's frame, a tab each for the new features, the new mods and every change, and each scrolls: a notice, the highlights as
-// large cards and small items (one with a row in F1 is a button: Try it opens F1 on that row) and the release's
-// contributors on a strip of their own; the mods as cards with their pictures; the changes by area. A release shows the
+// window's frame, a tab each for the new features, the new mods, every change and the credits, and each scrolls: a notice and
+// the highlights as large cards and small items (one with a row in F1 is a button: Try it opens F1 on that row); the mods as
+// cards with their pictures; the changes by area; a card for each contributor. A release shows the
 // parts it has. Menu text in the menu's language; the notes themselves are English (Setup writes them from the
 // changelog), but for the mods' names and lines, which come with their own translations.
 
@@ -1532,8 +1586,6 @@ static void to_credits(void) {
     leave_for_f1(kCreditsLink);
 }
 
-static PageCursor g_wn_cur;       // this frame's buttons and the cursor on them (ui/page_cursor.h)
-
 // A mod's page draws over this window, which stays up: B there shows it again, the cursor on i.
 static void open_mod(const char *id, int i) {
     rt_log("update: what's new: open mod:%s", id);
@@ -1556,27 +1608,19 @@ static void try_it(const UpdHighlight &h, int i) {
     leave_for_f1(i);   // F1 stays open, on the row or behind the window
 }
 
-// "A · B · C": the contributors, joined, in at most three lines of width w at font size fs; names that don't fit end
-// it as "+N" (everyone is on the Credits tab, which the strip links to), so a long list never pushes out the notes.
+// "A · B · C": all the contributors, joined, in lines of width w at font size fs.
 static std::string people_fit(const UpdWhatsNew &wn, ImFont *f, float fs, float w) {
     const char *sep = "  \xC2\xB7  ";
     auto width = [&](const std::string &t) { return f->CalcTextSizeA(fs, FLT_MAX, 0, t.c_str()).x; };
     std::string s, line;   // line: the one being filled
-    int lines = 1;
     for (int i = 0; i < wn.people_count; i++) {
-        char more[24];
-        snprintf(more, sizeof more, "%s+%d", sep, wn.people_count - i);
         const std::string longer = i ? line + sep + wn.people[i] : wn.people[i];
-        const bool last_line = lines == 3 && i + 1 < wn.people_count;   // it keeps room for "+N"
-        if (!i || width(last_line ? longer + more : longer) < w) {
+        if (!i || width(longer) < w) {
             s += (i ? sep : "") + std::string(wn.people[i]);
             line = longer;
-        } else if (lines < 3) {   // the break takes the dot's place, so no line starts with one
+        } else {   // the break takes the dot's place, so no line starts with one
             s += "\n" + std::string(wn.people[i]);
             line = wn.people[i];
-            lines++;
-        } else {
-            return s + more;
         }
     }
     return s;
@@ -1592,8 +1636,15 @@ static const std::string &people_line(const UpdWhatsNew &wn, ImFont *f, float fs
     return line;
 }
 
+// The notes say what the contributors did, not only who they are.
+static bool wn_said(const UpdWhatsNew &wn) {
+    for (int i = 0; i < wn.people_count; i++) if (wn.done[i][0]) return true;
+    return false;
+}
+
 // ---- What's new's page: everything between the tabs and the footer is one scrolled child for each, in both menu styles. The
-// D-pad moves over what has a button; the page follows the cursor, and past the first or last button it scrolls on.
+// D-pad goes from box to box (page_cursor.h) and the page follows; Up from the first one goes to the tabs. In the Classic
+// style only what has a button takes the cursor, and past the first or last button the page scrolls on.
 
 // The features' items by number: the large cards, then the small items. The new mods count from 0 too, on their own tab.
 static const UpdHighlight &wn_item(const UpdWhatsNew &wn, int i) {
@@ -1605,23 +1656,28 @@ static float g_wn_page_h[1 + UPD_WN_EARLIER][WN_TABS];
 
 static bool wn_button(int item, bool chosen) { return page_button(&g_wn_cur, item, chosen); }
 
-// An item's area at the cursor position: a button when it has Try it or Open, else only its space. Returns true
-// when chosen; lit: it has the cursor or the mouse.
+// The item just submitted shows the cursor.
+static bool wn_focused(void) { return !g_wn_cur.on_tabs && ImGui::IsItemFocused() && ImGui::GetCurrentContext()->NavCursorVisible; }
+
+// A box's area at the cursor position. Every box takes the cursor, which shows the player where they are reading; button:
+// it has Try it or Open too. Returns true when that is chosen. foc, hov: it has the cursor, the mouse.
 static bool wn_area(int i, bool button, ImVec2 size, bool *foc, bool *hov) {
-    *foc = *hov = false;
-    if (!button) {
-        ImGui::Dummy(size);
-        return false;
-    }
     ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));   // the plate shows the cursor
     ImGui::PushID(i);
     const bool chosen = ImGui::InvisibleButton("##wn_item", size, ImGuiButtonFlags_EnableNav);
     ImGui::PopID();
     ImGui::PopStyleColor();
     *hov = ImGui::IsItemHovered();
-    *foc = ImGui::IsItemFocused() && ImGui::GetCurrentContext()->NavCursorVisible;
-    if (*hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-    return wn_button(i, chosen);
+    *foc = wn_focused();
+    if (*hov && button) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    return wn_button(i, chosen) && button;
+}
+
+// A box's plate: the cursor's when it has it, else lighter under the mouse. Every other row of boxes is a shade darker, so
+// that the eye keeps its line down a long page.
+static void wn_plate(ImDrawList *dl, ImVec2 a, ImVec2 b, float cut, float scale, bool foc, bool hov, bool dark) {
+    if (dark && !foc && !hov) look::plate(dl, a, b, cut, IM_COL32(46, 56, 72, 74));
+    else look::row_plate(dl, a, b, cut, scale, foc, hov);
 }
 
 // A title in white semibold, wrapped at width w; returns its height.
@@ -1651,13 +1707,13 @@ static bool wn_card(const UpdHighlight &h, int i, ImVec2 size, float scale) {
 
 // One small item, the same way in a flat row: title and line at the left, the chip at the right, in the
 // middle of its height. text_w: the width its text wraps at, clear of its chip.
-static bool wn_row(const UpdHighlight &h, int i, ImVec2 size, float text_w, float scale) {
+static bool wn_row(const UpdHighlight &h, int i, ImVec2 size, float text_w, float scale, bool dark) {
     ImDrawList *dl = ImGui::GetWindowDrawList();
     const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + size.x, a.y + size.y);
     bool foc, hov;
     const bool chosen = wn_area(i, g_wn_item[i].button, size, &foc, &hov);
     const float mx = roundf(16 * scale), my = roundf(9 * scale), ss = roundf(ImGui::GetFontSize() * 0.8f);
-    look::row_plate(dl, a, b, roundf(8 * scale), scale, foc, hov);
+    wn_plate(dl, a, b, roundf(8 * scale), scale, foc, hov, dark);
     const float th = wn_title(dl, ImVec2(a.x + mx, a.y + my), h.title, text_w, scale);
     dl->AddText(ImGui::GetFont(), ss, ImVec2(a.x + mx, a.y + my + th + roundf(2 * scale)), kWnText, g_wn_item[i].text.c_str(), nullptr, text_w);
     if (g_wn_item[i].button) {
@@ -1668,7 +1724,25 @@ static bool wn_row(const UpdHighlight &h, int i, ImVec2 size, float text_w, floa
     return chosen;
 }
 
-// One new mod: its picture over its name, line and author. Returns true when chosen.
+// A contributor's name on their card, as the F1 menu's Credits tab has it (runtime/credits.c).
+static std::string wn_person_name(const UpdWhatsNew &wn, int i) {
+    return wn.github[i][0] ? std::string(wn.people[i]) + " (" + wn.github[i] + " on GitHub)" : wn.people[i];
+}
+// One contributor: the name, and what they did for the release under it.
+static void wn_person(const char *name, const char *done, int i, ImVec2 size, float scale, bool dark) {
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    const ImVec2 a = ImGui::GetCursorScreenPos();
+    bool foc, hov;
+    wn_area(i, false, size, &foc, &hov);
+    const float mx = roundf(16 * scale), tw = size.x - mx * 2;
+    wn_plate(dl, a, ImVec2(a.x + size.x, a.y + size.y), roundf(8 * scale), scale, foc, hov, dark);
+    const float y = a.y + roundf(9 * scale), th = wn_title(dl, ImVec2(a.x + mx, y), name, tw, scale);
+    dl->AddText(ImGui::GetFont(), roundf(ImGui::GetFontSize() * 0.8f), ImVec2(a.x + mx, y + th + roundf(2 * scale)), kWnText, done, nullptr, tw);
+}
+
+// One new mod: its picture over its name and line, and at the bottom its categories and author, as on the catalog's own
+// cards (catalog_kit.cpp card_draw). Returns true when chosen.
+static float wn_badge_h(float scale) { return ImGui::GetFontSize() * 0.72f + roundf(6 * scale); }   // as kit::badge draws it
 static bool wn_mod_card(const WnMod &m, int i, ImVec2 size, float scale) {
     ImDrawList *dl = ImGui::GetWindowDrawList();
     const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + size.x, a.y + size.y), pic(b.x, a.y + roundf(size.x * 9.0f / 16.0f));
@@ -1683,15 +1757,29 @@ static bool wn_mod_card(const WnMod &m, int i, ImVec2 size, float scale) {
     float y = pic.y + roundf(12 * scale);
     y += wn_title(dl, ImVec2(a.x + mx, y), m.name.c_str(), tw, scale) + roundf(4 * scale);
     dl->AddText(ImGui::GetFont(), ss, ImVec2(a.x + mx, y), kWnText, m.tagline.c_str(), nullptr, tw);
-    y += ImGui::GetFont()->CalcTextSizeA(ss, FLT_MAX, tw, m.tagline.c_str()).y + roundf(6 * scale);
-    kit::fit_text(dl, ImGui::GetFont(), ss, ImVec2(a.x + mx, y), look::kLabel, m.by.c_str(), tw);
+    const float g5 = roundf(5 * scale);
+    auto width = [&](const std::string &t) { return t.empty() ? 0 : kit::badge_width(t.c_str(), scale, false) + g5; };
+    // too much for the card: the second category goes, then the first, and the author stays, cut short when it is that long
+    std::string badges[3] = {m.badge[0], m.badge[1], m.author};
+    for (int k = 1; k >= 0; k--) if (width(badges[0]) + width(badges[1]) + width(badges[2]) - g5 > tw) badges[k].clear();
+    if (width(badges[2]) - g5 > tw) {
+        std::string cut = badges[2];
+        do {
+            while (cut.size() > 1 && ((unsigned char)cut.back() & 0xC0) == 0x80) cut.pop_back();   // a whole UTF-8 character
+            cut.pop_back();
+            badges[2] = cut + "...";
+        } while (!cut.empty() && width(badges[2]) - g5 > tw);
+    }
+    float x = a.x + mx;
+    for (const std::string &t : badges)
+        if (!t.empty()) x += kit::badge(dl, ImVec2(x, b.y - roundf(12 * scale) - wn_badge_h(scale)), t.c_str(), scale) + g5;
     if (foc) dl->AddRect(a, b, look::kRim, 0, 0, fmaxf(2 * scale, 1.5f));
     return chosen;
 }
 static float wn_mod_h(const WnMod &m, float w, float scale) {
     const float tw = w - roundf(16 * scale) * 2, fs = ImGui::GetFontSize(), ss = roundf(fs * 0.8f);
     auto h = [&](const std::string &t, float size) { return ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, tw, t.c_str()).y; };
-    return roundf(w * 9.0f / 16.0f) + roundf(12 * scale) + h(m.name, fs) + roundf(4 * scale) + h(m.tagline, ss) + roundf(6 * scale) + ss + roundf(14 * scale);
+    return roundf(w * 9.0f / 16.0f) + roundf(12 * scale) + h(m.name, fs) + roundf(4 * scale) + h(m.tagline, ss) + roundf(10 * scale) + wn_badge_h(scale) + roundf(12 * scale);
 }
 
 // Every change by area, at the cursor position in width w.
@@ -1732,14 +1820,14 @@ static const std::string &wn_skipped(void) {
     return g_wn_rel ? none : line;
 }
 
-// The way to the other releases' notes, at the right end of the title line: L (Q) the next newer release, R (E) the next
-// older one, as F1's tabs, and both can be clicked; nothing with only one release to read. x1: its right end, cy: the
+// The way to the other releases' notes, at the right end of the title line: ZL (Z) the next newer release, ZR (C) the next
+// older one, and both can be clicked; nothing with only one release to read. x1: its right end, cy: the
 // middle of the line. Returns how many releases to go: -1, 0 or 1.
 static int wn_switcher(float x1, float cy, float scale, bool pad, bool game) {
     const UpdWhatsNew *to[2] = {upd_whats_new_at(g_wn_rel - 1), upd_whats_new_at(g_wn_rel + 1)};
     if (!g_wn_rel) to[0] = nullptr;
     if (!to[0] && !to[1]) return 0;
-    const char *caps[2] = {pad ? "L" : "Q", pad ? "R" : "E"};
+    const char *caps[2] = {pad ? "ZL" : "Z", pad ? "ZR" : "C"};
     ImDrawList *dl = ImGui::GetWindowDrawList();
     const float g6 = roundf(6 * scale), g22 = roundf(22 * scale), fs = ImGui::GetFontSize(), h = roundf(fs * 1.5f);
     int go = 0;
@@ -1765,18 +1853,19 @@ static int wn_switcher(float x1, float cy, float scale, bool pad, bool game) {
         dl->AddText(ImVec2(x + g22 - g6 * 2 - ImGui::CalcTextSize(t).x, roundf(cy - fs * 0.5f)), game ? look::kLabel : ImGui::GetColorU32(ImGuiCol_TextDisabled), t);
     }
     if (g_wn_new) return 0;
-    if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_E, false)) go = 1;
-    if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false)) go = -1;
+    const bool keys = !ImGui::GetIO().KeyCtrl;   // Ctrl+C is no C
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadR2, false) || (keys && ImGui::IsKeyPressed(ImGuiKey_C, false))) go = 1;
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadL2, false) || (keys && ImGui::IsKeyPressed(ImGuiKey_Z, false))) go = -1;
     return to[go > 0] ? go : 0;
 }
 
-// The tabs, from p in width w: ZL (Z) and ZR (C) go round them, as on a mod's page in the catalog, and a click takes one.
-// Returns the tab to go to, -1 for none.
+// The tabs, from p in width w: L (Q) and R (E) go round them, as in F1, and a click takes one. Up from the top
+// of the page puts the cursor on them, where Left and Right go to the next one (ui/page_cursor.h). Returns the tab to go to, -1 for none.
 static float wn_strip_h(float scale, bool game) { return game ? roundf(14 * scale) + roundf(ImGui::GetFontSize() * 1.9f) : ImGui::GetFrameHeightWithSpacing(); }
 static int wn_strip(const UpdWhatsNew &wn, ImVec2 p, float w, float scale, bool pad, bool game) {
-    const UiTextId names[WN_TABS] = {UI_WN_FEATURES, UI_WN_MODS, UI_WN_EVERY};
-    const int counts[WN_TABS] = {wn.highlight_count + wn.also_count, wn.mod_count, 0};
-    const char *caps[2] = {pad ? "ZL" : "Z", pad ? "ZR" : "C"};
+    const UiTextId names[WN_TABS] = {UI_WN_FEATURES, UI_WN_MODS, UI_WN_EVERY, UI_MENU_TAB_CREDITS};
+    const int counts[WN_TABS] = {wn.highlight_count + wn.also_count, wn.mod_count, 0, wn.people_count};
+    const char *caps[2] = {pad ? "L" : "Q", pad ? "R" : "E"};
     ImDrawList *dl = ImGui::GetWindowDrawList();
     const float fs = ImGui::GetFontSize(), gap = roundf(14 * scale), g8 = roundf(8 * scale), slant = roundf(12 * scale);
     const float h = game ? roundf(fs * 1.9f) : ImGui::GetFrameHeight(), top = game ? p.y + roundf(14 * scale) : p.y, cy = top + h * 0.5f;
@@ -1793,6 +1882,7 @@ static int wn_strip(const UpdWhatsNew &wn, ImVec2 p, float w, float scale, bool 
     // long names in a small window: less room around them
     const float room = w - look::cap_width(caps[0], scale, false) - look::cap_width(caps[1], scale, false) - gap * 2 - g8 * (n - 1) - text_w;
     const float padx = fmaxf(fminf(roundf(26 * scale), floorf(room / (n * 2))), roundf(8 * scale));
+    const bool cursor = g_wn_cur.on_tabs;
     int go = -1;
     float x = p.x + look::cap(dl, p.x, cy, caps[0], scale, false) + gap;
     ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);   // the keys do it: the D-pad stays in the page
@@ -1809,9 +1899,15 @@ static int wn_strip(const UpdWhatsNew &wn, ImVec2 p, float w, float scale, bool 
         const bool hov = ImGui::IsItemHovered() && !on;
         if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
         if (game) {
-            look::slant(dl, a, b, slant, on ? look::kCursor : hov ? look::kPlateHover : look::kPlate);
-            if (on) look::slant_rim(dl, a, b, slant, look::kRim, fmaxf(2 * scale, 1.5f));
-        } else dl->AddRectFilled(a, b, ImGui::GetColorU32(on ? ImGuiCol_ButtonActive : hov ? ImGuiCol_ButtonHovered : ImGuiCol_Button), ImGui::GetStyle().FrameRounding);
+            look::slant(dl, a, b, slant, on ? look::kTabOn : hov ? look::kPlateHover : look::kPlate);
+            if (on && !cursor) {   // the shown tab, underlined as F1's; under the cursor it has the cursor's rim instead
+                const float u = fmaxf(roundf(3 * scale), 2), us = slant * u / h;
+                look::slant(dl, ImVec2(a.x, b.y - u), ImVec2(b.x - slant + us, b.y), us, look::kRim);
+            } else if (on) look::slant_rim(dl, a, b, slant, look::kRim, fmaxf(2 * scale, 1.5f));
+        } else {
+            dl->AddRectFilled(a, b, ImGui::GetColorU32(on ? ImGuiCol_ButtonActive : hov ? ImGuiCol_ButtonHovered : ImGuiCol_Button), ImGui::GetStyle().FrameRounding);
+            if (on && cursor) dl->AddRect(a, b, ImGui::GetColorU32(ImGuiCol_NavCursor), ImGui::GetStyle().FrameRounding, 0, fmaxf(2 * scale, 1.5f));
+        }
         const float ty = roundf(cy - fs * 0.5f);
         dl->AddText(ImVec2(x + padx, ty), game ? on || hov ? look::kText : look::kTabText : ImGui::GetColorU32(ImGuiCol_Text), t);
         dl->AddText(ImVec2(x + padx + nw + g8, ty), look::kLabel, num[i]);
@@ -1820,10 +1916,9 @@ static int wn_strip(const UpdWhatsNew &wn, ImVec2 p, float w, float scale, bool 
     ImGui::PopItemFlag();
     look::cap(dl, x - g8 + gap, cy, caps[1], scale, false);
     if (g_wn_new) return -1;
-    const bool keys = !ImGui::GetIO().KeyCtrl;   // Ctrl+C is no C
-    const int step = ImGui::IsKeyPressed(ImGuiKey_GamepadR2, false) || (keys && ImGui::IsKeyPressed(ImGuiKey_C, false))   ? 1
-                     : ImGui::IsKeyPressed(ImGuiKey_GamepadL2, false) || (keys && ImGui::IsKeyPressed(ImGuiKey_Z, false)) ? WN_TABS - 1
-                                                                                                                 : 0;
+    const int step = ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_E, false)   ? 1
+                     : ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false) ? WN_TABS - 1
+                                                                                                                : 0;
     if (step) for (go = (g_wn_tab + step) % WN_TABS; !wn_has(wn, go);) go = (go + step) % WN_TABS;
     return go == g_wn_tab ? -1 : go;
 }
@@ -1844,10 +1939,14 @@ static int wn_page_game(const UpdWhatsNew &wn, int tab, float inner, float scale
     if (first && wn.notice.title[0]) {   // something to know first: an amber edge, no button
         const float w = inner - mx * 2, th = text_h(wn.notice.title, fs, w), h = my + th + roundf(4 * scale) + text_h(g_wn_notice, bs, w) + my;
         const ImVec2 a(o.x, o.y + y);
-        dl->AddRectFilled(a, ImVec2(a.x + inner, a.y + h), IM_COL32(48, 38, 20, 255));
+        bool foc, hov;
+        place(0);
+        wn_area(kNoticeBox, false, ImVec2(inner, h), &foc, &hov);
+        dl->AddRectFilled(a, ImVec2(a.x + inner, a.y + h), foc ? IM_COL32(74, 58, 28, 255) : IM_COL32(48, 38, 20, 255));
         dl->AddRectFilled(a, ImVec2(a.x + roundf(4 * scale), a.y + h), kAmber);
         dl->AddText(f, fs, ImVec2(a.x + mx, a.y + my), IM_COL32(246, 208, 138, 255), wn.notice.title, nullptr, w);
         dl->AddText(f, bs, ImVec2(a.x + mx, a.y + my + th + roundf(4 * scale)), kWnText, g_wn_notice, nullptr, w);
+        if (foc) dl->AddRect(a, ImVec2(a.x + inner, a.y + h), look::kRim, 0, 0, fmaxf(2 * scale, 1.5f));
         y += h + gap;
     }
     if (first && !wn_skipped().empty()) {   // the releases the player went past: the line is the link to their notes
@@ -1859,7 +1958,7 @@ static int wn_page_game(const UpdWhatsNew &wn, int tab, float inner, float scale
         ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
         if (wn_button(kSkippedLink, ImGui::InvisibleButton("##wn_skipped", ImVec2(inner, h), ImGuiButtonFlags_EnableNav))) chosen = kSkippedLink;
         ImGui::PopStyleColor();
-        const bool hov = ImGui::IsItemHovered(), foc = ImGui::IsItemFocused() && ImGui::GetCurrentContext()->NavCursorVisible;
+        const bool hov = ImGui::IsItemHovered(), foc = wn_focused();
         if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
         look::row_plate(dl, a, ImVec2(a.x + inner, a.y + h), roundf(8 * scale), scale, foc, hov);
         dl->AddText(f, fs, ImVec2(a.x + mx, roundf(a.y + (h - text_h(t, fs, w)) * 0.5f)), look::kText, t, nullptr, w);
@@ -1885,41 +1984,43 @@ static int wn_page_game(const UpdWhatsNew &wn, int tab, float inner, float scale
         auto text_w = [&](int k) {
             return rw - mx * 2 - (g_wn_item[UPD_WN_CARDS + k].button ? mx + look::chip_size(menu_text(wn_word(wn.also[k])), bs).x : 0);
         };
+        float h = chip_h;   // all of them as tall as the tallest needs
+        for (int k = 0; k < also; k++)
+            h = fmaxf(h, text_h(wn.also[k].title, fs, text_w(k)) + roundf(2 * scale) + text_h(g_wn_item[UPD_WN_CARDS + k].text.c_str(), ss, text_w(k)));
+        h += roundf(9 * scale) * 2;
         for (int i = 0; i < also; i += cols) {
-            float h = chip_h;
-            for (int k = i; k < also && k < i + cols; k++)
-                h = fmaxf(h, text_h(wn.also[k].title, fs, text_w(k)) + roundf(2 * scale) + text_h(g_wn_item[UPD_WN_CARDS + k].text.c_str(), ss, text_w(k)));
-            h += roundf(9 * scale) * 2;
             for (int k = i; k < also && k < i + cols; k++) {
                 place((k - i) * (rw + gap));
-                if (wn_row(wn.also[k], UPD_WN_CARDS + k, ImVec2(rw, h), text_w(k), scale)) chosen = UPD_WN_CARDS + k;
+                if (wn_row(wn.also[k], UPD_WN_CARDS + k, ImVec2(rw, h), text_w(k), scale, i / cols % 2)) chosen = UPD_WN_CARDS + k;
             }
             y += h + (i + cols < also ? vgap : gap);
         }
     }
     const int mods = tab == WN_MODS ? (int)g_wn_mod.size() : 0;
+    float mh = 0;   // the mods' cards, all as tall as the tallest needs
+    for (int k = 0; k < mods; k++) mh = fmaxf(mh, wn_mod_h(g_wn_mod[k], cw, scale));
     for (int i = 0; i < mods; i += per_row) {
-        float h = 0;
-        for (int k = i; k < mods && k < i + per_row; k++) h = fmaxf(h, wn_mod_h(g_wn_mod[k], cw, scale));
         for (int k = i; k < mods && k < i + per_row; k++) {
             place((k - i) * (cw + gap));
-            if (wn_mod_card(g_wn_mod[k], k, ImVec2(cw, h), scale)) chosen = k;
+            if (wn_mod_card(g_wn_mod[k], k, ImVec2(cw, mh), scale)) chosen = k;
         }
-        y += h + gap;
+        y += mh + gap;
     }
-    if (wn.people_count && tab == wn_people_tab(wn)) {   // the contributors: the whole strip is the link to the Credits tab
+    if (tab == WN_PEOPLE) {   // the contributors: the strip on top is the link to F1's Credits tab, and has the names when nothing more is said of them
         const float lw = inner - mx * 2;
-        const std::string &people = people_line(wn, f, fs, lw);
+        const bool said = wn_said(wn);
+        static const std::string none;
+        const std::string &people = said ? none : people_line(wn, f, fs, lw);
         const char *credits = menu_text(UI_MENU_TAB_CREDITS);
         // the thanks line and the Credits chip on one line, the names under both; margins as a card's
         const ImVec2 cs = look::chip_size(credits, bs);
-        const float head = cs.y + roundf(8 * scale), sh = my + head + text_h(people.c_str(), fs, lw) + my;
+        const float head = cs.y + roundf(8 * scale), sh = said ? my + cs.y + my : my + head + text_h(people.c_str(), fs, lw) + my;
         const ImVec2 a(o.x, o.y + y), b(a.x + inner, a.y + sh);
         place(0);
         ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
         if (wn_button(kCreditsLink, ImGui::InvisibleButton("##wn_credits", ImVec2(inner, sh), ImGuiButtonFlags_EnableNav))) chosen = kCreditsLink;
         ImGui::PopStyleColor();
-        const bool hov = ImGui::IsItemHovered(), foc = ImGui::IsItemFocused() && ImGui::GetCurrentContext()->NavCursorVisible;
+        const bool hov = ImGui::IsItemHovered(), foc = wn_focused();
         if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
         look::row_plate(dl, a, b, roundf(10 * scale), scale, foc, hov);
         dl->AddRectFilled(ImVec2(a.x, a.y + roundf(10 * scale)), ImVec2(a.x + roundf(4 * scale), b.y - roundf(10 * scale)), look::kPill);
@@ -1928,7 +2029,16 @@ static int wn_page_game(const UpdWhatsNew &wn, int tab, float inner, float scale
         snprintf(thanks, sizeof thanks, menu_text(UI_WN_THANKS), wn.version);
         dl->AddText(f, bs, ImVec2(a.x + mx, roundf(a.y + my + (cs.y - bs) * 0.5f)), look::kLabel, thanks);
         dl->AddText(f, fs, ImVec2(a.x + mx, a.y + my + head), look::kText, people.c_str(), nullptr, lw);
-        y += sh + gap;
+        y += sh + (said ? roundf(12 * scale) : gap);
+        const int cols = (inner - gap) * 0.5f >= fs * 16 ? 2 : 1;
+        const float rw = cols == 2 ? floorf((inner - gap) * 0.5f) : inner, ss = roundf(fs * 0.8f), vgap = roundf(8 * scale);
+        float h = 0;   // all as tall as the tallest needs
+        for (int i = 0; said && i < wn.people_count; i++) h = fmaxf(h, roundf(9 * scale) * 2 + text_h(wn_person_name(wn, i).c_str(), fs, rw - mx * 2) + roundf(2 * scale) + text_h(g_wn_done[i].c_str(), ss, rw - mx * 2));
+        for (int i = 0; said && i < wn.people_count; i++) {
+            place(i % cols * (rw + gap));
+            wn_person(wn_person_name(wn, i).c_str(), g_wn_done[i].c_str(), i, ImVec2(rw, h), scale, i / cols % 2);
+            if (i % cols == cols - 1 || i == wn.people_count - 1) y += h + (i == wn.people_count - 1 ? gap : vgap);
+        }
     }
     if (tab == WN_CHANGES && wn.notes) {
         if (!strip) y += look::group_head(dl, ImVec2(o.x, o.y + y), inner, menu_text(UI_WN_EVERY), scale) + roundf(8 * scale);   // else the tab says it
@@ -1992,6 +2102,11 @@ static int wn_page_classic(const UpdWhatsNew &wn, int tab, float scale) {
         ImGui::TextUnformatted(m.name.c_str());
         ImGui::SameLine();
         ImGui::TextColored(kWnCyan, "%s", m.by.c_str());
+        for (const std::string &t : m.badge) {
+            if (t.empty()) continue;
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", t.c_str());
+        }
         if (m.button) {
             ImGui::SameLine();
             if (wn_button(i, ImGui::SmallButton(menu_text(UI_WN_OPEN)))) chosen = i;
@@ -2003,14 +2118,23 @@ static int wn_page_classic(const UpdWhatsNew &wn, int tab, float scale) {
         ImGui::Unindent();
         ImGui::PopID();
     }
-    if (wn.people_count && tab == wn_people_tab(wn)) {
+    if (tab == WN_PEOPLE) {
         char thanks[160];
         snprintf(thanks, sizeof thanks, menu_text(UI_WN_THANKS), wn.version);
         head(thanks);
         ImGui::SameLine();
         if (wn_button(kCreditsLink, ImGui::SmallButton(menu_text(UI_MENU_TAB_CREDITS)))) chosen = kCreditsLink;
-        const std::string &people = people_line(wn, ImGui::GetFont(), ImGui::GetFontSize(), ImGui::GetContentRegionAvail().x);
-        ImGui::TextWrapped("%s", people.c_str());
+        const bool said = wn_said(wn);
+        if (!said) ImGui::TextWrapped("%s", people_line(wn, ImGui::GetFont(), ImGui::GetFontSize(), ImGui::GetContentRegionAvail().x).c_str());
+        for (int i = 0; said && i < wn.people_count; i++) {
+            ImGui::BulletText("%s", wn_person_name(wn, i).c_str());
+            if (g_wn_done[i].empty()) continue;
+            ImGui::Indent();
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextWrapped("%s", g_wn_done[i].c_str());
+            ImGui::PopStyleColor();
+            ImGui::Unindent();
+        }
     }
     if (tab == WN_CHANGES && wn.notes) {
         if (!strip) head(menu_text(UI_WN_EVERY));
@@ -2018,6 +2142,12 @@ static int wn_page_classic(const UpdWhatsNew &wn, int tab, float scale) {
     }
     g_wn_page_h[g_wn_rel][tab] = ImGui::GetCursorPosY() - top;
     return chosen;
+}
+
+// A does something on the item the cursor is on.
+static bool wn_does(const UpdWhatsNew &wn, int at) {
+    if (at < 0) return at != kNoticeBox;
+    return g_wn_tab == WN_MODS ? at < (int)g_wn_mod.size() && g_wn_mod[at].button : g_wn_tab == WN_FEATURES && at < (int)g_wn_item.size() && g_wn_item[at].button;
 }
 
 void upd_ui_whats_new(uint32_t w, uint32_t h, float scale, bool pad) {
@@ -2114,6 +2244,10 @@ void upd_ui_whats_new(uint32_t w, uint32_t h, float scale, bool pad) {
     if (game) ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, roundf(16 * scale));
     if (g_wn_new) ImGui::SetNextWindowScroll(ImVec2(-1, g_wn_scroll));   // in its first frame already
     ImGui::PushID(g_wn_tab);   // a child for each: it knows how far it scrolls when the player comes back to it
+    // on the tabs, ImGui's own frame would still be around the page's button (Classic; the Game look draws its own).
+    // Around the child and the Close button both: ImGui stops at a style pushed in a child and popped after it
+    const bool on_tabs = g_wn_cur.on_tabs;
+    if (on_tabs) ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
     ImGui::BeginChild("##wn_page", ImVec2(inner + bar, wh - th - foot), ImGuiChildFlags_NavFlattened);
     if (game) ImGui::PopStyleVar();
     ImGui::PopStyleVar();
@@ -2145,16 +2279,19 @@ void upd_ui_whats_new(uint32_t w, uint32_t h, float scale, bool pad) {
     if (!game) {
         ImGui::SetCursorPos(ImVec2(pad_x, wh - ImGui::GetFrameHeight() - gs.WindowPadding.y));
         // the mouse closes it at any time; A, Enter and Space only once armed, as Try it (below)
-        close = ImGui::Button(menu_text(UI_UPD_HINT_CLOSE), ImVec2(roundf(200 * scale), 0)) &&
-                (g_wn_armed || ImGui::IsMouseReleased(ImGuiMouseButton_Left));
-        page_close(&g_wn_cur, g_wn_page_h[g_wn_rel][g_wn_tab]);
+        const bool pressed = ImGui::Button(menu_text(UI_UPD_HINT_CLOSE), ImVec2(roundf(200 * scale), 0));
+        close = page_close(&g_wn_cur, g_wn_page_h[g_wn_rel][g_wn_tab], pressed) && (g_wn_armed || ImGui::IsMouseReleased(ImGuiMouseButton_Left));
     }
+    if (on_tabs) ImGui::PopStyleColor();
+    g_wn_cur.boxes = game && g_wn_tab != WN_CHANGES;
+    g_wn_cur.tabs = strip;
     const int at = page_cursor(&g_wn_cur, page, g_wn_new, g_wn_cursor, g_wn_scroll);
     if (game) {
         // the footer's hints, right-aligned: A and what it does where the cursor is (nothing while its item is scrolled
         // away), the right stick Scroll while there is something to scroll, B Close
-        const bool a_hint = at != kFirstTry, scrolls = page->ScrollMax.y > 0;
-        const UiTextId a_word = at == kCreditsLink ? UI_MENU_TAB_CREDITS : at == kSkippedLink ? UI_UPD_HINT_SELECT
+        const bool a_hint = at != kFirstTry && wn_does(wn, at), scrolls = page->ScrollMax.y > 0;
+        // (a box without a button, as a contributor's, has no word: its number is none of the features')
+        const UiTextId a_word = !a_hint ? UI_WN_TRY : at == kCreditsLink ? UI_MENU_TAB_CREDITS : at == kSkippedLink ? UI_UPD_HINT_SELECT
                                 : at >= 0 && g_wn_tab == WN_MODS ? UI_WN_OPEN : at >= 0 ? wn_word(wn_item(wn, at)) : UI_WN_TRY;
         const char *k_a = pad ? "A" : "Enter", *k_b = pad ? "B" : "Esc";
         float hw = 0, g6 = roundf(6 * scale), g22 = roundf(22 * scale);
@@ -2169,6 +2306,8 @@ void upd_ui_whats_new(uint32_t w, uint32_t h, float scale, bool pad) {
     }
     // not in the frame it opened: F1's B that comes back to it is still down as a fresh press
     if (!g_wn_new && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))) close = true;
+    // a release's page has the last one's item numbers: an A in its first frame would choose where the cursor was there
+    if (g_wn_new && !ImGui::IsMouseReleased(ImGuiMouseButton_Left)) chosen = kFirstTry;
     g_wn_new = measuring;   // the page laid out for the first time has no height yet and can't scroll: once more
     if (!g_wn_armed) {
         const bool down = ImGui::IsKeyDown(ImGuiKey_GamepadFaceDown) || ImGui::IsKeyDown(ImGuiKey_Enter) ||
@@ -2179,6 +2318,8 @@ void upd_ui_whats_new(uint32_t w, uint32_t h, float scale, bool pad) {
         if (!g_wn_armed && !ImGui::IsMouseReleased(ImGuiMouseButton_Left)) chosen = kFirstTry;   // a press of the burst that was going on when it opened
     }
     g_wn_scroll = page->Scroll.y;
+    if (to_tab < 0 && g_wn_cur.tab_step)   // Left and Right on the tabs stop at the last one, as on a mod's page
+        for (int i = g_wn_tab + g_wn_cur.tab_step; i >= 0 && i < WN_TABS && to_tab < 0; i += g_wn_cur.tab_step) if (wn_has(wn, i)) to_tab = i;
     ImGui::End();
     if (chosen >= 0 && g_wn_tab == WN_MODS) open_mod(wn.mod[chosen].id, chosen);
     else if (chosen >= 0) try_it(wn_item(wn, chosen), chosen);

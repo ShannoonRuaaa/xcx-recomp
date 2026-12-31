@@ -33,6 +33,9 @@
 // The background build: Setup's --stage into update/staged, its mark, and the file that asks it to stop
 // (installer/update.py StageWatch). The game removes the stop file before each start.
 #define UPG_STAGE_DIR "staged"
+#define UPG_STAGE_GONE "staged.old"   // a staging on its way out: removed on a thread, or by the next start
+#define UPG_STAGE_DROP "staged.drop"  // there while the staging waits for its helper to end before it goes: a game
+                                      // that quits first leaves the removal to the next start
 #define UPG_STAGE_MARK "xcx-stage.json"
 #define UPG_STAGE_STOP "stage.stop"
 #define UPG_STAGE_LOOK_MS 500     // upg_stage_tick looks this often
@@ -70,6 +73,8 @@ static bool g_stage_stop_ok;        // and the stop file was written (else each 
 static bool g_stage_run_jobs;       // that helper got --jobs (started in the world)
 static int64_t g_stage_result_was;  // result.json's last write as the helper started (-1: none): unchanged = not its own
 static char g_stage_drop_ver[32];   // dropped while its helper ran from that package: removed once it ended
+static bool g_stage_purge;          // its staging goes too, once the helper ended (upg_stage_purge_locked)
+static bool g_withdrawn_new;        // g_upg_st.withdrawn was set and the UI has not been told
 static uint64_t g_stage_next_ms;    // upg_stage_tick's next look
 static uint64_t g_stage_retry_ms;   // no start before this (after a busy refusal)
 static unsigned g_stage_busy;       // busy ends in a row (UPG_STAGE_BUSY_MS)
@@ -290,9 +295,10 @@ static void upg_worker(void *arg) {
 
 static void upg_work(uint8_t *buf) {
     UpdAsset a = g_upg_asset;
-    char ver[32], part[UPG_PATH], dl[UPG_PATH], out_part[UPG_PATH], out[UPG_PATH], file[UPG_PATH];
+    char ver[32], created[24], part[UPG_PATH], dl[UPG_PATH], out_part[UPG_PATH], out[UPG_PATH], file[UPG_PATH];
     plat_mutex_lock(&g_upg_mu);
     snprintf(ver, sizeof ver, "%s", g_upg_st.version);
+    snprintf(created, sizeof created, "%s", g_upg_st.created);
     plat_mutex_unlock(&g_upg_mu);
     snprintf(dl, sizeof dl, "%s/download", g_upg_dir);
     snprintf(part, sizeof part, "%s/%s.part", dl, a.name);
@@ -385,7 +391,8 @@ static void upg_work(uint8_t *buf) {
     }
 #endif
     char ready[400];
-    int n = snprintf(ready, sizeof ready, "{\"version\":\"%s\",\"asset\":\"%s\",\"sha256\":\"%s\"}\n", ver, a.name, a.sha256);
+    int n = snprintf(ready, sizeof ready, "{\"version\":\"%s\",\"asset\":\"%s\",\"sha256\":\"%s\",\"created\":\"%s\"}\n", ver, a.name,
+                     a.sha256, created);
     snprintf(file, sizeof file, "%s/" UPG_READY_FILE, out_part);
     // an older try of the same version that never became ready, or one dropped or tried before (a helper that still
     // ran from it, which needs the player to start the game during the rebuild, keeps the files it has open)
@@ -403,7 +410,8 @@ static void upg_work(uint8_t *buf) {
 #define UPG_OLD_MAX 32   // folders removed per start; past that, the rest go at later starts
 
 typedef struct {
-    char ready[32], ready_sha[65];   // the newest ready package newer than the installed version, and its digest
+    // the newest ready package newer than the installed version, its digest and its release's created_at
+    char ready[32], ready_sha[65], ready_created[24];
     char tried[32];                  // the newest package whose install ended without bringing it
     char old[UPG_OLD_MAX][48];       // folders to remove
     int nold;
@@ -419,9 +427,10 @@ static void upg_scan_old(UpgScan *s, const char *name) {
     if (s->nold < UPG_OLD_MAX) snprintf(s->old[s->nold++], sizeof s->old[0], "%s", name);
 }
 
-// The digest xcx-ready.json records (the worker writes it, in the one shape below); "" when it can't be read.
-static void upg_ready_sha(const char *file, char out[65]) {
-    out[0] = 0;
+// The digest and the release's date xcx-ready.json records (the worker writes it, in the one shape below); "" when one
+// can't be read (0.3.0-rc1 wrote no date).
+static void upg_ready_read(const char *file, char out[65], char created[24]) {
+    out[0] = created[0] = 0;
     uint64_t n = 0;
     char *t = (char *)plat_file_read(file, &n);
     if (!t) return;
@@ -430,6 +439,8 @@ static void upg_ready_sha(const char *file, char out[65]) {
     z[n] = 0;
     const char *p = strstr(z, "\"sha256\":\"");
     if (p && strlen(p + 10) >= 64) snprintf(out, 65, "%.64s", p + 10);
+    p = strstr(z, "\"created\":\"");
+    if (p) snprintf(created, 24, "%.*s", (int)strcspn(p + 11, "\""), p + 11);
     free(z);
 }
 
@@ -454,6 +465,7 @@ static bool upg_setup_recorded(const char *ver) {
 static int upg_scan_entry(const char *name, int kind, uint64_t size, void *ctx) {
     (void)size;
     UpgScan *s = ctx;
+    if (kind == PLAT_FS_DIR && !strcmp(name, UPG_STAGE_GONE)) { upg_scan_old(s, name); return 1; }
     if (kind != PLAT_FS_DIR || strncmp(name, "setup-", 6) || strlen(name) >= sizeof s->old[0]) return 1;
     char v[48];
     snprintf(v, sizeof v, "%s", name + 6);
@@ -505,7 +517,7 @@ static int upg_scan_entry(const char *name, int kind, uint64_t size, void *ctx) 
                 upg_scan_old(s, prev);
             }
             snprintf(s->ready, sizeof s->ready, "%s", v);
-            upg_ready_sha(f, s->ready_sha);
+            upg_ready_read(f, s->ready_sha, s->ready_created);
         } else {
             upg_scan_old(s, name);
         }
@@ -531,6 +543,9 @@ static void upg_cleanup_thread(void *arg) {
     g_upg_cleaners--;
     plat_mutex_unlock(&g_upg_mu);
 }
+
+static void upg_stage_purge_locked(void);
+static bool upg_stage_marked(const char *ver);
 
 // Once per run, before the first answer: a package left ready by an earlier run, an install that ended without its
 // version, and what is left of finished updates. Cheap (one folder listing); the removal runs on a thread, which spawn
@@ -563,6 +578,7 @@ static void upg_scan_locked(bool spawn) {
         g_upg_st.state = UPG_READY;
         snprintf(g_upg_st.version, sizeof g_upg_st.version, "%s", s->ready);
         snprintf(g_upg_st.sha256, sizeof g_upg_st.sha256, "%s", s->ready_sha);
+        snprintf(g_upg_st.created, sizeof g_upg_st.created, "%s", s->ready_created);
         rt_log("update: %s is ready from an earlier run; it installs when the game quits", s->ready);
     }
     snprintf(f, sizeof f, "%s/download", g_upg_dir);
@@ -572,6 +588,17 @@ static void upg_scan_locked(bool spawn) {
     } else {
         free(s);
     }
+    // a staging whose removal an earlier run did not finish. Setup writes the mark first, so one without it is no build
+    // that can go on, and Setup would refuse the folder
+    if (!spawn || g_stage_proc || g_stage_starting) return;
+    snprintf(f, sizeof f, "%s/" UPG_STAGE_DROP, g_upg_dir);
+    bool drop = plat_fs_kind(f) != PLAT_FS_MISSING;
+    snprintf(f, sizeof f, "%s/" UPG_STAGE_DIR, g_upg_dir);
+    if (!drop && plat_fs_kind(f) == PLAT_FS_DIR) {
+        snprintf(f, sizeof f, "%s/" UPG_STAGE_DIR "/" UPG_STAGE_MARK, g_upg_dir);
+        drop = plat_fs_kind(f) == PLAT_FS_MISSING;
+    }
+    if (drop) upg_stage_purge_locked();
 }
 
 static void upg_drop_thread(void *arg) {
@@ -617,6 +644,55 @@ static void upg_drop_locked(const char *ver) {
     if (!gone) return;
     g_upg_cleaners++;
     if (!plat_thread_spawn(upg_drop_thread, gone, "update-drop", 0)) { g_upg_cleaners--; free(gone); }
+}
+
+// Takes the background build's staging out of use: a later package of the same version must not find a build made from
+// this one's files (upg_stage_marked goes by the version alone). At once, or when the helper that builds into it has
+// ended. Called with g_upg_mu held.
+static void upg_stage_purge_locked(void) {
+    upg_dir_once();
+    char from[UPG_PATH], f[UPG_PATH];
+    snprintf(f, sizeof f, "%s/" UPG_STAGE_DROP, g_upg_dir);
+    g_stage_purge = g_stage_proc || g_stage_starting;
+    if (g_stage_purge) {
+        plat_file_write_atomic(f, "", 0);
+        return;
+    }
+    plat_fs_unlink(f);
+    snprintf(from, sizeof from, "%s/" UPG_STAGE_DIR, g_upg_dir);
+    if (plat_fs_kind(from) == PLAT_FS_MISSING) return;
+    char *gone = malloc(UPG_PATH);
+    if (gone) snprintf(gone, UPG_PATH, "%s/" UPG_STAGE_GONE, g_upg_dir);
+    if (!gone || plat_fs_kind(gone) != PLAT_FS_MISSING || plat_fs_rename(from, gone, 0)) {
+        // it can't be moved (a file in it is open): without its mark no build counts as finished, and the next start
+        // removes what the thread could not (upg_scan_locked)
+        snprintf(f, sizeof f, "%s/" UPG_STAGE_MARK, from);
+        plat_fs_unlink(f);
+        if (gone) snprintf(gone, UPG_PATH, "%s", from);
+    }
+    if (!gone) return;
+    g_upg_cleaners++;
+    if (!plat_thread_spawn(upg_drop_thread, gone, "update-drop", 0)) { g_upg_cleaners--; free(gone); }
+}
+
+// Drops the download or the ready package whose release was withdrawn. Called with g_upg_mu held.
+static void upg_withdraw_locked(void) {
+    // the same release listed again: it can be installed after all, and Update offers it
+    if (g_upg_st.withdrawn[0] && !upd_withdrawn(g_upg_st.withdrawn, g_upg_st.created)) g_upg_st.withdrawn[0] = 0;
+    if ((g_upg_st.state != UPG_READY && !(g_upg_running && !g_upg_stop)) || upd_launcher() ||
+        !upd_withdrawn(g_upg_st.version, g_upg_st.created)) return;
+    rt_log("update: %s was withdrawn: GitHub's list no longer offers it, so it does not install", g_upg_st.version);
+    snprintf(g_upg_st.withdrawn, sizeof g_upg_st.withdrawn, "%s", g_upg_st.version);
+    g_withdrawn_new = true;
+    if (g_upg_running) {   // the worker sees it between reads and removes its files
+        g_upg_stop = 1;
+    } else {
+        upg_drop_locked(g_upg_st.version);
+        upg_stage_stop_locked();
+        g_upg_st.state = UPG_IDLE;
+        g_upg_st.error = UPG_ERR_NONE;
+    }
+    upg_stage_purge_locked();
 }
 
 // ---- the background build: small readers of Setup's files
@@ -832,6 +908,7 @@ static void upg_stage_ended_locked(int code, uint64_t now) {
         g_upg_cleaners--;   // counted from the drop on (upg_drop_locked), so a download of it meanwhile waited
         upg_drop_locked(v);
     }
+    if (g_stage_purge) upg_stage_purge_locked();
     if (!same) {   // built for a package dropped or replaced since: the new one is looked at afresh
         g_stage_ver[0] = 0;
         return;
@@ -896,7 +973,12 @@ bool upg_start(const UpdRelease *r) {
     // a package ready for another release (an older one, or this version published again with another file) goes:
     // only the one asked for installs at quit
     if (g_upg_st.state == UPG_READY) upg_drop_locked(g_upg_st.version);
+    // a build of this version from an earlier download (replaced here, or dropped by Don't install before): the release
+    // may list another file by now, and the build would be taken for the new one's
+    if (upg_stage_marked(r->version) || ((g_stage_proc || g_stage_starting) && !strcmp(g_stage_run_ver, r->version)))
+        upg_stage_purge_locked();
     g_upg_running = true;
+    g_withdrawn_new = false;
     g_upg_stop = 0;
     g_upg_asset = *a;
     memset(&g_upg_st, 0, sizeof g_upg_st);
@@ -904,6 +986,7 @@ bool upg_start(const UpdRelease *r) {
     g_upg_st.total = a->size;
     snprintf(g_upg_st.version, sizeof g_upg_st.version, "%s", r->version);
     snprintf(g_upg_st.sha256, sizeof g_upg_st.sha256, "%s", a->sha256);
+    snprintf(g_upg_st.created, sizeof g_upg_st.created, "%s", r->created);
     plat_mutex_unlock(&g_upg_mu);
     upg_dir_once();
     if (!plat_thread_spawn(upg_worker, NULL, "update-get", 0)) {
@@ -922,12 +1005,31 @@ void upg_cancel(void) {
         return;
     }
     // the player does not want it: the package goes, and nothing runs at quit; a background build of it stops (its
-    // staging stays for Setup: the next --stage reuses it, an --apply-update removes it)
+    // staging stays for Setup: the next --stage goes on with it, an --apply-update or Update on this version removes it)
     if (g_upg_st.state == UPG_READY) upg_drop_locked(g_upg_st.version);
     upg_stage_stop_locked();
     g_upg_st.state = UPG_IDLE;
     g_upg_st.error = UPG_ERR_CANCELLED;
     plat_mutex_unlock(&g_upg_mu);
+}
+
+bool upg_withdrawn(char *version, size_t n) {
+    plat_mutex_lock(&g_upg_mu);
+    upg_scan_locked(true);
+    if (!g_upg_restart_asked) upg_withdraw_locked();
+    bool w = g_upg_st.withdrawn[0] != 0;
+    if (w) snprintf(version, n, "%s", g_upg_st.withdrawn);
+    plat_mutex_unlock(&g_upg_mu);
+    return w;
+}
+
+bool upg_withdrawn_take(char *version, size_t n) {
+    plat_mutex_lock(&g_upg_mu);
+    bool w = g_withdrawn_new && g_upg_st.withdrawn[0];
+    if (w) snprintf(version, n, "%s", g_upg_st.withdrawn);
+    g_withdrawn_new = false;
+    plat_mutex_unlock(&g_upg_mu);
+    return w;
 }
 
 void upg_skipped(const char *tag) {
@@ -1077,6 +1179,13 @@ void upg_at_quit(void) {
         upg_restart_instead();
         return;
     }
+    if (upd_withdrawn(st.version, st.created)) {   // a check that ended after the last look (upg_stage_tick)
+        plat_mutex_lock(&g_upg_mu);
+        upg_withdraw_locked();
+        plat_mutex_unlock(&g_upg_mu);
+        upg_restart_instead();
+        return;
+    }
     if (!rt_restart_claim()) {   // F1's Restart already started a copy: two games would race the helper
         rt_log("update: a restart is under way; %s installs at the next quit", st.version);
         return;
@@ -1174,6 +1283,7 @@ void upg_stage_tick(bool at_title) {
         upg_cancel();
         return;
     }
+    if (!g_upg_restart_asked) upg_withdraw_locked();   // after Restart and update the quit looks
     char have[32];
     upg_have(have, sizeof have);
     // a ready package for a newer release, which the quit will install (so not with the check off, nor after Restart

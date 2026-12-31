@@ -12,8 +12,9 @@
 # the merges (tests/region_guide_test.py), mods' file patches
 # (tests/file_patch_test.py through tests/file_patch_check.c and tests/file_patch_serve_check.c), the threads' minimum
 # stack (tests/thread_stack_test.py), the creator layout edit on made-up files (tests/creator_layout_test.py), the
-# freeze report's platform side (tests/crash_watch_test.py), then a compile of the merge's game side
-# (runtime/bdat_merge_serve.c and the files below). The tables and mods are made up by the tests; no game files.
+# freeze report's platform side (tests/crash_watch_test.py), where the log goes (tests/log_place_test.py), then a
+# compile of the merge's game side (runtime/bdat_merge_serve.c and the files below). The tables and mods are made up by
+# the tests; no game files.
 # Windows builds with MSYS2 UCRT64 clang, the mingw target the release's llvm-mingw has; Linux with the runner's clang.
 name: Data table merge tests
 
@@ -94,6 +95,8 @@ jobs:
           python tests/thread_stack_test.py -v
           # the platform side of the freeze report and the silent-exit check (tests/crash_watch_check.c)
           python tests/crash_watch_test.py -v
+          # where the log and crash.txt go, on the same platform files (tests/log_place_check.c)
+          python tests/log_place_test.py -v
       # The merge's game side (runtime/bdat_merge_serve.c: its threads, the quick check and the cache check; the
       # archive hook and the mod list in romfs_mods.c; the creator's layout built from the game's in creator_layout.c;
       # the library's lists in mod_library.c; Restart in main.c) and the platform file it needs file times, file
