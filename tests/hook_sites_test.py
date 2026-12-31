@@ -25,6 +25,7 @@ import field  # noqa: E402
 import battle_music  # noqa: E402
 import stack_size  # noqa: E402
 import squad_position  # noqa: E402
+import cloth_step  # noqa: E402
 import file_cancel  # noqa: E402
 import grass_empty  # noqa: E402
 import hook_checks  # noqa: E402
@@ -134,6 +135,18 @@ class HookSites(unittest.TestCase):
         self.mismatch(stack_size)
         self.refuses(stack_size, stack_size.WORDS)
         self.assertIn(f'{stack_size.ADD_CHECK:#x}', hook_checks.refusal({stack_size.ADD_CHECK}))   # the compares too
+
+    def test_cloth_step(self):
+        self.check(cloth_step)
+        self.mismatch(cloth_step)
+        self.refuses(cloth_step, {*cloth_step.WORDS, *cloth_step.REPLACED})
+        self.assertIn(f'{cloth_step.ENTRY:#x}', hook_checks.refusal({cloth_step.ENTRY}))
+        self.assertIn(f'{0x26e178:#x}', hook_checks.refusal({0x26e178}))
+        self.assertIn(f'{0x26dcd8:#x}', hook_checks.refusal({0x26dcd8}))
+        self.assertIn(f'{0x266b28:#x}', hook_checks.refusal({0x266b28}))
+        mod = FakeModule(cloth_step)
+        self.assertEqual(cloth_step.entry(mod, BASE + cloth_step.ENTRY), cloth_step.HOOK)
+        self.assertEqual(cloth_step.entry(mod, BASE + cloth_step.ENTRY + 4), '')
 
     def test_grass_empty(self):
         self.check(grass_empty)

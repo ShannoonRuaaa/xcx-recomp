@@ -354,6 +354,18 @@ class PatchMathParserTest(unittest.TestCase):
         self.assertEqual(orig[0x286974], 0xb4000860)
         self.assertEqual(m[0x7000286974][0][1], [
             ('to', 0xb5000014, 4), patches.adrp(0x7000286974, t.page, 8), 0xbd404d00, 0x1e20094a, 0xb4000860])
+        # A model's settle loop (#684): s0 negated while w19 > 16 and page[+0x4c] < 1.0, noted at [sp, #0x18] before the
+        # flags are set again, and read by each of the ten slots, which then keep 1/30 s
+        self.assertEqual(orig[0x115360], 0x1e204120)
+        self.assertEqual(m[0x7000115360][0][1], [
+            0x1e204120, 0x51004668, ('to', 0x37f80008, 10), patches.adrp(0x7000115360, t.page, 8), 0xbd404d10, 0x1e2e1011,
+            0x2eb0e630, 0x1e214011, 0x2e601e30, 0x1e204200])
+        self.assertEqual(orig[0x115480], 0x1e202008)
+        self.assertEqual(m[0x7000115480][0][1], [0x0ea0e810, 0x1e260208, 0xb9001be8, 0x1e202008])
+        for off in (0x115600, 0x11562c, 0x115658, 0x115684, 0x1156b0, 0x1156dc, 0x115708, 0x115734, 0x115760, 0x115790):
+            self.assertEqual(orig[off], 0x72a7a108)
+            self.assertEqual(m[0x7000000000 + off][0][1], [
+                0x72a7a108, 0xb9401be9, ('to', 0x35000009, 5), patches.adrp(0x7000000000 + off, t.page, 8), 0xb9407908])
         # Every allow-listed helper in PATCH_HELPERS has at least one caller in patches-upd.txt
         used = {w[1] for alts in m.values() for _, repl in alts for w in repl
                 if isinstance(w, tuple) and w[0] == 'call'}
