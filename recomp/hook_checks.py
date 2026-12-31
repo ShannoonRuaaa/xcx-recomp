@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import avatar_beard
 import avatar_hair
+import cloth_step
 import coop_hooks
 import dev_warp
 import file_cancel
@@ -26,8 +27,8 @@ import session_test
 import stack_size
 import tutorials
 
-MODULES = (avatar_beard, avatar_hair, coop_hooks, enemy_index, field, file_cancel, grass_empty, layout_files, load_menu,
-           dev_warp, mod_menu, mod_state, native_ui, regions, render_lists, romfs_mods, session_test, stack_size,
+MODULES = (avatar_beard, avatar_hair, cloth_step, coop_hooks, enemy_index, field, file_cancel, grass_empty, layout_files,
+           load_menu, dev_warp, mod_menu, mod_state, native_ui, regions, render_lists, romfs_mods, session_test, stack_size,
            tutorials)
 BUILD = mod_state.BUILD   # the one build the hooks are for
 
