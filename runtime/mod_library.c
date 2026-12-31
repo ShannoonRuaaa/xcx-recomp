@@ -56,11 +56,13 @@
 #define LIBRARY "https://raw.githubusercontent.com/jmars125/xcx-recomp-mods/main/"
 #define INDEX_FORMAT 2
 #define INDEX_PAGES 4                  // index-4.json: every entry, with its page and what it needs from the game
-#define INSTALL_WAYS 1                 // the entries of index-4.json this build can install: "install" up to this
+#define INSTALL_WAYS 2                 // the entries of index-4.json this build can install: "install" up to this. 2: a hosted mod
+                                       // may also bring .wasm files, texts and a tutorial's pictures (package_name)
 #define INDEX_MAX (64u << 20)          // bytes of a list: MODLIB_ROWS entries with the largest page and files fit.
 #define ZIP_MAX ((uint64_t)1 << 30)   // a download the game unpacks in memory
 #define PACKAGE_FILES 64               // files of a mod hosted in the library
 #define PACKAGE_MAX ((uint64_t)16 << 20)   // their bytes together
+#define WASM_MAX ((uint64_t)1 << 20)   // bytes of a .wasm (wasm_check.c, FILE_MAX)
 #define PAGE_MAX 65536                 // bytes of an entry's "about"
 #define PART_NAMES 16
 
@@ -71,6 +73,7 @@ typedef struct {
     char url[400], sha256[65], path[128];
     char download[16], archive[16];   // "manual" / "zip", "rar": entries of index format 3 this list can't install
     int has_parts;
+    int way;                               // "install"; 1 for an entry without one
     int later;                             // "install" is a way this build doesn't know: nothing else of it is judged
     int nparts;
     char pnames[PART_NAMES][64];   // the names of an entry's parts (those that don't hold the others), as the index spells them
@@ -229,11 +232,15 @@ static int string(Json *j, char *out, size_t cap) {
     return 1;
 }
 
+// A number without its fraction; one past 64 bits is the largest there is.
 static int number(Json *j, uint64_t *v) {
     ws(j);
     if (j->p >= j->end || !isdigit((unsigned char)*j->p)) return 0;
     uint64_t x = 0;
-    while (j->p < j->end && isdigit((unsigned char)*j->p)) x = x * 10 + (uint64_t)(*j->p++ - '0');
+    while (j->p < j->end && isdigit((unsigned char)*j->p)) {
+        const uint64_t d = (uint64_t)(*j->p++ - '0');
+        x = x > (UINT64_MAX - d) / 10 ? UINT64_MAX : x * 10 + d;
+    }
     while (j->p < j->end && strchr(".eE+-0123456789", *j->p)) j->p++;
     *v = x;
     return 1;
@@ -324,9 +331,30 @@ static int is_picture(const char *name) {
     return plain_path(name) && (ends_with(name, ".png") || ends_with(name, ".jpg"));
 }
 
+// A WebAssembly module in the package's root, with a name the game takes (mod_package.c, mod_draw.c, mod_screen_row.h).
+static int is_wasm(const char *name) {
+    const size_t n = strspn(name, "abcdefghijklmnopqrstuvwxyz0123456789_-");
+    return n >= 1 && n <= 58 && !strcmp(name + n, ".wasm");
+}
+
+// text/<language>.json and text/words.json (folder_text.c), and tutorial/<name>.jpg (tutorials_mod.c)
+static int is_text_or_tutorial(const char *name) {
+    if (!strncmp(name, "tutorial/", 9)) {
+        const size_t n = strspn(name + 9, "abcdefghijklmnopqrstuvwxyz0123456789_-");
+        return n >= 1 && !strcmp(name + 9 + n, ".jpg");
+    }
+    if (strncmp(name, "text/", 5) || !ends_with(name, ".json")) return 0;
+    const char *lang = name + 5;
+    const size_t n = strlen(lang) - 5;
+    char spelled[9];
+    if (!strcmp(lang, "words.json")) return 1;
+    return n <= 8 && mod_root_lang(lang, n, spelled) && !strncmp(lang, spelled, n);
+}
+
 // Whether a mod hosted in the library may bring a file of this name: its manifest, its script and what its page uses, in
-// the one spelling the game opens.
-static int package_name(const char *name) {
+// the one spelling the game opens. way: its entry's "install".
+static int package_name(const char *name, int way) {
+    if (way >= 2 && (is_wasm(name) || is_text_or_tutorial(name))) return 1;
     static const char *const whole[] = {"mod.ini", "mod.json", "main.lua", "info.ini", "LICENSE", "LICENSE.txt"};
     static const char *const docs[] = {"README.md", "README.*.md", "CHANGELOG.md", "CHANGELOG.*.md"};
     for (size_t i = 0; i < sizeof whole / sizeof *whole; i++)
@@ -568,6 +596,7 @@ static void entry(Json *j, Entry *e) {
     OwnPageFile whole = {0};
     int page_ok = 0, size_ok = -1;   // -1: no size
     memset(e, 0, sizeof *e);
+    e->way = 1;
     if (!eat(j, '{')) { j->bad = 1; return; }
     if (eat(j, '}')) return;
     do {
@@ -605,6 +634,7 @@ static void entry(Json *j, Entry *e) {
             if (!known) skip(j, 2);
             while (known && from < j->p) known = isdigit((unsigned char)*from++) != 0;   // a whole number
             e->later = !known || way > INSTALL_WAYS;
+            e->way = e->later ? 0 : (int)way;
             if (e->later) snprintf(r->unmet, sizeof r->unmet, "install");
         } else if (!strcmp(key, "about")) {
             ws(j);
@@ -631,23 +661,25 @@ static void entry(Json *j, Entry *e) {
 }
 
 // Whether the files of a mod hosted in the library are ones it may bring, and make a mod: a mod.ini or a mod.json, and a
-// main.lua for a script mod only (kind "lua").
+// script for a script mod only (kind "lua"): main.lua, or a .wasm, which goes with a mod.json alone. One in a mod of kind
+// "romfs" draws or has a page.
 static int package_ok(const Entry *e) {
     char want[80];
     snprintf(want, sizeof want, "mods/%s", e->row.id);
     if (!e->nfiles || e->nfiles > PACKAGE_FILES || strcmp(e->path, want)) return 0;
-    int ini = 0, json = 0, script = 0;
+    int ini = 0, json = 0, lua = 0, wasm = 0;
     uint64_t total = 0;
     for (int i = 0; i < e->nfiles; i++) {
         const PackageFile *f = &e->files[i];
-        if (!package_name(f->name) || !valid_sha(f->sha256) || f->size > PACKAGE_MAX) return 0;
+        if (!package_name(f->name, e->way) || !valid_sha(f->sha256) || f->size > (is_wasm(f->name) ? WASM_MAX : PACKAGE_MAX)) return 0;
         for (int k = 0; k < i; k++)
             if (!strcmp(e->files[k].name, f->name)) return 0;
-        ini |= !strcmp(f->name, "mod.ini"), json |= !strcmp(f->name, "mod.json"), script |= !strcmp(f->name, "main.lua");
+        ini |= !strcmp(f->name, "mod.ini"), json |= !strcmp(f->name, "mod.json"), lua |= !strcmp(f->name, "main.lua");
+        wasm |= is_wasm(f->name);
         total += f->size;
     }
-    if (total > PACKAGE_MAX) return 0;
-    return !strcmp(e->row.kind, "lua") ? script && (ini || json) : json && !ini && !script;
+    if (total > PACKAGE_MAX || (wasm && (ini || !json))) return 0;
+    return !strcmp(e->row.kind, "lua") ? (lua || wasm) && (ini || json) : json && !ini && !lua;
 }
 
 // Whether an entry is complete enough to install, by the rules of installer/mods.py. This list installs a mod hosted in

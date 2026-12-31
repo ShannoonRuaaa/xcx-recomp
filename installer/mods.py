@@ -78,7 +78,7 @@ LIBRARY = 'https://raw.githubusercontent.com/jmars125/xcx-recomp-mods/main/'
 INDEX_FILE = 'index-4.json'
 INDEX_FALLBACKS = ('index-3.json', 'index.json')
 INDEX_FORMATS = (2, 3, 4)
-INSTALL_WAYS = 1
+INSTALL_WAYS = 2                 # 2: a hosted mod may also bring .wasm files, texts and a tutorial's pictures
 INDEX_MAX_ENTRIES = 5000
 INDEX_MAX = 64 << 20             # bytes of a list. runtime/mod_library.c, INDEX_MAX
 AGENT = 'XCX-Setup-mods'
@@ -91,6 +91,9 @@ PACKAGE_WHOLE = {'mod.ini', 'mod.json', 'main.lua', 'info.ini', 'LICENSE', 'LICE
 PACKAGE_DOCS = ('README.md', 'README.*.md', 'CHANGELOG.md', 'CHANGELOG.*.md')
 PACKAGE_PICTURE = re.compile(r'(?:pictures|card)(?:/[a-z0-9_-][a-z0-9_.-]*)+\.(?:png|jpg)\Z')
 PACKAGE_COLLECTION = re.compile(r'collections/[a-z0-9_-][a-z0-9_.-]*\.json\Z')
+PACKAGE_WASM = re.compile(r'[a-z0-9_-]{1,58}\.wasm\Z')
+PACKAGE_WASM_MAX = 1 << 20       # bytes of one (runtime/wasm_check.c, FILE_MAX)
+PACKAGE_TEXT = re.compile(r'(?:text/(?:words|[a-z]{2,3}(?:-(?:[A-Z]{2}|[A-Z][a-z]{3}))?)\.json|tutorial/[a-z0-9_-]+\.jpg)\Z')
 CHUNK = 1 << 20
 
 
@@ -923,31 +926,39 @@ def lacking(dest, entry, caps=None):
     return [n for n in wants if caps is not None and not caps.get(n)]
 
 
-def package_name(name):
+def package_name(name, way=1):
     """Whether a mod hosted in the library may bring a file of this name: its manifest, its script and what its catalog
-    page uses, in the one spelling the game opens. runtime/mod_library.c, package_name, is the same."""
+    page uses, in the one spelling the game opens; from way 2 on also WebAssembly modules, its texts and its tutorial's
+    pictures. way: its entry's "install". runtime/mod_library.c, package_name, is the same."""
     if not isinstance(name, str) or len(name) > 96:
         return False
+    if way >= 2 and (PACKAGE_WASM.match(name) or PACKAGE_TEXT.match(name)):
+        return True
     if name in PACKAGE_WHOLE or any(mod_layout.root_name(entry, name) == name for entry in PACKAGE_DOCS):
         return True
     return bool(PACKAGE_PICTURE.match(name) or PACKAGE_COLLECTION.match(name))
 
 
 def package_ok(entry):
-    """Whether the files of a hosted mod are ones it may bring, and make a mod: main.lua for a script mod only (kind
-    "lua"). runtime/mod_library.c, package_ok, is the same."""
-    files = entry.get('files')
+    """Whether the files of a hosted mod are ones it may bring, and make a mod: a script for a script mod only (kind
+    "lua"): main.lua, or a .wasm, which goes with a mod.json alone. One in a mod of kind "romfs" draws or has a page.
+    runtime/mod_library.c, package_ok, is the same."""
+    files, way = entry.get('files'), entry.get('install', 1)
+    way = way if type(way) is int else 1   # an older list isn't asked for it (later)
     if entry.get('path') != 'mods/' + entry['id'] or not isinstance(files, list) or not 0 < len(files) <= PACKAGE_FILES:
         return False
     for f in files:
-        if not (isinstance(f, dict) and package_name(f.get('name')) and type(f.get('size')) is int and f['size'] >= 0
+        if not (isinstance(f, dict) and package_name(f.get('name'), way) and type(f.get('size')) is int and f['size'] >= 0
                 and isinstance(f.get('sha256'), str) and SHA256.match(f['sha256'])):
             return False
     names = {f['name'] for f in files}
     if len(names) != len(files) or sum(f['size'] for f in files) > PACKAGE_MAX:
         return False
+    modules = [f for f in files if PACKAGE_WASM.match(f['name'])]
+    if modules and ('mod.ini' in names or 'mod.json' not in names or any(f['size'] > PACKAGE_WASM_MAX for f in modules)):
+        return False
     if entry['kind'] == 'lua':
-        return 'main.lua' in names and bool(names & {'mod.ini', 'mod.json'})
+        return bool('main.lua' in names or modules) and bool(names & {'mod.ini', 'mod.json'})
     return 'mod.json' in names and not names & {'mod.ini', 'main.lua'}
 
 
