@@ -239,7 +239,7 @@ typedef struct {
     uint8_t mgr[0x120];
     uint8_t skel[0xb0];
     uint8_t cloth[0x100];
-    uint64_t cloth_ptrs[2];
+    uint64_t cloth_ptrs[70];
     float root_mtx[16];
     uint8_t bones[6 * BONE_STRIDE];
 } MockWorld;
@@ -596,7 +596,57 @@ static void check_switched_off(uint32_t flag, uint32_t off, uint32_t on) {
     assert(sim_calls == 6);
 }
 
+// 70 cloths with a switched-off one at place at, the others simulated, and a slow frame that takes three steps.
+static uint8_t many_cloths[70][0x100];
+static int many_sims, many_off;
+
+static void mock_sim_many(Cpu *c) {
+    int i = (int)(((uint8_t *)(uintptr_t)c->x[0] - many_cloths[0]) / (int)sizeof many_cloths[0]);
+    int off = ld32(many_cloths[i], CLOTH_ENABLED) == 0;
+    many_off += off;
+    many_sims += !off;
+    assert(((uint32_t)c->v[0] == f2u(1.0f / 30.0f)) == !off);
+}
+
+static void mock_writeback_many(Cpu *c) {
+    int i = (int)(((uint8_t *)(uintptr_t)c->x[0] - many_cloths[0]) / (int)sizeof many_cloths[0]);
+    int bone = ld32(many_cloths[i], CLOTH_ENABLED) == 0 ? 4 : 1;
+    float m[16];
+    mat_from_axis_angle(m, 0, 0, 1, anim_angle);
+    memcpy(bone_ptr(bone) + BONE_DYN_MTX, m, 64);
+    st64(bone_ptr(bone), BONE_LOCAL_PTR, (uint64_t)(uintptr_t)(bone_ptr(bone) + BONE_DYN_MTX));
+}
+
+static void check_many(int n, int at) {
+    init_world(5);
+    st32(world.mgr, MGR_CLOTH_COUNT, (uint32_t)n);
+    memset(many_cloths, 0, sizeof many_cloths);
+    for (int i = 0; i < n; i++) {
+        world.cloth_ptrs[i] = (uint64_t)(uintptr_t)many_cloths[i];
+        st32(many_cloths[i], CLOTH_ENABLED, i != at);
+    }
+    many_sims = many_off = 0;
+    anim_angle = 0.0f;
+    static const float dts[] = {0.01f, 0.1f, 0.01f};   // no step, three steps, no step
+    for (int f = 0; f < 3; f++) {
+        Cpu c;
+        memset(&c, 0, sizeof c);
+        c.x[0] = (uint64_t)(uintptr_t)world.mgr;
+        c.x[1] = (uint64_t)(uintptr_t)world.root_mtx;
+        c.v[0] = f2u(dts[f]);
+        anim_angle += 0.1f;
+        assert(rt_cloth_step(&c, mock_dba0, mock_sim_many, mock_writeback_many) == 1);
+        float want[16];
+        mat_from_axis_angle(want, 0, 0, 1, anim_angle);
+        assert(memcmp(bone_ptr(4) + BONE_DYN_MTX, want, 64) == 0);
+        assert(many_off == f + 1);
+    }
+    assert(many_sims == 3 * (n - 1));
+}
+
 static void test_switched_off_cloth_follows_animation(void) {
+    for (int at = 0; at < 3; at++) check_many(3, at);
+    check_many(70, 65);
     check_switched_off(CLOTH_ENABLED, 0, 1);
     check_switched_off(CLOTH_BYPASS_FLAG, 1, 0);
 

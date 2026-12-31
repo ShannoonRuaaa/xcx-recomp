@@ -7,7 +7,7 @@ compression writeback jumps, Euler-coupling spin runaway, and stepped-anchor imp
 
 This entry hook runs the solver loop in exact 1/30 s steps on a per-manager accumulator while letting main+0x26dba0 sync
 non-cloth parent bones at full render rate every frame, and interpolates each simulated cloth bone's local 4x4 matrix
-between the previous and current 30 Hz poses.
+between the previous and current 30 Hz poses. A cloth that is off or bypassed by distance runs on every drawn frame.
 """
 
 BUILD = 'ec4ed46bbc4a9ebbe7ce0af7a4a8ebbc09e5724a'
@@ -30,6 +30,8 @@ WORDS = {
     0x26dcd4: 0x394be2a8,  # ldrb w8, [x21, #0x2f8]: cloth bone flag load in main+0x26dba0
     0x26dcd8: 0x360ffac8,  # tbz w8, #1, #0x700026dc30: cloth-bone classification branch in main+0x26dba0
     0x266b28: 0xb9408669,  # ldr w9, [x19, #0x84]: cloth transient bypass/init flag in main+0x2669a0
+    0x266b14: 0xb9408269,  # ldr w9, [x19, #0x80]: cloth enable word in main+0x2669a0
+    0x267bc4: 0x29502668,  # ldp w8, w9, [x19, #0x80]: enable and bypass words in the writeback main+0x267860
     0x266ca8: 0xb9408e68,  # ldr w8, [x19, #0x8c]: cloth hard-reset flag
 }
 
