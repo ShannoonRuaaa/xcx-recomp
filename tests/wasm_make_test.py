@@ -418,22 +418,24 @@ class Game(unittest.TestCase):
                 finally:
                     self.unlink_setup(where)
                 self.assertEqual(got['m'], READY, said)
-        self.new_game('updates', setup=False)       # the newest of the update's, in whatever order the folder lists them
-        self.mod('m', module())
-        at = [self.game / 'update' / f'setup-{v}' for v in ('0.10.0', '0.9.0', '0.2.1')]
-        for a in at:
-            if WIN:
-                self.make_setup(a, self.wasm2c if a == at[0] else Path(self.top.name) / f'other{EXE}')
-            else:
-                a.mkdir(parents=True), self.appimage(a / 'XCX-Setup.AppImage', self.setup_dir)
-        try:
-            got, said = self.run_game('ask:m', 'done:m')
-        finally:
+        for name, versions in (('updates', ('0.10.0', '0.9.0', '0.2.1')), ('candidates', ('0.3.0', '0.3.0-rc10', '0.3.0-rc9')),
+                               ('candidate', ('0.3.0-rc2', '0.3.0-rc1', '0.2.9'))):
+            self.new_game(name, setup=False)   # the newest of the update's, in whatever order the folder lists them
+            self.mod('m', module())
+            at = [self.game / 'update' / f'setup-{v}' for v in versions]
             for a in at:
-                self.unlink_setup(a)
-        self.assertEqual(got['m'], READY, said)
-        if not WIN:
-            self.assertEqual([(a / 'XCX-Setup.AppImage.asked').exists() for a in at], [True, False, False])
+                if WIN:
+                    self.make_setup(a, self.wasm2c if a == at[0] else Path(self.top.name) / f'other{EXE}')
+                else:
+                    a.mkdir(parents=True), self.appimage(a / 'XCX-Setup.AppImage', self.setup_dir)
+            try:
+                got, said = self.run_game('ask:m', 'done:m')
+            finally:
+                for a in at:
+                    self.unlink_setup(a)
+            self.assertEqual(got['m'], READY, said)
+            if not WIN:
+                self.assertEqual([(a / 'XCX-Setup.AppImage.asked').exists() for a in at], [True, False, False])
         for bad in ('', 'setup', '../setup', 7):   # no whole path: as if nothing was written there
             self.new_game(f'bad{bad!r}'.replace('/', '_').replace("'", ''), setup=False)
             (self.game / 'xcx-install.json').write_text(json.dumps({'setup': bad}))

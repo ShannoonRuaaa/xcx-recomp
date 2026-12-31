@@ -14,9 +14,10 @@
 // form of the game's own item details: kind, name, rarity, level, Attack or Defense, and its battle traits with their
 // tier and what each gives. The numerals, the icons and the frame's pieces are loaded once Battle spoils is
 // Streamlined (ui/game_font.cpp, ui/ui_pieces.cpp), the numerals also once a mod that draws a box is on: with neither
-// nothing is read or loaded here. An overlay because,
+// nothing is read or loaded here but the icon sheets, once a button hint needs them (spoils_panel_icons). An overlay because,
 // with the window gone, the game has no screen of its own that lists what a fight gave.
 #include "ui/spoils_panel.h"
+#include "ui/menu.h"
 #include "mod_draw.h"
 #include "feats.h"
 #include "ui/game_font.h"
@@ -31,7 +32,9 @@
 extern "C" {
 #include "ov.h"
 #include "platform/platform.h"
+#include "fs.h"
 #include "spoils_list.h"
+#include "ui_text.h"
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 int rt_battle_spoils_on(void);
 void gfx_fit_rect(int cw, int ch, int dw, int dh, int out[4]);
@@ -97,10 +100,11 @@ void spoils_panel_tiles(void) {
     else ui_pieces_up(g_phys, g_dev, g_queue, g_family, g_format);
 }
 
-// The mod catalog's tutorial window draws the game's buttons: the sheets alone, the first time it asks.
+// The F1 menu's hints and the mod catalog's tutorial window draw the game's buttons: the sheets alone, the first time one
+// asks. Not before the game has mounted its files, or the sheets would stay missing.
 static bool g_sheets;
 bool spoils_panel_icons(void) {
-    if (!g_dev) return false;
+    if (!g_dev || !*romfs_mount_name()) return false;
     if (!g_sheets && !g_icons) game_icons_up(g_phys, g_dev, g_queue, g_family);
     return g_sheets = true;
 }
@@ -137,15 +141,14 @@ static void names_font(ImFontAtlas *fa, float px, const void *latin, int latin_s
     const char *lang = !strncmp(code, "ko", 2) ? "ko" : strncmp(code, "zh", 2) ? "ja" : hans ? "zh-Hans" : "zh-Hant";
     char path[512];
     uint64_t size = 0;
-    uint8_t *data = plat_font_path(lang, path, sizeof path) ? (uint8_t *)plat_file_read(path, &size) : NULL;
-    if (data && size > 100) {   // ImGui rejects font data this small
+    int face;
+    uint8_t *data = menu_font_read(lang, path, sizeof path, &size, &face);
+    if (data) {
         ImFontConfig sc;
+        sc.FontNo = face;
         sc.MergeMode = true;
         sc.FontDataOwnedByAtlas = true;   // freed with the atlas's input data
         fa->AddFontFromMemoryTTF(data, (int)size, px, &sc, ranges.Data);
-    } else {
-        free(data);
-        data = NULL;
     }
     rt_log("battle spoils: %d characters of the game's names asked of %s", n, data ? path : "our font only: no system font");
 }

@@ -19,7 +19,6 @@ click what the step names. Where it says to press **X** on a card, right-click t
    Every mod has a card here.
 
    ![The Mod Catalog: a grid of mod cards with filters and a search box above it.](images/mod-catalog-grid.webp)
-   *Some of these mods are made up, for illustration.*
 
 4. **Find a mod.** Move around the cards, or press **Y** (or click the search box) and type a word. Open a card to read what
    the mod does.

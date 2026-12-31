@@ -116,8 +116,8 @@ static const RtLoaded sdk = {.name = "sdk", .base = 0x7005000000ull};
 const RtLoaded *ldr_module(int i) { return i == 2 ? &sdk : NULL; }
 
 // ---- the answer table: the rows are asked by hand
-static int answer_rows;
-static int (*story_member)(Cpu *c, uint32_t site), (*travel)(Cpu *c, uint32_t site);
+static int answer_rows, cross_found;
+static int (*own_member)(Cpu *c, uint32_t site), (*travel)(Cpu *c, uint32_t site);
 int session_answer_owner(const char *name) { return !strcmp(name, "test") ? 3 : -1; }
 static int answers_held;
 void session_answers_hold(int on) { answers_held = on; }
@@ -125,7 +125,8 @@ int session_answer_row(int owner, uint32_t check, uint32_t site, int answer, int
                        unsigned flags, const char *why) {
     CHECK(owner == 3 && check == SESSION_TEST_CHECK && answer == SESSION_DOWN && !flags && why, "row %#x", site);
     answer_rows++;
-    if (when) *(site == 0xf0c14 ? &travel : &story_member) = when;
+    if (site == 0xc3da4) cross_found = !when;       // asked with nobody's entry in a register: always "no"
+    if (when) *(site == 0xf0c14 ? &travel : &own_member) = when;
     return 1;
 }
 
@@ -690,6 +691,7 @@ static int party_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint6
     }
 }
 
+static int level_call(uint64_t fn, const uint64_t *a, uint64_t *result);
 static int world_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t *result);
 static int lift_call(uint64_t fn, const uint64_t *a, uint64_t *result);
 static int foe_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint64_t *result);
@@ -717,6 +719,7 @@ uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
     if (skell_call(c, fn - MOD_MAIN_BASE, a, x8, &result)) return result;
     if (world_call(c, fn - MOD_MAIN_BASE, a, &result)) return result;
     if (lift_call(fn - MOD_MAIN_BASE, a, &result)) return result;
+    if (level_call(fn - MOD_MAIN_BASE, a, &result)) return result;
     switch (fn - MOD_MAIN_BASE) {
     case 0x89d2bc:          // Active Members' press handler: reads the chosen entry's kind
         party.presses++, party.press_kind = get8(a[0] + 0x60 + 8 * (uint64_t)(int16_t)get16(a[0] + 0x9c));
@@ -848,6 +851,7 @@ static struct {
     int on;                         // the test's calls are answered here
     unsigned objects, battles, made, updates, built, retired, demoted, unregistered, parts_gone;
     uint64_t made_args[8], made_stack[2];
+    unsigned pauses_back;           // main+0xf30e0: the groups given back, each call's added up
     unsigned appends;               // main+0x52050: rows added to an enemy's list of who fights it
     uint64_t append_list[4], append_handle[4], append_kind[4], append_propagate[4];
     uint32_t rows[20];              // the list's rows, as the game keeps them: a handle once, at most 20
@@ -899,6 +903,41 @@ static int foe_spawn(unsigned *network, uint64_t from) {
     return answered ? (at.x[0] == 0 ? 1 : 2) : 0;
 }
 // A placement's spawning update from its caller (or another): 1 when the hook keeps it from running.
+static int spoils_hold(int hold) {
+    Cpu at = {0};
+    at.x[1] = 0x30000, at.x[2] = (uint64_t)hold;
+    return rt_coop_spoils_hold(&at);
+}
+// a battle's end: the window asked for, then its last step; the groups given back at each
+static void battle_end(int asked, unsigned *early, unsigned *late) {
+    Cpu at = {0};
+    foe.pauses_back = 0;
+    if (asked) rt_coop_spoils_asked(&at);
+    *early = foe.pauses_back;
+    at.x[0] = 0x38000, at.x[1] = 0;
+    *late = rt_coop_battle_over(&at) ? 0 : 0x38000;
+}
+// the spoils window's closing clears the list, and the next battle's end asks for the window: the groups in the list then
+enum { LOOT_AT = 0x1f7ac48, LOOT_GROUP = 0x1040, LOOT_COUNT = 0x14508 };
+static void loot_groups(unsigned from, unsigned to) {
+    for (unsigned i = from; i < to; i++) put32(GAME(LOOT_AT + 8 + i * LOOT_GROUP), 100 + i), put32(GAME(LOOT_AT + 8 + i * LOOT_GROUP + 0x103c), 200 + i);
+    put64(GAME(LOOT_AT + LOOT_COUNT), to);
+}
+static void loot_closed(void) {
+    Cpu at = {0};
+    rt_coop_spoils_closing(&at);
+    memset((void *)(uintptr_t)GAME(LOOT_AT), 0, LOOT_COUNT + 8);
+}
+static unsigned loot_due(int asks) {
+    Cpu at = {0};
+    at.x[0] = GAME(FOES_AT + 0x5e400);
+    put32(at.x[0] + 0x18, asks ? 0x00ffffff : 0x01000000);      // its byte 0x1b
+    rt_coop_spoils_due(&at);
+    return (unsigned)get64(GAME(LOOT_AT + LOOT_COUNT));
+}
+static int loot_is(unsigned at, unsigned mark) {
+    return get32(GAME(LOOT_AT + 8 + at * LOOT_GROUP)) == 100 + mark && get32(GAME(LOOT_AT + 8 + at * LOOT_GROUP + 0x103c)) == 200 + mark;
+}
 static int foe_placement(uint64_t from) {
     Cpu at = {0};
     at.x[0] = 0x1234, at.x[30] = GAME(from);
@@ -1014,6 +1053,10 @@ static int foe_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint64_
         if (get8(a[0] + 0xb4) != 5) return 0;
         foe.starts++, foe.start_actor = a[0], foe.start_event = get32(a[1]), foe.start_movement = get16(a[1] + 4);
         foe.start_parameter = get64(a[1] + 8);
+        return 1;
+    case 0xf30e0:           // a pause of groups of characters, or its end
+        CHECK(!(a[1] & 1), "a pause begun");
+        foe.pauses_back += (unsigned)a[0];
         return 1;
     case 0x52050:           // an enemy's AI adds a row to its list of who fights it
         if (foe.appends < 4) {
@@ -1279,17 +1322,21 @@ static void no_room(void) {
     memset(&cpu, 0, sizeof cpu);
 }
 
-static void story_members(void) {
+static void own_party(void) {
     uint64_t records = GAME(NOTES + 0x400);
     put64(GAME(0x1f90530), records);
-    static const uint8_t mode[4] = {1, 2, 0x20, 0x0a};      // this player, a story member, another game's player, a hire
-    for (unsigned i = 0; i < 4; i++) put8(records + 0x28 + 0xb0 * i + 0x12, mode[i]);
-    static const int yes[6] = {0, 1, 0, 1, 0, 0};
-    for (unsigned i = 0; i < 6; i++) {
+    // Cross in front, a story member, another game's player, a hire; then a story member in front (bits 0 and 1), Cross
+    // behind, a player in another game's own words (bits 0 and 5), and an empty entry
+    static const uint8_t modes[2][4] = {{1, 2, 0x20, 0x0a}, {3, 2, 0x21, 0}};
+    static const int yes[2][6] = {{1, 1, 0, 1, 0, 0}, {1, 1, 0, 0, 0, 0}};
+    for (unsigned n = 0; n < 12; n++) {
+        unsigned party = n / 6, i = n % 6;
+        for (unsigned k = 0; k < 4; k++) put8(records + 0x28 + 0xb0 * k + 0x12, modes[party][k]);
         cpu.x[19] = i, cpu.x[21] = 99;
-        CHECK(story_member(&cpu, 0xc3b70) == yes[i], "party entry %u", i);
+        CHECK(own_member(&cpu, 0xc3b70) == yes[party][i], "party %u, entry %u", party, i);
+        CHECK(own_member(&cpu, 0xc3fd8) == yes[party][i], "party %u, entry %u, the Skell", party, i);
         cpu.x[19] = 99, cpu.x[21] = i;
-        CHECK(story_member(&cpu, 0xc5b20) == yes[i], "party entry %u, the stand-in", i);
+        CHECK(own_member(&cpu, 0xc5b20) == yes[party][i], "party %u, entry %u, the stand-in", party, i);
     }
     memset(&cpu, 0, sizeof cpu);
 }
@@ -2184,6 +2231,14 @@ static void interrupted(void) {
     CHECK(!held && log_has("has ended after"), "the title: %s", logged);
 }
 
+// The station a record about the character in that entry goes to, when the game's own table says `table`.
+static uint64_t record_goes(unsigned entry, uint64_t table) {
+    Cpu c = {0};
+    c.x[0] = table, c.x[1] = entry;
+    rt_coop_record_station(&c);
+    return c.x[0];
+}
+
 // ---- the owner's companions on another game
 static void joined_room(unsigned self, unsigned others) {      // this game joins the host's room as `self`
     coop_game_room(1, self);
@@ -2223,6 +2278,8 @@ static void companions(void) {
           party.built, logged);
     CHECK(held == 0xe && coop_players_shown() == 2, "held %#x, shown %#x", held, coop_players_shown());
     CHECK(log_has("the companion of station 1's entry 2 stands in party entry 2"), "%s", logged);
+    CHECK(record_goes(1, ~0ull) == 1 && record_goes(2, 3) == 1 && record_goes(0, 2) == 2,
+          "a hit on the host's companion does not go to the host");
     // a companion's object names a story member here: it is the companion's, not another player's
     CHECK(get8(c1 + 0x1d8) == 1 && get8(p1 + 0x1d8) == 3, "the entries the objects were told");
     // a behaviour's movement input is left out for a companion's copy, not for the other player or a Skell
@@ -3273,6 +3330,13 @@ static void enemies(void) {
     put32(GAME(PARTY_AT + 0xc), 0), fight.x[30] = GAME(0x4cd10);
     CHECK(rt_coop_enemy_engage(&fight) && foe.appends == 1, "a row for no player of the owner's");
     put32(GAME(PARTY_AT + 0xc), entry0), put32(GAME(PARTY_AT + 0x10), skell0);
+    loot_groups(0, 0), spoils_hold(1), loot_groups(0, 2), loot_closed(), spoils_hold(0);     // dropped by the end
+    CHECK(spoils_hold(1) && spoils_hold(0) && spoils_hold(1), "the owner's spoils window pauses the enemies");   // closed after the end
+    {
+        Cpu asked = {0};
+        foe.pauses_back = 0, rt_coop_spoils_asked(&asked);   // its last step never comes: the title
+        CHECK(foe.pauses_back == 0x38000, "the owner's battle end gave back %x", foe.pauses_back);
+    }
     // the end: each enemy keeps its body and loses its object (the players' end takes its own player's part)
     unsigned parts = foe.parts_gone;
     coop_game_room(0, 0);
@@ -3284,9 +3348,22 @@ static void enemies(void) {
     fight.x[30] = GAME(0x4cd10), foe.appends = 0;
     CHECK(!rt_coop_enemy_engage(&fight) && !foe.appends, "a fight's row taken after the end");
 
+    unsigned early, late;
+    battle_end(1, &early, &late);
+    CHECK(!early && late == 0x38000, "a battle's end without a session: %x, then %x", early, late);
+    for (int i = 0; i < 2; i++) {   // a battle that a return to the title ended after it asked, in a session: no last step
+        battle_end(1, &early, &late);
+        CHECK(!early && late == 0x38000, "a battle after one without a last step: %x, then %x", early, late);
+    }
+    // the spoils window opened before that end closes after it, without the call that would undo a pause never made
+    CHECK(spoils_hold(0) && !spoils_hold(1) && !spoils_hold(0), "the window's pause after the end");
+
     // a joining game: its own enemies give way, its placements make none, the owner's are built from their objects
     party_reset(0);
     foes_reset();
+    loot_groups(0, 1), spoils_hold(1), loot_groups(1, 3), loot_closed();
+    CHECK(!loot_due(1), "spoils kept without a session, or past the end of one");
+    CHECK(!spoils_hold(1), "a window without a session does not pause");   // closed in the session below
     uint64_t own = foe_body(4025, 40, 700, 0, 0);
     foe_spawned(own, 7, 4, 100);
     joined_room(2, 1);
@@ -3294,6 +3371,38 @@ static void enemies(void) {
     steps(1);
     fight.x[30] = GAME(0x4cd10), foe.appends = 0;
     CHECK(!rt_coop_enemy_engage(&fight) && !foe.appends, "a joined game's fight took a row of ours");
+    CHECK(!spoils_hold(0), "a pause from before the session was not undone");
+    battle_end(0, &early, &late);
+    CHECK(!early && late == 0x38000, "a battle's end that asked before the session: %x, then %x", early, late);
+    for (int i = 0; i < 2; i++) {
+        battle_end(1, &early, &late);
+        CHECK(early == 0x38000 && !late, "a battle's end in a session: %x, then %x", early, late);
+    }
+    {
+        Cpu at = {0};
+        rt_coop_spoils_asked(&at);      // and no last step: the title
+        battle_end(1, &early, &late);
+        CHECK(early == 0x38000 && !late, "a session's battle after one without a last step: %x, then %x", early, late);
+    }
+    CHECK(spoils_hold(1) && spoils_hold(0) && !spoils_hold(0), "a joined game's spoils window pauses the enemies");
+    // three groups came while the window with two was open: not in the list until a battle's end asks, after its own then
+    loot_groups(0, 2), spoils_hold(1), loot_groups(2, 5), loot_closed(), spoils_hold(0);
+    CHECK(!get64(GAME(LOOT_AT + LOOT_COUNT)), "spoils in the list without a window");
+    loot_groups(0, 1);
+    CHECK(loot_due(0) == 1, "spoils given to an end that asks for no window");
+    CHECK(loot_due(1) == 4 && loot_is(0, 0) && loot_is(1, 2) && loot_is(2, 3) && loot_is(3, 4), "the kept spoils after the new ones");
+    CHECK(loot_due(1) == 4, "the kept spoils given twice");
+    spoils_hold(1), loot_closed(), spoils_hold(0);
+    CHECK(!loot_due(1), "spoils the window showed came back");
+    // more than the list has room for: the rest waits for the window after
+    loot_groups(0, 0), spoils_hold(1), loot_groups(0, 5), loot_closed(), spoils_hold(0), loot_groups(0, 18);
+    CHECK(loot_due(1) == 20 && loot_is(17, 17) && loot_is(18, 0) && loot_is(19, 1), "a list made full");
+    spoils_hold(1), loot_closed(), spoils_hold(0);
+    CHECK(loot_due(1) == 3 && loot_is(0, 2) && loot_is(2, 4), "the rest of the kept spoils");
+    // two windows in a row with 15 each: 20 are kept
+    for (int i = 0; i < 2; i++) loot_groups(0, 0), spoils_hold(1), loot_groups(0, 15), loot_closed(), spoils_hold(0);
+    CHECK(loot_due(1) == 20 && loot_is(14, 14) && loot_is(15, 0), "more spoils kept than the game's list has");
+    loot_groups(0, 0);
     // a copy dies in the death handler: told defeated when this game was in its battle, as an enemy of its own is
     {
         uint64_t dying = GAME(FOES_AT + 0x5d000), combat = GAME(FOES_AT + 0x5d800), at = GAME(FOES_AT + 0x5dc00);
@@ -3596,17 +3705,19 @@ static unsigned boss_told(CoopBossRequest *first) {
     }
     return n;
 }
+static uint16_t boss_story;     // the story number the joined game's requests carry
+static void story_put(uint16_t number) { put16(GAME(SAVE_AT) + 0x7867a, number); }
 static void boss_ask(unsigned station, uint32_t sequence, uint16_t serial, unsigned row, uint16_t data) {
     uint8_t m[HEADER + COOP_BOSS_REQUESTS * COOP_BOSS_BYTES] = {DOMAIN_WORLD, TYPE_BOSSES};
     memcpy(m + 4, &sequence, 4);
-    CoopBossRequest r = {serial, 5, (uint16_t)row, data, {10, 0, 10}};
+    CoopBossRequest r = {serial, 5, (uint16_t)row, data, {10, 0, 10}, boss_story};
     coop_boss_encode(&r, m + HEADER);
     coop_game_message(&members[station], COOP_WIRE_STATE, m, sizeof m);
 }
 
 static void bosses(void) {
     // the wire and the rules
-    CoopBossRequest r = {7, 5, 602, 4076, {1, 2, 3}}, back;
+    CoopBossRequest r = {7, 5, 602, 4076, {1, 2, 3}, 0x1234}, back;
     uint8_t bytes[COOP_BOSS_BYTES];
     coop_boss_encode(&r, bytes);
     CHECK(coop_boss_decode(bytes, &back) && !memcmp(&r, &back, sizeof r), "a request read back");
@@ -3634,12 +3745,14 @@ static void bosses(void) {
     uint64_t quest = boss_make(2, 1, 0, 12, 4076, 10, 10), cond = boss_make(3, 0, 4, 13, 734, 400, 400);
     joined_room(2, 1);
     put8(GAME(CTRL + 0x10e8), 0);
+    story_put(6);
     steps(1);
     CHECK(boss_update(plain) && boss_update(big), "a spawner of this game's ran while the owner's enemies are shown");
     CHECK(boss_update(quest) && boss_update(cond), "a boss's spawner ran without the owner's boss");
     steps(2);
     CoopBossRequest told;
-    CHECK(boss_told(&told) == 2 && told.bank == 5 && told.row == 12 && told.data == 4076 && told.place[0] == 10,
+    CHECK(boss_told(&told) == 2 && told.bank == 5 && told.row == 12 && told.data == 4076 && told.place[0] == 10 &&
+          told.story == 6,
           "the owner was not asked for the bosses: %u", boss_told(NULL));
     CHECK(log_has("a boss of this game's (4076, bank 5 row 12) waits for the owner's") &&
           log_has("a boss of this game's (734, bank 5 row 13)"), "the waits were not told");
@@ -3673,7 +3786,7 @@ static void bosses(void) {
           "the spawn was not answered with the owner's boss");
     CHECK(boss_spawn(4076, 12, 8) == -1, "a spawn no boss's spawner let run was answered");
     steps(12);
-    CHECK(boss_told(&told) == 1 && told.data == 734, "the boss held is still asked for: %u", boss_told(NULL));
+    CHECK(boss_told(&told) == 1 && told.data == 734 && !told.story, "the boss held is still asked for: %u", boss_told(NULL));
     // another spawner of the same enemy: the copy is held, so it waits
     uint64_t again = boss_make(5, 1, 0, 12, 4076, 10, 10);
     CHECK(boss_update(again), "a second spawner took a boss that is held");
@@ -3926,6 +4039,80 @@ static void bosses(void) {
     CHECK(boss.requests == 3, "a living boss asked for");
     put32(distant + 0x214, 0), boss_ask(2, 12, 7, 40, 4078), steps(1);
     CHECK(boss.requests == 4, "a boss that was there and went was not asked for: %u", boss.requests);
+    // the owner's story is past a boss: its condition passes, and nothing asks for it any more. After ten looks that
+    // found it so in a row the spawner is asked; a boss that stood there in between, or another request, starts over
+    enum { OF_FLAGS = 0x2a8 };
+    uint32_t q = 13;
+    uint16_t bits;
+    boss_rows(40, 0, 0), put16(distant + OF_FLAGS, 1), boss.own = 1, story_put(8), boss_story = 6;
+    for (unsigned k = 0; k < 9; k++) boss_ask(2, q++, 8, 40, 4078), steps(1);
+    CHECK(boss.requests == 4, "the owner's own game got no time: %u", boss.requests);
+    put32(distant + 0x214, 1), boss_ask(2, q++, 8, 40, 4078), steps(1);
+    put32(distant + 0x214, 0);
+    for (unsigned k = 0; k < 9; k++) boss_ask(2, q++, 8, 40, 4078), steps(1);
+    CHECK(boss.requests == 4, "a boss that stood there did not start the wait over: %u", boss.requests);
+    for (unsigned k = 0; k < 9; k++) boss_ask(2, q++, 9, 40, 4078), steps(1);
+    CHECK(boss.requests == 4, "another request went on with the old one's wait: %u", boss.requests);
+    boss_ask(2, q++, 9, 40, 4078), steps(1);
+    CHECK(boss.requests == 5 && boss.request_args[0] == distant,
+          "a boss the owner's story is past was not asked for: %u", boss.requests);
+    boss_ask(2, q++, 9, 40, 4078), steps(1);
+    CHECK(boss.requests == 5, "it was asked for twice");
+    // while it stands its spawner is as the game has it; once it is beaten the bits are as they were before
+    put16(distant + OF_FLAGS, 0x109), put32(distant + 0x214, 1), steps(2);
+    memcpy(&bits, (void *)(uintptr_t)(distant + OF_FLAGS), 2);
+    CHECK(bits == 0x109, "the bits of a boss that stands were changed: %#x", bits);
+    put16(distant + OF_FLAGS, 0x128), put32(distant + 0x214, 0), steps(1);
+    memcpy(&bits, (void *)(uintptr_t)(distant + OF_FLAGS), 2);
+    CHECK(bits == 0x101, "the owner's spawner kept a trace of the other game's boss: %#x", bits);
+    // one the owner has beaten itself is beaten again afterwards, also when the game that asked left before its end
+    put16(distant + OF_FLAGS, 0x28);
+    for (unsigned k = 0; k < 10; k++) boss_ask(2, q++, 10, 40, 4078), steps(1);
+    CHECK(boss.requests == 6, "a boss the owner has beaten was not asked for: %u", boss.requests);
+    coop_bosses_left(2);
+    put16(distant + OF_FLAGS, 1), put32(distant + 0x214, 1), steps(1);
+    put16(distant + OF_FLAGS, 0x20), put32(distant + 0x214, 0), steps(1);
+    memcpy(&bits, (void *)(uintptr_t)(distant + OF_FLAGS), 2);
+    CHECK(bits == 0x28, "the owner's beaten boss is not marked as before: %#x", bits);
+    // the owner's own quest asks for it while it stands: its end is the owner's too, and nothing is put back
+    Cpu request = {0};
+    request.x[0] = distant;
+    put16(distant + OF_FLAGS, 1);
+    for (unsigned k = 0; k < 10; k++) boss_ask(2, q++, 20, 40, 4078), steps(1);
+    CHECK(boss.requests == 7, "the boss was not asked for: %u", boss.requests);
+    put16(distant + OF_FLAGS, 9), put32(distant + 0x214, 1), steps(1);
+    rt_coop_boss_requested(&request);
+    put16(distant + OF_FLAGS, 0x28), put32(distant + 0x214, 0), steps(1);
+    memcpy(&bits, (void *)(uintptr_t)(distant + OF_FLAGS), 2);
+    CHECK(bits == 0x28, "the owner's quest lost the boss it had asked for: %#x", bits);
+    // it goes without being beaten: it is done with then, and a later one is the owner's
+    put16(distant + OF_FLAGS, 1);
+    for (unsigned k = 0; k < 10; k++) boss_ask(2, q++, 21, 40, 4078), steps(1);
+    CHECK(boss.requests == 8, "the boss was not asked for: %u", boss.requests);
+    put16(distant + OF_FLAGS, 9), put32(distant + 0x214, 1), steps(1);
+    put32(distant + 0x214, 0), steps(1);
+    memcpy(&bits, (void *)(uintptr_t)(distant + OF_FLAGS), 2);
+    CHECK(bits == 1, "a boss that went left its mark: %#x", bits);
+    put16(distant + OF_FLAGS, 0x28), steps(1);
+    memcpy(&bits, (void *)(uintptr_t)(distant + OF_FLAGS), 2);
+    CHECK(bits == 0x28, "the owner's own kill was taken back: %#x", bits);
+    // its bank is unloaded: it is done with, and what is loaded there next is not written to
+    put16(distant + OF_FLAGS, 1);
+    for (unsigned k = 0; k < 10; k++) boss_ask(2, q++, 22, 40, 4078), steps(1);
+    CHECK(boss.requests == 9, "the boss was not asked for: %u", boss.requests);
+    put32(GAME(BOSS_ROWS + 0x10), 6), steps(1), put32(GAME(BOSS_ROWS + 0x10), 5);
+    put16(distant + OF_FLAGS, 0x28), steps(1);
+    memcpy(&bits, (void *)(uintptr_t)(distant + OF_FLAGS), 2);
+    CHECK(bits == 0x28, "a spawner of a bank loaded again was written to: %#x", bits);
+    // never: the owner at the same story step or behind, a boss no script asked for there or here
+    static const struct { uint16_t owner, joined, flags; } never[] = {{8, 8, 1}, {6, 8, 1}, {8, 0, 1}, {8, 6, 0}};
+    for (unsigned n = 0; n < sizeof never / sizeof never[0]; n++) {
+        story_put(never[n].owner), boss_story = never[n].joined, put16(distant + OF_FLAGS, never[n].flags);
+        for (unsigned k = 0; k < 25; k++) boss_ask(2, q++, (uint16_t)(11 + n), 40, 4078), steps(1);
+        CHECK(boss.requests == 9, "case %u: a boss that is the owner's own to place was asked for", n);
+    }
+    story_put(0), boss_story = 0;
+    boss.own = 0;
     // another game's message: none from the owner itself, the end clears what was asked
     coop_game_room(0, 0);
     steps(30);
@@ -3999,13 +4186,13 @@ static void face_says(unsigned station, uint32_t sequence, unsigned mustache, un
 }
 static unsigned faces_told(unsigned station) {
     unsigned n = 0;
-    for (unsigned i = 0; i < sent_count; i++) n += sent[i].station == station && sent[i].bytes[0] == DOMAIN_LOOKS;
+    for (unsigned i = 0; i < sent_count; i++) n += sent[i].station == station && sent[i].bytes[0] == DOMAIN_LOOKS && sent[i].bytes[1] == TYPE_FACIAL;
     return n;
 }
 static int face_told(unsigned station, unsigned mustache, unsigned beard, uint64_t styles) {   // the last one
     for (unsigned i = sent_count; i-- > 0;)
-        if (sent[i].station == station && sent[i].bytes[0] == DOMAIN_LOOKS)
-            return sent[i].kind == COOP_WIRE_STATE && sent[i].size == HEADER + 12 && sent[i].bytes[1] == TYPE_FACIAL &&
+        if (sent[i].station == station && sent[i].bytes[0] == DOMAIN_LOOKS && sent[i].bytes[1] == TYPE_FACIAL)
+            return sent[i].kind == COOP_WIRE_STATE && sent[i].size == HEADER + 12 &&
                    sent[i].bytes[HEADER] == mustache && sent[i].bytes[HEADER + 1] == beard &&
                    !sent[i].bytes[HEADER + 2] && !sent[i].bytes[HEADER + 3] && !memcmp(sent[i].bytes + HEADER + 4, &styles, 8);
     return 0;
@@ -4028,6 +4215,11 @@ static void facial_crowd(void) {
     unsigned entry = 0;
     for (unsigned e = 1; e < 4; e++) if (stands_in(e) == 2) entry = e;
     CHECK(entry, "nobody stands there");
+    // a hit on it goes to its game, whatever the table by player number has; the other entries keep the table's answer
+    CHECK(record_goes(entry, ~0ull) == 2 && record_goes(entry, 4) == 2, "a hit on station 2's player goes to %llu",
+          (unsigned long long)record_goes(entry, ~0ull));
+    for (unsigned e = 0; e < 6; e++)
+        if (e != entry) CHECK(record_goes(e, ~0ull) == ~0ull && record_goes(e, 1) == 1, "entry %u's records were sent on", e);
     unsigned first = face_built(0xa000, (int)entry);
     for (unsigned i = 0; i < 80; i++) {
         face_built(0x10000 + 0x100 * i, 0);
@@ -4060,6 +4252,7 @@ static void facial_first_pick(void) {
     CHECK(!face.asked, "asked before anyone told a style");
     put8(o + 0x1a5d, (uint8_t)(get8(o + 0x1a5d) + 1)), face_steps(1);
     CHECK(!stands_in(entry), "the character is taken out");
+    CHECK(record_goes(entry, ~0ull) == 2, "its game hears of it no more while it is built again");
     put64(coop_actor(old) + 0x1c8, 0), put64(coop_actor(old) + 0x1d0, 0), face_steps(2);
     coop_facial_loop(face.model[before].ctl);   // and once more right before it goes
     go(old), face_steps(4);
@@ -4346,6 +4539,158 @@ static void facial(void) {
     memset(&face, 0, sizeof face);
 }
 
+// ---- levels: a character's fighter part and its numbers object, whose maxima the part has only once it was made again
+enum { LEVEL_VTABLES = 0x583c000, LEVEL_CALLS = 0x5f00000, PART_IN = 0x320, NUMBERS_IN = 0x3a0, NUMBERS_CLASS = 0x800 };
+static struct { int refreshed, foreign; uint64_t last; } lv;
+static uint64_t fighter(unsigned e, uint32_t hp, uint32_t most, uint32_t tp) {   // the character in entry e fights
+    uint64_t a = coop_actor(in_entry(e)), part = a + PART_IN, numbers = a + NUMBERS_IN;
+    for (unsigned slot = 0; slot < 0x200; slot += 8) {
+        put64(GAME(LEVEL_VTABLES) + slot, GAME(LEVEL_CALLS) + slot);
+        put64(GAME(LEVEL_VTABLES) + NUMBERS_CLASS + slot, GAME(LEVEL_CALLS) + NUMBERS_CLASS + slot);
+    }
+    put64(a + 0x200, part), put64(part, GAME(LEVEL_VTABLES)), put64(numbers, GAME(LEVEL_VTABLES) + NUMBERS_CLASS);
+    put32(part + 8, hp), put32(part + 12, most), put32(part + 16, tp), put32(part + 20, 3000);
+    return part;
+}
+static int level_call(uint64_t fn, const uint64_t *a, uint64_t *result) {
+    *result = 0;
+    if (fn == 0x2007b0) return *result = a[1] == 0x26 && get64(a[0]) == GAME(LEVEL_VTABLES), 1;
+    if (fn == 0x1ef060) return *result = a[0] + NUMBERS_IN, 1;
+    if (fn < LEVEL_CALLS || fn >= LEVEL_CALLS + 0x1000) return 0;
+    uint64_t part = a[0], numbers = part - PART_IN + NUMBERS_IN;
+    switch (fn - LEVEL_CALLS) {
+    case NUMBERS_CLASS + 0x110: put32(a[0] + 8, (uint32_t)a[1]); return 1;
+    case 0xc8:              // the part's numbers from its level: 100 HP and 1000 TP a level
+        CHECK(!a[1], "a refresh that gives the HP back");
+        put32(part + 12, 100 * get32(numbers + 8)), put32(part + 20, 1000 * get32(numbers + 8));
+        lv.refreshed++, lv.last = part;
+        return 1;
+    case 0xf0: put32(part + 8, (uint32_t)a[1]); return 1;
+    case 0xf8: *result = get32(part + 8); return 1;
+    case 0x110: *result = get32(part + 12); return 1;
+    case 0x150: put32(part + 16, (uint32_t)a[1]); return 1;
+    case 0x158: *result = get32(part + 16); return 1;
+    case 0x178: *result = get32(part + 20); return 1;
+    default: lv.foreign++; return 1;
+    }
+}
+static void levels_say(unsigned station, uint32_t sequence, unsigned l0, unsigned l1, unsigned l2, unsigned l3, size_t size) {
+    uint8_t m[HEADER + 8] = {DOMAIN_LOOKS, TYPE_LEVELS};
+    memcpy(m + 4, &sequence, 4);
+    m[HEADER] = (uint8_t)l0, m[HEADER + 1] = (uint8_t)l1, m[HEADER + 2] = (uint8_t)l2, m[HEADER + 3] = (uint8_t)l3;
+    coop_game_message(&members[station], COOP_WIRE_STATE, m, HEADER + size);
+}
+static unsigned levels_told(unsigned station, const uint8_t **last) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < sent_count; i++)
+        if (sent[i].station == station && sent[i].bytes[0] == DOMAIN_LOOKS && sent[i].bytes[1] == TYPE_LEVELS) {
+            CHECK(sent[i].kind == COOP_WIRE_STATE && sent[i].size == HEADER + 4, "the message: %u bytes", (unsigned)sent[i].size);
+            *last = sent[i].bytes + HEADER, n++;
+        }
+    return n;
+}
+static int levels_are(const uint8_t *f, unsigned l0, unsigned l1, unsigned l2, unsigned l3) {
+    return f && f[0] == l0 && f[1] == l1 && f[2] == l2 && f[3] == l3;
+}
+static void save_level(unsigned number, unsigned level) { put8(GAME(SAVE_AT) + 0xf8 + 0x7f8 * number + 0x7a, (uint8_t)level); }
+#define FIGHTS(part, hp, most, tp) (get32((part) + 8) == (hp) && get32((part) + 12) == (most) && get32((part) + 16) == (tp))
+
+static void levels_of_the_owner(void) {
+    // told: the player's own character and the companions shown, by their number, not by the entry
+    const uint8_t *f = NULL;
+    party_reset(1u << 1 | 1u << 2);
+    memset(&lv, 0, sizeof lv);
+    players_room(1);
+    uint64_t p2 = arrives(2);
+    for (int i = 0; i < 12; i++) read_player(2), steps(1);
+    CHECK(holder(3) == p2 && !levels_told(2, &f), "told levels of a save that has none");
+    put16(coop_actor(in_entry(1)) + 0x28c, 7), put16(coop_actor(in_entry(2)) + 0x28c, 0x17);
+    save_level(0, 5), save_level(7, 9), save_level(1, 60), save_level(0x17, 50);
+    steps(1);
+    CHECK(levels_told(2, &f) == 1 && levels_are(f, 5, 9, 0, 0), "told %u times", levels_told(2, &f));
+    steps(5);
+    CHECK(levels_told(2, &f) == 1, "told again within a second");
+    steps(6);
+    CHECK(levels_told(2, &f) == 2, "not repeated after a second: %u", levels_told(2, &f));
+    save_level(7, 10), steps(1);
+    CHECK(levels_told(2, &f) == 3 && levels_are(f, 5, 10, 0, 0), "a companion's new level was not told at once");
+    member(3, 1), status(3, BOTH), steps(2);
+    CHECK(levels_told(3, &f) && levels_are(f, 5, 10, 0, 0), "a member that came later was not told");
+
+    // taken: the copy's record, numbers and maximum, the same share of its HP, no TP over the maximum
+    uint64_t data = data_at(3), part = fighter(3, 125, 250, 3000);
+    put8(data + 0x7a, 1);
+    levels_say(2, 10, 2, 0, 0, 0, 4), steps(1);
+    CHECK(get8(data + 0x7a) == 2 && lv.refreshed == 1 && lv.last == part && FIGHTS(part, 100, 200, 2000),
+          "level 2: HP %u of %u, TP %u", get32(part + 8), get32(part + 12), get32(part + 16));
+    CHECK(log_has("station 2's player is level 2 now, was 1 (HP 100 of 200, were 125 of 250)"), "%s", logged);
+    steps(20);
+    CHECK(lv.refreshed == 1, "made again with no new level: %d", lv.refreshed);
+    levels_say(2, 9, 8, 0, 0, 0, 4), steps(1);
+    CHECK(get8(data + 0x7a) == 2, "an older message was taken");
+    levels_say(2, 11, 8, 0, 0, 0, 3), steps(1);
+    CHECK(get8(data + 0x7a) == 2, "a short message was taken");
+    levels_say(2, 12, 100, 0, 0, 0, 4), steps(1);
+    CHECK(get8(data + 0x7a) == 2 && lv.refreshed == 1, "level 100 was taken");
+    levels_say(2, 13, 0, 0, 0, 0, 4), steps(1);
+    CHECK(get8(data + 0x7a) == 2 && lv.refreshed == 1, "level 0 was taken");
+    levels_say(2, 14, 10, 90, 90, 90, 6), steps(1);
+    CHECK(get8(data + 0x7a) == 10 && FIGHTS(part, 500, 1000, 2000), "a longer message: HP %u", get32(part + 8));
+    CHECK(get8(data_at(1) + 0x7a) != 90 && get8(data_at(2) + 0x7a) != 90, "a joiner set the owner's companions");
+    // somebody with little HP left does not fall by it; somebody down stays down
+    put32(part + 8, 1);
+    levels_say(2, 15, 3, 0, 0, 0, 4), steps(1);
+    CHECK(FIGHTS(part, 1, 300, 2000), "the last HP: %u", get32(part + 8));
+    put32(part + 8, 0);
+    levels_say(2, 16, 4, 0, 0, 0, 4), steps(1);
+    CHECK(FIGHTS(part, 0, 400, 2000), "somebody down: HP %u", get32(part + 8));
+    // a character whose fighter part is not there yet gets it once it is
+    put64(coop_actor(in_entry(3)) + 0x200, 0);
+    levels_say(2, 17, 6, 0, 0, 0, 4), steps(3);
+    CHECK(get8(data + 0x7a) == 4, "a record changed without its part");
+    part = fighter(3, 400, 400, 0), steps(1);
+    CHECK(get8(data + 0x7a) == 6 && FIGHTS(part, 600, 600, 0), "the part that came later: HP %u", get32(part + 8));
+    // the next one at a station that somebody left does not get the last one's
+    member(2, 0), steps(15);
+    member(2, 1), status(2, BOTH), steps(5);
+    p2 = arrives(2);
+    for (int i = 0; i < 12; i++) read_player(2), steps(1);
+    unsigned e = 0;
+    while (e < 4 && holder(e) != p2) e++;
+    CHECK(e < 4, "the player is not back: %s", logged);
+    if (e < 4) {
+        int before = lv.refreshed;
+        put8(data_at(e) + 0x7a, 30), fighter(e, 100, 100, 0), steps(3);
+        CHECK(get8(data_at(e) + 0x7a) == 30 && lv.refreshed == before, "the last one's level at that station was kept");
+        levels_say(2, 1, 31, 0, 0, 0, 4), steps(1);
+        CHECK(get8(data_at(e) + 0x7a) == 31, "a new member's first message was taken for an old one");
+    }
+    CHECK(!lv.foreign, "%d calls of the part that nobody asked for", lv.foreign);
+    coop_game_room(0, 0);
+    steps(20);
+}
+
+static void levels_on_a_joined_game(void) {
+    const uint8_t *f = NULL;
+    party_reset(1u << 1 | 1u << 2);
+    memset(&lv, 0, sizeof lv);
+    save_level(0, 12);
+    joined_room(2, 1);
+    uint64_t c1 = companion_arrives(1, 1), c2 = companion_arrives(1, 2), p1 = arrives(1);
+    for (int i = 0; i < 14; i++) read_object(c1), read_object(c2), read_player(1), steps(3);
+    CHECK(holder(1) == c1 && holder(2) == c2 && holder(3) == p1, "shown: %s", logged);
+    CHECK(levels_told(1, &f) && levels_are(f, 12, 0, 0, 0), "a joiner told companions");
+    uint64_t own1 = fighter(1, 100, 100, 0), own2 = fighter(2, 100, 100, 0), player = fighter(3, 100, 100, 0);
+    levels_say(1, 500, 20, 21, 22, 23, 4), steps(1);
+    CHECK(get8(data_at(1) + 0x7a) == 21 && get8(data_at(2) + 0x7a) == 22 && get8(data_at(3) + 0x7a) == 20,
+          "the owner's: %u %u %u", get8(data_at(1) + 0x7a), get8(data_at(2) + 0x7a), get8(data_at(3) + 0x7a));
+    CHECK(FIGHTS(own1, 2100, 2100, 0) && FIGHTS(own2, 2200, 2200, 0) && FIGHTS(player, 2000, 2000, 0), "their HP");
+    CHECK(log_has("station 1's companion 1 is level 21 now"), "%s", logged);
+    CHECK(get8(GAME(SAVE_AT) + 0xf8 + 0x7a) == 12, "the player's own level in the save changed");
+    coop_game_room(0, 0);
+    steps(30);
+}
+
 int main(void) {
 #ifdef _WIN32
     void *at = VirtualAlloc((void *)(uintptr_t)MOD_MAIN_BASE, GUEST_BYTES, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -4359,9 +4704,10 @@ int main(void) {
     }
     game_setup();
     if (!coop_game_register("test")) return 2;
-    CHECK(answer_rows == 16, "%d answer rows", answer_rows);
+    CHECK(answer_rows == 17, "%d answer rows", answer_rows);
+    CHECK(cross_found, "Cross's party entry is not always looked for as offline");
     no_room();
-    story_members();
+    own_party();
     travel_answers();
     host_of_three();
     joining();
@@ -4393,6 +4739,8 @@ int main(void) {
     facial();
     facial_crowd();
     facial_first_pick();
+    levels_of_the_owner();
+    levels_on_a_joined_game();
     printf("coop_game_check: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

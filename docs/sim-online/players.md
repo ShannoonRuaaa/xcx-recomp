@@ -60,6 +60,17 @@ The mustache and beard styles of the facial hair head mod are not in the game's 
 other in a message of their own, `DOMAIN_LOOKS` (domain 3): [character-creator-beards.md](../character-creator-beards.md),
 "A co-op partner".
 
+**Levels.** The game sends a player's data when the object is made and after a change of gear, so a level gained in between
+would stay unknown to the others: the old level, and HP over the old maximum. Giving the object new data would make
+the others build the character again, in the fight that paid the level. So each game tells the levels in a message of its
+own (`DOMAIN_LOOKS`, type 2): four bytes, the player's own level and, from the owner's game, those of the companions in
+party entries 1 to 3 (0: none). It goes out when one changes, when a member arrives and once a second, and is not
+answered; a build that does not know the type drops it. The game that shows the character puts the level in the party
+record, gives it to the numbers object (main+0x1ef060) and has the fighter part's numbers made again, as the game's own
+walk over the party does (main+0x1791b0). HP keep their share of the maximum until the player's own next arrive: the
+level-up (main+0x6b050, then its event 0x73) fills them on the player's own game. The save is not touched
+(`level_follow` in `runtime/coop_players.c`).
+
 The entries in use are held through `party_slot_hold` ([coop.md](coop.md)).
 
 ## The owner's companions
@@ -331,8 +342,8 @@ member's record is put back without its character. The game shows the member whe
 
 ## Not in this piece
 
-The rest of a fight (the enemy's list of who fights it, quests) comes with later pieces; travelling with the owner, its
-fast travels and its game over are in [world.md](world.md). A Skell that is
+The rest of a fight (the enemy's list of who fights it, quests) is in [enemies.md](enemies.md); traveling with the
+owner, its fast travels and its game over are in [world.md](world.md). A Skell that is
 destroyed and comes back after a repair is covered by the stand-in tests only. A player's
 weapon files that the receiving game has never loaded are not loaded ahead: the game does that when it loads a mission.
 

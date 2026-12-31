@@ -712,6 +712,71 @@ void rt_coop_enemy_defeated(Cpu *c) {
     if (lines++ < 32) rt_log("coop: a copy of the owner's enemy (%u) was defeated in this game's battle", data);
 }
 
+// ---- the Battle Spoils window
+// The game counts pauses of groups of characters. The battle manager's end pauses three of them (main+0xf30e0(0x38000, 1),
+// step 2) and gives them back in its last step (main+0x698a8), which waits until the Battle Spoils window is closed. The
+// window pauses two of the three (0x30000) once more while it is open (main+0x41e638 at main+0x79c8b4, undone at
+// main+0x79f26c). The owner's game runs the enemies of all, so they stood still for every joiner, unhurt by any hit, until
+// the owner had taken its spoils. In a session the battle's end gives all three back as soon as it has asked for the window
+// (two are not enough: the third, 0x8000, is the one the enemies' fighting asks about), and the window leaves its pause out;
+// on a joined game too, which may become the owner with its window open. What was given back or left out is not undone
+// again, also when the session ends meanwhile. The flag is set anew at each battle's end: a return to the title ends one
+// without its last step (and clears the game's counts).
+//
+// So enemies die while the window is open, and the player may be owed their spoils. The window shows the list as it was
+// when it opened, and its closing clears the whole list (main+0x83ea0 from main+0x79f238). What came later is kept here
+// until a battle's end is about to ask for the window again (main+0x40a58c, which asks when the list has any): the game
+// refuses some things while the list has spoils and no window shows them, and a fast travel clears it.
+static int given_back, pause_left_out;
+enum { SPOILS = 0x1f7ac48, SPOILS_FIRST = 8, SPOILS_GROUP = 0x1040, SPOILS_GROUPS = 20, SPOILS_COUNT = 0x14508 };   // plain data
+static uint32_t spoils_shown, spoils_kept_n;                    // groups: in the list at the window's opening, kept here
+static uint8_t spoils_kept[SPOILS_GROUPS * SPOILS_GROUP];
+
+void rt_coop_spoils_asked(Cpu *c) {
+    given_back = here();
+    if (given_back) coop_call(c, COOP_MAIN(0xf30e0), 0x38000, 0, 0, 0, 0);
+}
+
+int rt_coop_battle_over(Cpu *c) {
+    (void)c;
+    const int done = given_back;
+    given_back = 0;
+    return done;
+}
+
+int rt_coop_spoils_hold(Cpu *c) {
+    if (c->x[2] & 1) {
+        spoils_shown = coop_u32(COOP_MAIN(SPOILS), SPOILS_COUNT);
+        return pause_left_out = here();
+    }
+    const int skip = pause_left_out;
+    pause_left_out = 0;
+    return skip;
+}
+
+void rt_coop_spoils_closing(Cpu *c) {
+    (void)c;
+    const uint32_t groups = coop_u32(COOP_MAIN(SPOILS), SPOILS_COUNT), before = spoils_kept_n;
+    if (!pause_left_out || !here() || groups > SPOILS_GROUPS) return;
+    for (uint32_t i = spoils_shown; i < groups && spoils_kept_n < SPOILS_GROUPS; i++)
+        memcpy(spoils_kept + spoils_kept_n++ * SPOILS_GROUP,
+               (void *)(uintptr_t)(COOP_MAIN(SPOILS) + SPOILS_FIRST + i * SPOILS_GROUP), SPOILS_GROUP);
+    if (spoils_kept_n > before)
+        rt_log("coop: %u enemies' spoils came while the Battle Spoils window was open: kept for the next one", spoils_kept_n - before);
+}
+
+void rt_coop_spoils_due(Cpu *c) {
+    const uint64_t have = coop_u64(COOP_MAIN(SPOILS), SPOILS_COUNT);
+    if (!spoils_kept_n || have >= SPOILS_GROUPS || (coop_u32(c->x[0], 0x18) >> 24)) return;   // its byte 0x1b: asks for none
+    const uint32_t room = SPOILS_GROUPS - (uint32_t)have, n = spoils_kept_n < room ? spoils_kept_n : room;
+    const uint64_t count = have + n;
+    memcpy((void *)(uintptr_t)(COOP_MAIN(SPOILS) + SPOILS_FIRST + have * SPOILS_GROUP), spoils_kept, n * SPOILS_GROUP);
+    memcpy((void *)(uintptr_t)(COOP_MAIN(SPOILS) + SPOILS_COUNT), &count, sizeof count);
+    spoils_kept_n -= n;
+    memmove(spoils_kept, spoils_kept + n * SPOILS_GROUP, spoils_kept_n * SPOILS_GROUP);
+    rt_log("coop: %u enemies' spoils kept from the last Battle Spoils window go into the next", n);
+}
+
 void coop_enemies_update(Cpu *c, uint64_t actor) {
     if (here() && !owner()) player_watch(actor);
     if (!here() || !actor) return;
@@ -727,6 +792,7 @@ void coop_enemies_update(Cpu *c, uint64_t actor) {
 
 // ---- the end
 int coop_enemies_end(Cpu *c, int attached) {
+    spoils_kept_n = 0;      // another save may be loaded next
     if (!atomic_load_explicit(&on, memory_order_acquire)) return 1;
     unsigned n = 0;
     if (owner()) {

@@ -11,26 +11,28 @@ script runs, which starts with the game.
 
 ## A page in mod.json
 
+The traveling cook in this page's examples, who visits New LA, is made up.
+
 ```json
 {
-  "id": "classic-ending",
+  "id": "traveling-cook",
   "settings": {
-    "version": 2, "id": "options", "title": "Classic ending",
-    "description": "How the story ends after chapter 12.",
+    "version": 2, "id": "options", "title": "Traveling cook",
+    "description": "When a cook comes to New LA.",
     "sections": [
-      {"id": "story", "title": "Story", "fields": [
-        {"id": "al", "type": "enum", "default": "meets", "label": "Al",
-         "description": "Whether Al joins the story.",
+      {"id": "visits", "title": "Visits", "fields": [
+        {"id": "cook", "type": "enum", "default": "evenings", "label": "The cook",
+         "description": "When the cook is in the city.",
          "options": [
-           {"id": "meets", "label": "Meets you after chapter 12", "description": "As on the Wii U."},
-           {"id": "absent", "label": "Not in the game"}]},
-        {"id": "scene", "type": "bool", "default": true, "label": "Wii U ending scene",
-         "shown_when": "al=meets", "applies": "next-start"}
+           {"id": "evenings", "label": "Comes in the evening", "description": "From dusk to midnight."},
+           {"id": "never", "label": "Never comes"}]},
+        {"id": "stall", "type": "bool", "default": true, "label": "Market stall",
+         "shown_when": "cook=evenings", "applies": "next-start"}
       ]}
     ],
     "text": {
-      "fr": {"title": "Fin classique", "al": "Al", "al.desc": "Si Al rejoint l'histoire."},
-      "zh-Hans": {"al": "阿尔"}
+      "fr": {"title": "Cuisinier ambulant", "cook": "Le cuisinier", "cook.desc": "Quand le cuisinier est en ville."},
+      "de": {"cook": "Der Koch"}
     }
   }
 }
@@ -88,7 +90,7 @@ A text missing in the menu's language shows in English. Translated labels may be
 A version 2 page with a key this build doesn't know is refused whole, with the key and where it is ("sections[0].
 fields[1]: unknown key "colour""), so that an older build never shows a page whose meaning it would get wrong. Keys
 starting with `x-` are free for the author's own notes, anywhere on the page. A refused page shows its reason in red
-in the Mods tab and in the log; the mod itself still loads, and `@setting:` options of it are not given.
+on the mod's **Settings** tab and in the log; the mod itself still loads, and `@setting:` options of it are not given.
 [`--check-mod`](mods/06-test-your-mod.md#check-the-files) finds such a key, with its line, without starting the game.
 
 Version 1 pages (the Lua format since the first Lua mods) stay accepted, in `mod.json` too: they have no descriptions,
@@ -177,18 +179,18 @@ player's choice at its next check, without a restart.
 
 ```json
 "requires": ["setting-flags"],
-"flags": [{ "name": "al-meets", "type": 1, "answer": "@setting:al=meets" }],
-"settings": { "version": 2, "id": "options", "title": "Classic ending", "fields": [
-  { "id": "al", "type": "enum", "default": "meets", "label": "Al",
-    "options": [{ "id": "meets", "label": "Meets you after chapter 12" }, { "id": "absent", "label": "Not in the game" }] } ] }
+"flags": [{ "name": "cook-evenings", "type": 1, "answer": "@setting:cook=evenings" }],
+"settings": { "version": 2, "id": "options", "title": "Traveling cook", "fields": [
+  { "id": "cook", "type": "enum", "default": "evenings", "label": "The cook",
+    "options": [{ "id": "evenings", "label": "Comes in the evening" }, { "id": "never", "label": "Never comes" }] } ] }
 ```
 
-In a table, write the same text in the flag's cell: `"@setting:al=meets"` is the number of the flag declared with that
-answer, the same as `"@flag:al-meets"` (`docs/mod-ids.md`, "Names in place of numbers"):
+In a table, write the same text in the flag's cell: `"@setting:cook=evenings"` is the number of the flag declared with that
+answer, the same as `"@flag:cook-evenings"` (`docs/mod-ids.md`, "Names in place of numbers"):
 
 ```json
 { "patch": true, "rows": [
-  { "$name": "flag/al-offer", "<AA0F6D4E>": 1, "<9A0D5941>": "@setting:al=meets", "<F3FAE174>": 1 } ] }
+  { "$name": "flag/cook-offer", "<AA0F6D4E>": 1, "<9A0D5941>": "@setting:cook=evenings", "<F3FAE174>": 1 } ] }
 ```
 
 - The flag must be declared: a cell `"@setting:..."` that no flag of the mod's `mod.json` answers is the field's value
@@ -241,7 +243,7 @@ name a field of the mod's own page, as an option does:
 - A cell the merge can't use (no such field, a live one, a value that doesn't fit) is left out as any change that
   doesn't fit, with the reason in the merge's report; an all-or-nothing mod is then refused.
 - The value is part of what the merge is made from: a start with another value makes the table again. A merge
-  made ahead in the Mods tab uses the values this run started with, so after a `next-start` field changes, the next
+  made ahead while the F1 menu is open uses the values this run started with, so after a `next-start` field changes, the next
   start merges that mod's tables again.
 
 ### Variants
@@ -252,7 +254,7 @@ holds:
 ```json
 "variants": [
   {"when": "timer=wiiu", "romfs": "variants/timer-wiiu"},
-  {"when": "scene=true", "romfs": "variants/scene"}
+  {"when": "stall=true", "romfs": "variants/stall"}
 ]
 ```
 
@@ -261,7 +263,7 @@ holds:
 - `romfs`: a folder in the mod's `variants/` folder, `variants/<name>` (up to 3 parts below `variants/`, 99 bytes in
   all): lower case letters, digits, `.`, `_` and `-`, each part starting with a letter or digit and not ending in `.`,
   and no Windows device name (`con`, `aux`, `nul`, `prn`, `com1`, `lpt1` ...). Each part must be a real folder, not a
-  link. XCX Setup and the Mods tab's library install `variants/` beside `romfs/`; with a Setup from before variants,
+  link. XCX Setup and the Mod Catalog install `variants/` beside `romfs/`; with a Setup from before variants,
   copy the folder into the mod's folder by hand.
 - While the setting holds at the start, the variant's files are served in place of `romfs/`'s files of the same path,
   and its other files are added. A JSON table of the variant stands in for `romfs/`'s table of the same name; `romfs/`'s
@@ -276,7 +278,7 @@ A mod with variants or `@setting:` cells should require the capability `setting-
 ["setting-variants"]`): a build from before them would ignore `variants` and serve `romfs/` alone, and leave such
 cells out.
 
-A variant that can't be used leaves the whole mod out, all or nothing or not, with the reason in red under its row,
+A variant that can't be used leaves the whole mod out, all or nothing or not, with the reason in red under its row on the Load order tab, on the mod's page,
 in `mods/mod-status.txt` and in the start notice: `variants` that is not a list of such objects, a `when` naming a
 field the page doesn't have (or a live or integer one, or an option it doesn't have), a page that is refused, or a
 folder the mod doesn't have. A mod that uses the wrong files for a setting would be worse than one that waits for a

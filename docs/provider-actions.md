@@ -1,6 +1,6 @@
 # Provider commands and Mods actions
 
-Your Lua package can add transient action buttons to F1/Esc → Mods, send typed asynchronous commands to its explicitly activated native provider, and show copied status and results. Ordinary source-only Lua mods can use actions and status without native binaries. This experimental bridge has been tested with inert C/C++ services; it does not add networking or gameplay access.
+Your Lua package can add transient action buttons to the **Settings** tab of its page in the Mod Catalog (F1 > **Mods**), send typed asynchronous commands to its explicitly activated native provider, and show copied status and results. Ordinary source-only Lua mods can use actions and status without native binaries. This experimental bridge has been tested with inert C/C++ services; it does not add networking or gameplay access.
 
 ## Register actions
 
@@ -44,7 +44,7 @@ Success returns a request string. Failure returns `nil, reason`: busy means capa
 
 `provider.event` receives a newly copied table. Both kinds contain `handle`, `kind` and `message`. A `result` additionally contains `request` and `result`; a `status` is the latest coalesced text. There are no native-to-Lua callbacks. All Lua calls run on the existing dispatch worker inside protected calls with allocation and instruction limits.
 
-Closing the overlay, changing tabs/mod selection, starting text entry or losing the renderer cancels only unaccepted UI intents. Accepted work continues and can finish while the page is closed. Owner script faults and process shutdown instead revoke outstanding delivery and stop/join the provider before Lua shutdown or state closure. Shutdown cannot submit new work.
+Closing the overlay, changing to another tab of the F1 menu, starting text entry or losing the renderer cancels only unaccepted UI intents. Accepted work continues and can finish while the page is closed. Owner script faults and process shutdown instead revoke outstanding delivery and stop/join the provider before Lua shutdown or state closure. Shutdown cannot submit new work.
 
 ## Native ABI 2.0 reference
 

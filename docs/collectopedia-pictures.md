@@ -24,8 +24,8 @@ ember-melon.png`. Both the Collectopedia's grid and the item info window (the Co
 item box) show it; the row's `UI2` column is not used for a collectible with a picture here, so a mod never needs rows
 of the game's picture table.
 
-Setup's **Add archive...** and the game's F1 Mods tab install the `collectopedia/` folder from beside the archive's
-`romfs/` folder, with `mod.json` ([installer.md](installer.md)). Versions of either that predate this folder leave it
+Setup's **Add archive...** and the Mod Catalog's **Install from a file** install the `collectopedia/` folder
+from beside the archive's `romfs/` folder, with `mod.json` ([installer.md](installer.md)). Versions of either that predate this folder leave it
 out; with them, copy it into `mods/<id>/` by hand.
 
 A collectible without a file shows what the game would show for its row; the log counts them in one line.

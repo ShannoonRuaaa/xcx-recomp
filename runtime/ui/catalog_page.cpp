@@ -146,11 +146,21 @@ void catalog_page_note(const char *text, bool plain) {
     g_say_until = ImGui::GetTime() + kit::read_secs(text, 8.0);
 }
 
+static bool g_a_held;                // catalog_page_hold_a: A, Enter and Space do nothing yet
+static double g_a_up_since;          // all of them up since then, -1: one is down
+void catalog_page_hold_a(void) { g_a_held = true, g_a_up_since = -1; }
+static void a_hold_tick(void) {
+    if (!g_a_held) return;
+    if (ImGui::IsKeyDown(ImGuiKey_GamepadFaceDown) || ImGui::IsKeyDown(ImGuiKey_Enter) || ImGui::IsKeyDown(ImGuiKey_Space)) g_a_up_since = -1;
+    else if (g_a_up_since < 0) g_a_up_since = ImGui::GetTime();
+    else if (ImGui::GetTime() - g_a_up_since >= 0.4) g_a_held = false;
+}
+
 void catalog_page_open(int row, const char *key) {
     const CatRow *r = cat_row(row);
     if (!r) return;
     g_row = row;
-    g_opening = true;
+    g_opening = true, g_a_held = false;
     snprintf(g_id, sizeof g_id, "%s", r->id);
     g_say[0] = 0, g_page_until = 0;
     g_opened = g_copied = 0, g_part_url[0] = 0;
@@ -1900,7 +1910,7 @@ void catpage::show_me(const CatRow *r) {
 // The cursor on the tabs or on a piece of the action bar: the page's own (g_at).
 static void cursor_keys(int row, const CatRow *r, const Bar &b, void (*toggle)(int)) {
     const bool left = pressed(ImGuiKey_GamepadDpadLeft, ImGuiKey_LeftArrow, true), right = pressed(ImGuiKey_GamepadDpadRight, ImGuiKey_RightArrow, true);
-    const bool up = pressed(ImGuiKey_GamepadDpadUp, ImGuiKey_UpArrow), down = pressed(ImGuiKey_GamepadDpadDown, ImGuiKey_DownArrow), a = pressed(ImGuiKey_GamepadFaceDown, ImGuiKey_Enter);
+    const bool up = pressed(ImGuiKey_GamepadDpadUp, ImGuiKey_UpArrow), down = pressed(ImGuiKey_GamepadDpadDown, ImGuiKey_DownArrow), a = !g_a_held && pressed(ImGuiKey_GamepadFaceDown, ImGuiKey_Enter);
     int items[5], n = bar_items(r, b, items), at = 0;
     if (g_at == AT_BAR && !n) g_at = AT_TABS;   // what it was on has gone
     if (g_at == AT_TABS) {
@@ -1945,6 +1955,7 @@ static void page_keys(int row, const CatRow *r, void (*toggle)(int)) {
         return;
     }
     if (ImGui::GetIO().WantTextInput) return;
+    a_hold_tick();
     if (g_remove_ask) {   // the remove question: LEFT / RIGHT choose, A takes, B is Cancel
         if (pressed(ImGuiKey_GamepadDpadLeft, ImGuiKey_LeftArrow) || pressed(ImGuiKey_GamepadDpadRight, ImGuiKey_RightArrow)) g_remove_sel ^= 1;
         if (pressed(ImGuiKey_GamepadFaceDown, ImGuiKey_Enter)) {
@@ -1967,7 +1978,7 @@ static void page_keys(int row, const CatRow *r, void (*toggle)(int)) {
     if (stick_pressed() && !video_slot(r, g_shot)) g_full_ask = true;
     // X turns the mod on or off from anywhere on the page, installs one that is not here, or copies the address of one from another
     // site (the window says why when it can't)
-    if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false) || (ImGui::IsKeyPressed(ImGuiKey_Space, false) && !ImGui::GetIO().KeyCtrl)) {
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false) || (!g_a_held && ImGui::IsKeyPressed(ImGuiKey_Space, false) && !ImGui::GetIO().KeyCtrl)) {
         if (on_part()) {
             if (g_part.can) catalog_window_set_part(row, g_part.key, !g_part.on);
         } else if ((r->flags & CAT_F_AVAILABLE) && (r->flags & CAT_F_MANUAL)) {
@@ -2014,7 +2025,7 @@ static void page_keys(int row, const CatRow *r, void (*toggle)(int)) {
     }
     if (GImGui->NavCursorVisible) ImGui::SetNavCursorVisible(false);
     if (g_at != AT_BODY) return cursor_keys(row, r, b, toggle);
-    const bool take = pressed(ImGuiKey_GamepadFaceDown, ImGuiKey_Enter);
+    const bool take = !g_a_held && pressed(ImGuiKey_GamepadFaceDown, ImGuiKey_Enter);
     if (!g_right) {
         if (take && g_stop == STOP_BACK) g_back_hit = true;
         else if (take && g_stop >= 0) {   // the works-with card under the cursor
@@ -2197,17 +2208,17 @@ int catalog_page_hints(kit::Hint *out, int cap) {
         if (g_pad && large) h[n++] = {"R3", "", menu_text(UI_CAT_P_HINT_FULL)};
     };
     if (g_remove_ask) {
-        h[n++] = {"L/R", "Left/Right", menu_text(UI_CAT_P_HINT_CHOOSE)};
+        h[n++] = {"Left/Right", "Left/Right", menu_text(UI_CAT_P_HINT_CHOOSE)};
         h[n++] = {"A", "Enter", menu_text(g_remove_sel ? UI_MODS_REMOVE : UI_CAT_NO)};
     } else if (g_at != AT_BODY && !above_page()) {   // on the tabs, or on the action bar
         int items[5];
         const int many = bar_items(r, b, items);
         if (g_at == AT_TABS) {
-            h[n++] = {"L/R", "Left/Right", menu_text(UI_CAT_P_HINT_TABS)};
+            h[n++] = {"Left/Right", "Left/Right", menu_text(UI_CAT_P_HINT_TABS)};
             a_hint();
             x_hint();
         } else {
-            if (many > 1) h[n++] = {"L/R", "Left/Right", menu_text(UI_CAT_P_HINT_CHOOSE)};
+            if (many > 1) h[n++] = {"Left/Right", "Left/Right", menu_text(UI_CAT_P_HINT_CHOOSE)};
             if (g_bar_at == BAR_ACTION) a_hint();
             else if (many) h[n++] = {"A", "Enter", menu_text(g_bar_at == BAR_PAGE ? UI_CAT_JOB_OPEN_PAGE : g_bar_at == BAR_X ? b.x == X_OPEN ? UI_CAT_JOB_OPEN_PAGE : UI_CAT_GET_COPY : g_bar_at == BAR_REMOVE ? UI_MODS_REMOVE
                                                              : (r->flags & CAT_F_PARTS) ? UI_CAT_PN_HINT_WHOLE : UI_CAT_PAGE_HINT_ON_OFF)};
@@ -2215,7 +2226,7 @@ int catalog_page_hints(kit::Hint *out, int cap) {
         }
         pane_hints();
     } else if (g_right) {   // the right pane's own
-        if (pictures && !g_right_item) h[n++] = {"L/R", "Left/Right", menu_text(UI_CAT_MEDIA_HINT_PICTURES)};
+        if (pictures && !g_right_item) h[n++] = {"Left/Right", "Left/Right", menu_text(UI_CAT_MEDIA_HINT_PICTURES)};
         else if (pictures && g_pad) h[n++] = {"RS", "", menu_text(UI_CAT_MEDIA_HINT_PICTURES)};
         if (g_right_item && g_right_opens) h[n++] = {"A", "Enter", menu_text(UI_CAT_P_HINT_OPEN)};
         else if (!g_right_item && large) h[n++] = {"A", "Enter", menu_text(UI_CAT_P_HINT_FULL)};
@@ -2237,7 +2248,7 @@ int catalog_page_hints(kit::Hint *out, int cap) {
         if (has_tutorial(r) && !(b.remove && g_pad)) h[n++] = {"Y", "H", menu_text(UI_CAT_PAGE_HINT_SHOW_ME)};
         pane_hints();
         if (g_tab != TAB_SETTINGS) h[n++] = {"LS", "PgUp/PgDn", menu_text(UI_CAT_P_HINT_SCROLL)};
-        if (g_tab == TAB_OVERVIEW && catalog_readme_jumps()) h[n++] = {"UP/DOWN", "Up/Down", menu_text(UI_CAT_P_HINT_SECTIONS)};
+        if (g_tab == TAB_OVERVIEW && catalog_readme_jumps()) h[n++] = {"Up/Down", "Up/Down", menu_text(UI_CAT_P_HINT_SECTIONS)};
         static char more_by[160];
         if (author_mods(r->author) > 1) {   // as long as the author's name, and a click on the byline does it too
             snprintf(more_by, sizeof more_by, menu_text(UI_CAT_P_HINT_MORE_BY), r->author);

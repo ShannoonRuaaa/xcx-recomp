@@ -7,7 +7,8 @@ value is repeated until it is answered; the session ends with the room, with a s
 closes it, and gives back what it allocated. The players' part: each other player gets a party entry of its own, highest
 free one first; the member that stood there is away meanwhile, stays in the save's party list, and is back at the end;
 a character is asked for once; an online mission's own records stay here. A partner's mustache and beard go on the
-model of that member's character and on no other. No game files.
+model of that member's character and on no other. A level gained in the session reaches the character that shows its
+player or companion. No game files.
 
     python tests/coop_game_test.py        (needs clang: MSYS2 UCRT64, or XCX_CLANG=<path to clang>; it skips without
                                             one, unless XCX_REQUIRE_CLANG=1, as on CI, makes that a failure)

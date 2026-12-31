@@ -1,5 +1,12 @@
 # Character creator: Mustache and Beard styles
 
+**Facial Hair Styles** is a mod that comes with XCX Recomp, off by default: turn it on in the [Mod Catalog](mod-catalog.md)
+(F1 > **Mods** > **Open the Mod Catalog**). It gives every male face in the character creator 4 mustaches and 8 beards, in any
+combination. It needs game version 2.0.0. The game makes the mod's files from your own game first, which takes about a minute;
+the mod works from the next start.
+
+The rest of this page is for contributors.
+
 What the Mustache and Beard rows of the creator's Hair tab do with the facial hair head mod installed, how the game draws and stores facial hair, and what the hooks cost. The head mod itself is in [facial-hair-mod.md](facial-hair-mod.md); hairstyles and the creator's UI object are in [character-creator.md](character-creator.md). All addresses are offsets in the 2.0.0 `main`.
 
 The hooks (`recomp/avatar_beard.py`, `runtime/avatar_beard.c`, `runtime/avatar_beard_fit.c`, `runtime/coop_facial.c`) are in every build lifted from the 2.0.0 `main`, and change nothing until the facial hair head mod is on ("Turning it on" below); a co-op session keeps its list of models without it too. They cover the creator and, in the field, the player's own avatar on foot and in a Skell's cockpit ("The field") and the other players of a co-op session ("A co-op partner"). Party members, hired avatars and a cutscene's copy of the avatar show the game's own facial hair, with the mod's numbered styles off.
@@ -152,7 +159,7 @@ The head mod's `mod.json` names the feature `creator-facial-hair` ([mod-state.md
 
 - **On** while an enabled mod names the feature and the served head files have the manifest beside them: the rows, the grids, the pictures, the picks and the field.
 - **Off** otherwise: the creator and the field show the game's own facial hair, and the picks file is neither read for the field nor changed; a pick made just before switching off is still written to it. The picks come back with the mod. In the creator, the picks stay if the look is still the one they were made on. Any other look gets its own line's picks; without a line it wears the face's own style where the record has one on. Until the next pick no line is written for it or for its edits, and an edit that leads to a look with a line takes that line's picks. With the cursor on a Mustache or Beard item, this happens once the cursor leaves the grid.
-- **A mod switched while the game runs** counts within half a second of the runtime reading the changed list. A head model that is already loaded keeps its file and the styles it shows until the game sets its facial hair again, as when it builds the model again after a warp; the player's own size, position and tilt go at once and come back with the mod. Switched off in the Mods tab, the game's own heads are read from then on.
+- **A mod switched while the game runs** counts within half a second of the runtime reading the changed list. A head model that is already loaded keeps its file and the styles it shows until the game sets its facial hair again, as when it builds the model again after a warp; the player's own size, position and tilt go at once and come back with the mod. Switched off, the game's own heads are read from then on.
 - **A build without the hooks** (any `main` but the 2.0.0 one) has the capability off, so the whole mod is left out, as any mod whose `requires` the build lacks ([mod-state.md](mod-state.md), "Mods that need a capability"). The numbered components start visible, so without the hooks the mod's heads would show every style at once.
 - With `XCX_MOD_STATE=0` no feature is on: the rows are the game's.
 - A head mod built before `mod.json` was written has no rows: build it again with `tools/beard_mod.py`.

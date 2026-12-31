@@ -1,6 +1,8 @@
 // Text the host shows the player (runtime/ui_text.c): one catalog, keyed by stable ids. The software keyboard reads it
 // in the game's language (ui_text); the menu and the performance overlay read it in the menu language (menu_text).
 #pragma once
+#include <stddef.h>
+#include <stdint.h>
 
 typedef enum {
     // Software keyboard
@@ -68,10 +70,14 @@ typedef enum {
     UI_MENU_WATER_REFL, UI_MENU_WATER_REFL_DESC, UI_MENU_WATER_REFL_INLAND, UI_MENU_WATER_REFL_ALL,   // Effects: Water reflections (Off / Lakes and rivers / All water)
     UI_MENU_SIM_ONLINE_GROUP,  // group heading over the Game tab's simulated online rows
     UI_MENU_SIM_ONLINE, UI_MENU_SIM_ONLINE_DESC,   // the Online mode row
-    UI_MENU_ONLINE_OFF, UI_MENU_ONLINE_SIMULATED, UI_MENU_ONLINE_COOP, UI_MENU_ONLINE_HYBRID, UI_MENU_ONLINE_SOON, UI_MENU_ONLINE_PENDING, UI_MENU_ONLINE_RESTART,
+    UI_MENU_ONLINE_OFF, UI_MENU_ONLINE_SIMULATED, UI_MENU_ONLINE_COOP, UI_MENU_ONLINE_COOP_ALPHA, UI_MENU_ONLINE_HYBRID, UI_MENU_ONLINE_SOON, UI_MENU_ONLINE_ALPHA, UI_MENU_ONLINE_PENDING, UI_MENU_ONLINE_RESTART,
     UI_MENU_SIM_ACTIVITY, UI_MENU_SIM_ACTIVITY_DESC, UI_MENU_SIM_ACTIVITY_QUIET, UI_MENU_SIM_ACTIVITY_STEADY,
     UI_MENU_SIM_ACTIVITY_LIVELY, UI_MENU_SIM_ACTIVITY_OFF, UI_MENU_SIM_COOP_NOTE,
     UI_MENU_COOP_PLAYERS, UI_MENU_COOP_PLAYERS_DESC, UI_MENU_COOP_PLAYERS_NOTE,
+    UI_MENU_COOP_NETWORK, UI_MENU_COOP_NETWORK_DESC, UI_MENU_COOP_PORT, UI_MENU_COOP_PORT_DESC, UI_MENU_COOP_PORT_ANY,
+    UI_MENU_COOP_PORT_PROMPT, UI_MENU_COOP_PORT_BAD, UI_MENU_COOP_ADDRESS, UI_MENU_COOP_ADDRESS_DESC,
+    UI_MENU_COOP_ADDRESS_WHEN, UI_MENU_COOP_ADDRESS_SET, UI_MENU_COOP_ADDRESS_NONE, UI_MENU_COOP_ADDRESS_PROMPT,
+    UI_MENU_COOP_ADDRESS_BAD,
     UI_MENU_GRASS, UI_MENU_GRASS_DESC, UI_MENU_GRASS_ORIGINAL, UI_MENU_GRASS_15, UI_MENU_GRASS_2, UI_MENU_GRASS_3,
     UI_MENU_GRASS_FAR, UI_MENU_GRASS_FAR_DESC, UI_MENU_GRASS_FAR_FULL, UI_MENU_GRASS_FAR_LIGHTER, UI_MENU_GRASS_FAR_ORIGINAL,
     UI_MENU_GRASS_BEND, UI_MENU_GRASS_BEND_DESC,
@@ -407,6 +413,7 @@ typedef enum {
     // fit the row it borrows in that language (runtime/message_text.h; tests/native_ui/message_text_test.c checks it).
     UI_COOP_SQUAD_FULL, UI_COOP_REMOVED, UI_COOP_ENDED, UI_COOP_PLAYERS, UI_COOP_COPIED, UI_COOP_RESTARTING,
     UI_COOP_YOURS,
+    UI_COOP_PORT_BUSY,        // the port of a room cannot be listened on; %u is the port
     UI_COOP_KEPT_OUT, UI_COOP_KEPT_OUT_TOAST,   // the squad screen's answer while a mod that isn't for co-op runs: its window and its toast
     UI_MENU_UI_FIT, UI_MENU_UI_FIT_DESC, UI_MENU_UI_FIT_FULL, UI_MENU_UI_FIT_21_9, UI_MENU_UI_FIT_16_9,
     // In-game updates (runtime/ui/update_ui.cpp). Menu text: the title strip's version plate, the update window, the
@@ -424,7 +431,7 @@ typedef enum {
     UI_UPD_NO_NOTES,
     UI_UPD_IMPORTANT_NOTE,    // "%s fixes an important problem": %s the newest release since yours marked critical
     UI_UPD_HINT_SELECT, UI_UPD_HINT_CLOSE, UI_UPD_HINT_SCROLL,
-    UI_UPD_GROUP, UI_UPD_CHECK, UI_UPD_CHECK_DESC, UI_UPD_DAILY, UI_UPD_LAUNCHER_NOTE,
+    UI_UPD_GROUP, UI_UPD_CHECK, UI_UPD_CHECK_DESC, UI_UPD_DAILY, UI_UPD_LAUNCHER_NOTE, UI_UPD_TESTS, UI_UPD_TESTS_DESC,
     // the update window's download and switch (runtime/update_get.c)
     UI_UPD_GET, UI_UPD_GET_AGAIN,   // the Update button; after a failure
     UI_UPD_DOWNLOADING,       // "Downloading: %.0f of %.0f MB"
@@ -470,12 +477,15 @@ typedef enum {
     UI_CREATOR_MODIFY, UI_CREATOR_SIZE, UI_CREATOR_SIDE, UI_CREATOR_UP, UI_CREATOR_FORWARD, UI_CREATOR_TILT, UI_CREATOR_RESET,
     // What's new (runtime/ui/update_ui.cpp upd_ui_whats_new): menu text, the window and the Game tab's row
     UI_WN_TITLE,              // "What's new in %s": the window's title tab
-    UI_WN_NAME,               // "What's new": the button that opens it, and where F1's B leads after its Try it or Credits
-    UI_WN_TRY,                // a highlight's button and the footer hint: opens F1 on the setting it adds
+    UI_WN_NAME,               // "What's new": the button that opens it, and where F1's B leads after its Try it, Open or Credits
+    UI_WN_TRY,                // a highlight's button and the footer hint: opens F1 on its setting's row, or on split screen's button
+    UI_WN_OPEN,               // the same for one that names a window: opens the Mod Catalog or a mod's page
     UI_WN_THANKS,             // "Thanks to the people who made %s": over the release's contributors
-    UI_WN_ALSO,               // "Also new": over the smaller highlights
-    UI_WN_EVERY,              // "Every change": over the list of all changes by area
-    UI_WN_MOD,                // "Mod:": before the title of a highlight that is a mod
+    UI_WN_FEATURES,           // "New features": the tab with the highlights, their number after it
+    UI_WN_MODS,               // "New mods": the tab with the mods that came with the release, their number after it
+    UI_WN_EVERY,              // "Every change": the tab with all changes by area, or the heading over them when there are no tabs
+    UI_WN_EARLIER,            // "Earlier releases": beside the key that shows their notes
+    UI_WN_SKIPPED,            // "Releases you skipped: %s": their versions
     UI_WN_ROW, UI_WN_ROW_DESC,
     UI_SAVE_NEEDS_MOD,        // a row of the game's Save and Load screens: the mod its save needs (%s); English only, as the row's
                               // typeface has no Chinese characters
@@ -1212,6 +1222,16 @@ const char *ui_text_in(const char *lang, UiTextId id);
 int ui_text_defined(const char *lang, UiTextId id);
 // The catalog language for a Switch language code ("en-GB" -> "en", "zh-CN" -> "zh-Hans", ...).
 const char *ui_text_lang(const char *switch_code);
+
+// Resolve the same system font for language detection, the menu and the spoils panel.
+// The caller owns the bytes. NULL means there is no usable face.
+#ifdef __cplusplus
+extern "C" {
+#endif
+uint8_t *menu_font_read(const char *lang, char *path, size_t cap, uint64_t *size, int *face);
+#ifdef __cplusplus
+}
+#endif
 
 // Menu text follows XCX_MENU_LANG live, or the system UI locale when unset.
 const char *menu_text(UiTextId id);

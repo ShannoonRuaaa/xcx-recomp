@@ -69,6 +69,8 @@ enum {
 enum {
     TYPE_FACIAL = 1,        // the player's mustache and beard (coop_facial.h, COOP_FACIAL_BYTES); how they are now, repeated,
                             // not answered
+    TYPE_LEVELS = 2,        // the levels of the player and of the companions it shows (coop_players.h, COOP_LEVEL_BYTES);
+                            // how they are now, repeated, not answered
 };
 enum {
     STATUS_WORLD = 1,       // this game's player stands in the world
@@ -167,6 +169,9 @@ static struct {
     uint8_t facial[COOP_FACIAL_BYTES];
     uint64_t facial_sent;
     uint32_t facial_had[STATIONS + 1];
+    uint8_t levels[COOP_LEVEL_BYTES];
+    uint64_t levels_sent;
+    uint32_t levels_had[STATIONS + 1];
     // a joined game's bosses: what it told last and when; the owner: the sequence of the last ones taken
     uint8_t bosses[COOP_BOSS_REQUESTS * COOP_BOSS_BYTES];
     unsigned boss_bytes;
@@ -186,14 +191,20 @@ static int registered;
 // in the open world beside the player's own story, so these callers hear no and do what they do offline. The
 // answers last as long as the game's session, which ends a little after the room: a story member that is built in
 // between is built as offline too.
-static int asks_for_follower(Cpu *c, uint32_t site) {
-    // the asked party entry is in a register of the caller; in the entry's character record a story member has bit 1
-    // of its mode set, this game's own player bit 0 and another game's player bit 5
+//
+// The names of a character's and a Skell's models are asked per party entry. In a session the entry of the character
+// this player controls is "myAvatar"; offline that is Cross's entry, whoever leads (main+0xc3d94). With a story member
+// in front the session's names call that member "myAvatar" and leave the member's own name to nobody, so the next
+// player who joins gets the member's group of model files while the member still stands, and the game stops on a
+// weapon with no skeleton. So each entry of this game's own party, the leader's too, keeps its offline name.
+static int asks_for_own(Cpu *c, uint32_t site) {
+    // the asked party entry is in a register of the caller; in the entry's character record the character this player
+    // controls has bit 0 of its mode set, a story member bit 1 and another game's player bit 5
     unsigned slot = (unsigned)c->x[site == 0xc5b20 ? 21 : 19];
     uint64_t records = 0;
     uint8_t mode = 0;
-    return slot >= 1 && slot <= 3 && coop_read(COOP_MAIN(0x1f90530), &records, sizeof records) &&
-           coop_read(records + 0x28 + 0xb0ull * slot + 0x12, &mode, 1) && (mode & 0x23) == 2;
+    return slot <= 3 && coop_read(COOP_MAIN(0x1f90530), &records, sizeof records) &&
+           coop_read(records + 0x28 + 0xb0ull * slot + 0x12, &mode, 1) && (mode & 3) && !(mode & 0x20);
 }
 // One of the game's "not now" conditions for a fast travel is a session, which a fast travel would leave. Two of the
 // askers decide about the player's own map: the map itself and the state it reads each frame. The asker's own caller is
@@ -210,9 +221,10 @@ static void answers(const char *owner_name) {
         {0x6b5a8, NULL, "a defeated enemy gives class points"},
         {0xfec64, NULL, "an enemy has its base experience"},
         {0xcff80, NULL, "the player's own quests go on"},
-        {0xc3b70, asks_for_follower, "a story member keeps its character model"},
-        {0xc3fd8, asks_for_follower, "a story member keeps its Skell's model"},
-        {0xc5b20, asks_for_follower, "a story member has its stand-in for scenes"},
+        {0xc3b70, asks_for_own, "a member of this party keeps its character model"},
+        {0xc3fd8, asks_for_own, "a member of this party keeps its Skell's model"},
+        {0xc5b20, asks_for_own, "a member of this party has its stand-in for scenes"},
+        {0xc3da4, NULL, "Cross's party entry is found whoever leads"},
         {0xf0c14, asks_for_travel, "the player can fast travel"},
         // a mission's host runs these for everybody; here each game has its own world so far
         {0xe5358, NULL, "a field action's gauge fills"},
@@ -446,6 +458,8 @@ static void begin(Cpu *c, uint64_t controller, uint64_t now) {
     coop_facial_start();
     memset(g.facial, 0, sizeof g.facial), g.facial_sent = 0;
     memset(g.facial_had, 0, sizeof g.facial_had);
+    memset(g.levels, 0, sizeof g.levels), g.levels_sent = 0;
+    memset(g.levels_had, 0, sizeof g.levels_had);
     g.boss_bytes = 0, g.bosses_sent = 0;
     memset(g.bosses_had, 0, sizeof g.bosses_had);
     g.fight_count = 0, g.fights_sent = 0, g.fights_had = 0;
@@ -477,7 +491,7 @@ static void stations(Cpu *c, uint64_t actor, uint64_t now) {
             g.value_had[s] = 0;
             g.place_open &= ~(1u << s);
             g.travel_open &= ~(1u << s);
-            g.lifts_had[s] = 0, g.bosses_had[s] = 0, g.facial_had[s] = 0;
+            g.lifts_had[s] = 0, g.bosses_had[s] = 0, g.facial_had[s] = 0, g.levels_had[s] = 0;
             coop_lift_left(s);
             coop_facial_left(s);
             coop_bosses_left(s);
@@ -488,7 +502,7 @@ static void stations(Cpu *c, uint64_t actor, uint64_t now) {
             g.seen[s] = arrival;
             coop_players_join(s);
             if (g.room.self == HOST) g.place_open |= 1u << s, g.place_sequence[s] = ++g.sequence, g.place_sent = 0;
-            g.lifts_sent = 0, g.fights_sent = 0, g.facial_sent = 0;
+            g.lifts_sent = 0, g.fights_sent = 0, g.facial_sent = 0, g.levels_sent = 0;
             if (g.value_sequence) g.value_open |= 1u << s, g.value_sent = 0;
         }
     }
@@ -519,6 +533,7 @@ static void topic_send(Cpu *c, uint64_t now) {
 static void travel_share(Cpu *c, uint64_t actor, uint64_t now);
 static void lifts_share(uint64_t now);
 static void facial_share(uint64_t now);
+static void levels_share(uint64_t now);
 static void bosses_share(uint64_t now);
 static void fights_share(uint64_t now);
 static void range_update(uint64_t actor, uint64_t now);
@@ -527,6 +542,7 @@ static void world_share(Cpu *c, uint64_t actor, uint64_t now) {
     travel_share(c, actor, now);
     lifts_share(now);
     facial_share(now);
+    levels_share(now);
     bosses_share(now);
     fights_share(now);
     if (g.room.self == HOST) {
@@ -750,6 +766,18 @@ static void facial_share(uint64_t now) {
         if (g.seen[s] && s != g.room.self) domain_send(s, DOMAIN_LOOKS, TYPE_FACIAL, g.sequence, f, sizeof f);
 }
 
+// The levels (coop_players.c, "levels"), the same way.
+static void levels_share(uint64_t now) {
+    uint8_t f[COOP_LEVEL_BYTES];
+    if (!coop_players_levels(f)) return;
+    if (!memcmp(f, g.levels, sizeof f) && g.levels_sent && now - g.levels_sent < WORLD_MS) return;
+    memcpy(g.levels, f, sizeof f);
+    g.levels_sent = now;
+    g.sequence++;
+    for (unsigned s = 1; s <= STATIONS; s++)
+        if (g.seen[s] && s != g.room.self) domain_send(s, DOMAIN_LOOKS, TYPE_LEVELS, g.sequence, f, sizeof f);
+}
+
 // A joined game's bosses that wait for the owner's: told to the owner when they change and every WORLD_MS.
 static void bosses_share(uint64_t now) {
     if (g.room.self == HOST || !g.seen[HOST]) return;
@@ -794,6 +822,9 @@ static int take(Cpu *c, const Message *m) {
         if (m->bytes[1] == TYPE_FACIAL && (!g.facial_had[s] || (int32_t)(sequence - g.facial_had[s]) > 0) &&
             coop_facial_given(s, m->bytes + HEADER, m->size - HEADER))
             g.facial_had[s] = sequence;
+        if (m->bytes[1] == TYPE_LEVELS && (!g.levels_had[s] || (int32_t)(sequence - g.levels_had[s]) > 0) &&
+            coop_players_levels_given(s, m->bytes + HEADER, m->size - HEADER))
+            g.levels_had[s] = sequence;
         return 1;
     }
     if (m->bytes[0] == DOMAIN_WORLD) {

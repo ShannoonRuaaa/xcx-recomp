@@ -31,7 +31,8 @@ unsigned cfg_version(void) { return 1; }
 void cat_plan_name(int, int, char *out, size_t) { *out = 0; }   // no list of mods in this box
 const char *ov_language(void) { return "en-US"; }
 const char *plat_ui_language(void) { return "en"; }
-int plat_font_path(const char *, char *, size_t) { return 0; }
+uint8_t *plat_file_read(const char *, uint64_t *) { return nullptr; }
+int plat_font_path(const char *, char *, size_t, int, int *) { return 0; }
 int64_t plat_file_size(const char *) { return -1; }
 int cat_row_waits_for_start(const CatRow *) { return 0; }
 const CatRow *cat_row(int) { return NULL; }

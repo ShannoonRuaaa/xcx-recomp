@@ -8,7 +8,7 @@ a mod's files.
 |---|---|
 | [`mod.json`](#modjson) | any mod |
 | [`mod.ini`](#modini) | a Lua mod, instead of `mod.json` |
-| [`library.ini`](#libraryini) | the name, author and version the Mods tab shows for a mod; written by an install |
+| [`library.ini`](#libraryini) | the version the Mod Catalog shows for a mod, and its name and author where `mod.json` has none; written by an install |
 | [`collections/<id>.json`](#collections) | a set of mods in the Mod Catalog's Collections tab |
 | [Other files and folders](#other-files-and-folders) | everything beside them |
 
@@ -161,7 +161,7 @@ after the `=`. Any mistake rejects the mod.
 
 ## library.ini
 
-An install writes this file. Written by hand, it gives any mod a name and an author in the Mods tab. One `key = value` on a line; a value that is
+An install writes this file. Written by hand, it gives a mod whose `mod.json` has no name or author one in the Mod Catalog. One `key = value` on a line; a value that is
 too long is ignored.
 
 | Key | Takes |
@@ -171,13 +171,13 @@ too long is ignored.
 | `version` | 31 bytes |
 | `description` | 399 bytes; `description.zh-Hans` takes 799 |
 | `coop` | `never`: the mod isn't for co-op ([the card](mod-catalog-cards.md#a-mod-that-isnt-for-co-op)). No other word counts here |
-| `group`, `group_name` | the id (64 bytes) and name (95 bytes) of the entry this mod is a part of: the Mods tab lists its parts together |
+| `group`, `group_name` | the id (64 bytes) and name (95 bytes) of the entry this mod is a part of: the Mod Catalog shows its parts on one page |
 
 An install ends the file with `content`, a SHA-256 over the names and contents of the mod's
 other files. A folder that still matches it is replaced without a question; one that doesn't, or that has no `content`, is
 asked about first and kept. Leave it out of a file written by hand.
 
-XCX Setup and the game's Mods tab also write `kind` and `source`, and Setup writes `part` and `includes` for a mod that comes in
+XCX Setup and the Mod Catalog also write `kind` and `source`, and Setup writes `part` and `includes` for a mod that comes in
 parts. `builtin` and `default` belong to the mods that come with the game: see [Built-in mods](https://github.com/jmars125/xcx-recomp/blob/master/docs/builtin-mods.md).
 
 ## Collections

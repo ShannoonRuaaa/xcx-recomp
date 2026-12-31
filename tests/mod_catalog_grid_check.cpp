@@ -253,7 +253,8 @@ int cat_row_waits_for_start(const CatRow *r) { return r->waits != 0; }
 const char *cfg_value(const char *) { return "en"; }
 const char *ov_language(void) { return "en-US"; }
 const char *plat_ui_language(void) { return "en"; }
-int plat_font_path(const char *, char *, size_t) { return 0; }
+uint8_t *plat_file_read(const char *, uint64_t *) { return nullptr; }
+int plat_font_path(const char *, char *, size_t, int, int *) { return 0; }
 int64_t plat_file_size(const char *) { return -1; }
 unsigned cfg_version(void) { return 1; }
 int g_test_hooks;
@@ -268,6 +269,8 @@ CatCover catalog_picture(const char *, int) { return CatCover{0, ImVec2(0, 0), I
 // ---- a mod's page: which one is open, and the bar's X
 static int page_row = -1;
 static std::string page_note;
+static int a_holds;
+void catalog_page_hold_a(void) { a_holds++; }
 void catalog_page_open(int row, const char *) { page_row = row, ImGui::SetNavCursorVisible(false); }   // hidden, as on the real one
 void catalog_page_close(void) { page_row = -1; }
 bool catalog_page_shown(void) { return page_row >= 0; }
@@ -362,7 +365,9 @@ void ask_body(const CatSavesAsk &a, int, float) {
     if (a.says_count || a.saves) ImGui::Text("saves: %d sentence, %d saves", a.says_count, a.saves);
 }
 }
+static int bars;
 bool catalog_restart_bar(float, bool) {
+    bars++;
     if (!bar_waits && !mod_boot_without_mods()) return false;
     ImGui::TextUnformatted(mod_boot_without_mods() ? "[without mods]" : "[restart bar]");
     return true;
@@ -406,6 +411,8 @@ static int marks() {
     return n / 4;
 }
 static bool pad_page;   // draw F1 > Mods' banner instead of the window
+static bool news_up;    // and What's new over it
+bool upd_ui_window_up(void) { return news_up; }
 static bool game_page;  // and F1 > Game's notices
 static float game_page_height;
 static void frame() {
@@ -973,6 +980,20 @@ static void a_failure_asks() {
     check(stops == 1 && installs == 2 && g_shown && !seen("Installing"), "B: given up, the catalog stays");
     go("avail-b");   // the mod the library named
     check(seen("Retry"), "its card still says that it failed");
+    // What's new over F1 > Mods, where the install went on: no box under it takes its B
+    start();
+    needs("avail-a", "avail-b");
+    go("avail-a");
+    press(X), press(A), catalog_window_hide();
+    pad_page = news_up = true;
+    lib_ends(MODLIB_SET_FAILED, MODLIB_WHY_OFFLINE);
+    frames(4);
+    check(!seen("could not be downloaded"), "no failure under What's new");
+    press(B), news_up = false, frames(4);
+    check(!stops && seen("could not be downloaded"), "it asks once What's new is closed");
+    press(B);
+    check(stops == 1, "and B answers it");
+    pad_page = false;
     // Cancel on the strip, with the pad
     start();
     needs("avail-a", "avail-b");
@@ -1411,7 +1432,6 @@ static void the_way_back_outlives_a_rebuild() {
 // Opened by its id from What's New: B goes back there, and no mods stand beside it.
 static void a_page_opened_from_elsewhere() {
     start(), catalog_window_hide();
-    check(catalog_window_lists_mod("beta") && !catalog_window_lists_mod("nowhere") && !catalog_window_lists_mod(NULL), "only a mod the catalog has");
     catalog_window_open_mod("beta"), frames(4);
     check(g_shown && page_row == 1 && !seen(" of 5"), "its page, without the strip");
     press(ImGuiKey_GamepadR1);
@@ -1429,6 +1449,44 @@ static void a_page_opened_from_elsewhere() {
     check(page_row == 2, "a page from there");
     press(B);
     check(g_shown && page_row < 0, "B: the cards again, not What's New");
+    press(B);
+    check(!g_shown && !g_back_to_pad, "B: What's New, and F1's banner doesn't take the cursor");
+    // the first look of a run: nothing is read yet, then the folder's mods, then the library's
+    start(), catalog_window_hide();
+    const uint64_t was = gen;
+    const int had = row_count, lib_was = library;
+    gen = 0, row_count = 0, library = CAT_LIBRARY_READING;
+    catalog_window_open_mod("beta"), frames(4);
+    check(g_shown && page_row < 0 && seen(menu_text(UI_MODS_LOADING)) && !seen(menu_text(UI_CAT_NO_MATCH)), "it says the mods are being read");
+    check(!seen(menu_text(UI_CAT_HINT_TOGGLE)) && seen(menu_text(UI_CAT_HINT_BACK)), "with nothing to turn on");
+    press(B);
+    check(!g_shown, "B while it waits: What's New");
+    catalog_window_open_mod("beta"), frames(4);
+    a_holds = 0, gen = was + 1, row_count = had, frames(4);
+    check(page_row == 1, "its page, as soon as it is listed");
+    check(a_holds == 1, "an A pressed while it waited does nothing there");
+    press(B);
+    check(!g_shown, "B: What's New");
+    // another tab while it waits, Ctrl+F's / and Install from a file: no page behind the tab, nothing in the search box later
+    gen = 0, row_count = 0;
+    catalog_window_open_mod("beta"), frames(4);
+    bars = 0, frames(2);
+    check(!bars, "no Restart button for another A to press");
+    press(ImGuiKey_Slash);
+    check(!g_search_focus, "no search box to go to yet");
+    press(VIEW);
+    check(!ImGui::IsPopupOpen((const char *)NULL, ImGuiPopupFlags_AnyPopupId) && !seen(menu_text(UI_CAT_FILE_FROM_FILE)), "no file list for the page to open over");
+    press(ImGuiKey_GamepadR1), gen = was + 2, row_count = had, frames(4);
+    check(g_tab == TAB_COLLECTIONS && page_row < 0 && !g_open_id[0], "another tab: no page comes behind it");
+    press(B);
+    // one that is nowhere: the cards, once the library has answered
+    catalog_window_open_mod("nowhere"), frames(200);
+    check(g_open_id[0] && page_row < 0, "the library is still being read");
+    library = lib_was, frames(200);
+    check(!g_open_id[0] && g_shown && page_row < 0 && seen("Alpha"), "then the cards");
+    check(bars > 0, "and the restart bar again");
+    press(B);
+    check(!g_shown && !g_back_to_pad, "B: What's New");
 }
 
 // F1 > Game, where features that are mods now had their rows.

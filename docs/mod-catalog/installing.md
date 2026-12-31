@@ -125,7 +125,7 @@ Some updates wait for you to press **Update**:
   themselves again
 - it needs a newer XCX Recomp
 
-Mods from other sites never update by themselves. To turn all of this off, set **Check for updates** in the F1 menu's Game tab to **Off**.
+Mods whose card said **Get it from** never update by themselves. To turn all of this off, set **Check for updates** in the F1 menu's Game tab to **Off**.
 Under RecompLauncher the game doesn't look for updates, so there you press **Update** yourself.
 
 - **A mod that was on when the game started** gets its new version at the next start. Until then the version from before

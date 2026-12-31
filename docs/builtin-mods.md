@@ -42,6 +42,9 @@ every game-file mod has:
 | `library.ini` | `mods/<id>/library.ini` | name, descriptions, `builtin = 1`, `default = on` or `off`, a group (below) |
 | `files/...` | `mods/<id>/romfs/...` | tables of only some rows ([bdat-merge.md](bdat-merge.md)), file patches ([file-patches.md](file-patches.md)) |
 
+The card needs an `author` and a `tagline`: with the name they are what the What's new window says about the mod in the
+release that brings it, and `python tools/gather_changelog.py --check` refuses a mod without them or with one too long.
+
 Only our own data goes in: rows we write and file patches. Never a copy of a game file. The id follows the mod id
 rule (a lowercase letter, then letters, digits and `. _ -`, at most 64, no dot at the end, and no name Windows keeps for a device, such as `aux` or `con.x`); file names use letters,
 digits, `. _ - /` and spaces.

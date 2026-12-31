@@ -80,8 +80,8 @@ window's size with numpy; without numpy the window takes the F1 menu's look.
 ## Updating the port
 
 The player runs a newer installer on the same folder. It reads `xcx-install.json`, keeps `romfs/`, `exefs/`,
-`profile/` and `xcx.ini` after checking their hashes, rebuilds `xcx.exe` and re-prepares the shaders. A newer
-release that changes nothing game-derived skips the rebuild.
+`profile/` and `xcx.ini` after checking their hashes, rebuilds `xcx.exe` and re-prepares the shaders. Every
+release rebuilds it, since the game carries its version; the same release run again skips what is already done.
 
 The window starts filled in from the last install it ran (issue #155): the install folder and the
 game, so an update is one click on Start. A new release unpacks into a new folder, so
@@ -596,7 +596,7 @@ bin/                  xcx_xlate.exe, SDL3.dll, libopus-0.dll, ninja.exe, xcx-unp
 data/                 expected hashes; no shader list (XCX's seed is the census, tools/shader_census.py)
 THIRD_PARTY_NOTICES.md
 xcx.ini.example, VERSION  the default ini; the release string (the repository's VERSION plus the commit)
-release-notes.json   the "What's new" data, only in a package built from the tag v<VERSION> ("Making a release")
+release-notes.json   the "What's new" data, only in a package built from the version's own tag: v<VERSION>, or a candidate's test-<VERSION> ("Making a release")
 ```
 
 - SDL3 comes from the upstream release, not MSYS2: MSYS2's DLL imports the LGPL libiconv.
@@ -686,15 +686,16 @@ contributors' section is only for releases.
 For a release (which branch, and what goes into a patch: [releasing.md](releasing.md)):
 
 1. On the release branch (`release-X.Y`), bump `VERSION`, run `python tools/gather_changelog.py --release <VERSION>`
-   (what goes at the top of the What's new window is in `changelog/highlights.md`: write it first; a run without
-   `--release` lists what pull requests propose), commit and push.
+   (what the What's new window shows beside the changes is in `changelog/highlights.md`: write it first; a run without
+   `--release` lists what pull requests propose and the new mods), commit and push.
    The script prints the release notes from the `changelog/<PR>.md` files (grouped by area, in the release notes'
-   order), adds them to the top of `CHANGELOG.md`, writes `release-notes.json` (the "What's new" data) and deletes the
+   order), adds them to the top of `CHANGELOG.md`, writes `release-notes.json` (the "What's new" data, with
+   the earlier releases' from `changelog/releases/`, where it adds this one's) and deletes the
    gathered files ([changelog/README.md](../changelog/README.md)). Commit `release-notes.json` with the rest: the
    packages built from the tag carry it, and Setup's cleanup step writes `whats-new.json` into the game folder from it
    (`installer/whats_new.py`). A release without the file, or with an older release's file, still builds and installs
-   as before: Setup writes no `whats-new.json` for a version the notes do not match. Test builds (`test-*` tags) carry
-   no notes.
+   as before: Setup writes no `whats-new.json` for a version the notes do not match. A release candidate's own
+   tag (`test-X.Y.Z-rcN`) carries its notes the same way; other test builds (`test-*` tags) carry none.
 2. Tag that commit `v<VERSION>` and push the tag. A tag that differs from `VERSION` stops the run. A passing run
    creates a draft release with the three packages and generated notes; put the printed notes above them, with an empty
    line between the two, and edit.

@@ -23,6 +23,17 @@ The setting covers mods from the mod library too: with Daily most of them update
 
 Only `off` turns the check off; any other word means Daily. The setting applies at once.
 
+**Offer test builds** (the same group; `update_test_builds`, 0 or 1, off by default) is for players who want to help
+test the next version: with it on, the game also offers release candidates, such as 0.4.0-rc1 to a game on 0.3.0. They
+can have bugs. It applies at once, without another check. With it off, a game that is itself a candidate is still
+offered the later ones of its own version, and then the release ("What is sent" below). Turning it off removes a test
+build that was downloaded and not installed yet, except one the game is still offered. The window's **Update** button
+gets the newest version offered, so to get 0.3.1 while a test build of 0.4.0 is out, skip the test build or turn the
+setting off. While **Check for updates** is off, the row is grayed out.
+
+![The F1 menu's Game tab with Offer test builds on: the version at the top right says 0.3.0-rc1 is available.](images/in-game-updates-test-builds.webp)
+*Offer test builds, turned on (a test release list)*
+
 ## What you see
 
 - **The title card.** When a newer release is out, a card in the corner of the title screen says so for at least 12
@@ -61,8 +72,9 @@ Only `off` turns the check off; any other word means Daily. The setting applies 
 *The update window in the Game menu style*
 
 **Skip this version** quiets that release and every older one: the card and the plate come back only for a newer
-release. A download or a background build of it stops and a ready package is removed, so nothing installs when you
-quit. The menu has no way to undo a skip; the next release shows as usual.
+release. Skipping a test build does not quiet a release: 0.3.1 still shows after you skip 0.4.0-rc1. A download or a
+background build of the skipped version stops and a ready package is removed, so nothing installs when you quit. The menu
+has no way to undo a skip; the next release shows as usual.
 
 ## Updating from the window
 
@@ -133,8 +145,8 @@ rebuild of some minutes.
 - **Shaders**: with "Prepare shaders" set to now, the staged build prepares its shader seed as "background" instead,
   so the new version translates its shaders at its first start while you play; the swap stays a matter of seconds.
 - **Room**: the build takes the room of a second game build (several GB) in `update/staged/` until the swap, and the
-  replaced version stays in `update/previous/` afterwards. `update/staged/` also stays after **Don't install** or
-  **Skip this version**, until the next update replaces it.
+  replaced version stays in `update/previous/` afterwards. `update/staged/` also stays after **Don't install**,
+  **Skip this version** or turning **Offer test builds** off, until the next update replaces it.
 - No background build with **Check for updates** off (the package then waits, as above) or under RecompLauncher.
 
 ## Going back
@@ -156,26 +168,47 @@ then runs at the next quit.
 ## What's new
 
 The first time the game starts after an update, a **What's new** window opens over the title screen for the version you
-now have, as one page: what is new, the people who made the release, and every change, by area. It shows by itself once per
+now have, with a tab each for its new features, its new mods, every change and its contributors. It shows by itself once per
 version, works offline, and works the same when RecompLauncher did the updating.
 
-- **A notice** comes first when the release has something every player should know.
-- **Highlights** are up to three large cards, then up to twelve smaller items under **Also new**. One that adds a setting
+- **The tabs** are **New features** and **New mods**, each with its number, **Every change**, and **Credits** with the
+  number of contributors. L and R on a controller, Q and E on the keyboard, or a click go to another one. So does the
+  cursor: Up from the top of a page goes to the tabs, Left and Right change the tab there, and Down or A goes back into the page. Each
+  tab stays where you left it, and the window keeps its size. A tab with nothing in it is left out, and a release with
+  only one shows no tabs.
+- **A notice** is at the top of the first tab when the release has something every player should know.
+- **New features** has up to three large cards, then every other feature as a smaller item, all of one size,
+  every other row of them a little darker. One that adds a setting
   has **Try it**: it closes the window and puts the F1 menu's cursor on that setting, on whichever tab has it. When no
-  tab shows it (a setting this system or Menu style hides), F1 stays on the tab it was on.
-- **The release's contributors** are named on their own strip under those, in at most three lines (a longer list ends in
-  "+N"). The strip links to the F1 menu's **Credits** tab: choosing it closes the window and leaves F1
-  open there.
-- **Every change**, by area (Crashes, Graphics, Game and menus, ...), comes last. A release shows only the parts it
-  has, in a window as tall as they need.
+  tab shows it (a setting this system or Menu style hides), F1 stays on the tab it was on. Split screen
+  has Try it too: the cursor goes to **Add a player on this PC**, and nothing starts until you choose it. One about the Mod Catalog has
+  **Open**, which opens the catalog; B there leaves the F1 menu on its Mods tab.
+- **New mods** has every mod that came with the release, three to a row: its picture, its name, a line on what it does and
+  at the bottom its categories and author, as on the catalog's cards. Choosing one opens its page in the Mod Catalog, where it can be turned on; B there comes straight back to
+  this window. A mod whose picture isn't in the game folder shows a pattern in its place. The window
+  itself reads nothing of a mod but its picture: opening a page does, and the first time in a run it also fetches the mod library's list, which an
+  installed mod's page doesn't wait for. A mod the catalog doesn't find leads to its cards.
+- **Credits** has a card for everyone who contributed to the release, who contributed the most first, with a line on what they did; someone who goes by another name has
+  their GitHub name beside it. The strip at its top links to
+  the F1 menu's **Credits** tab: choosing it closes the window and leaves F1 open there. In a release that says of nobody
+  what they did, the strip holds the names, and there are no cards.
+- **Every change** lists them by area (Crashes, Graphics, Game and menus, ...), without those the release leaves out, such as
+  fixes to something new in it. The release page has them all. The last group, **For contributors and modders**, has what is
+  good to know for people who make mods or work on the project.
 - **Scrolling**: the mouse wheel, the right stick on a controller (the further it is pushed, the faster), or Page Up and
-  Page Down, as in the update window's notes. The D-pad, the left stick or the arrow keys go over what has a button, and
-  the page follows; past the first or the last one they scroll on, and back up the same way. A on a button that is
+  Page Down, as in the update window's notes. The D-pad, the left stick or the arrow keys go from box to box, also over those without a
+  button, so the frame shows which one you are reading, and the page follows; where there are no boxes, as in **Every change**, they scroll.
+  In the Classic style only what has a button takes the cursor, and past the first or the last one the page scrolls on. A on a button that is
   scrolled out of view brings it back first.
+- **Earlier releases**: the notes come with those of up to eight earlier releases, from 0.3.0 on. ZL and ZR on a controller,
+  Z and C on the keyboard, or a click at the top right go to a newer or an older one; with only one release to read
+  nothing shows there. Another release opens on the tab you are on, if it has it. The window opens on the version you have, or on the newest earlier release when that one has
+  nothing to show. When you went past releases on the way to your version, a line at the top of its notes names them and
+  leads to theirs, until the game is started again.
 - B or Esc closes the window: over the title screen that leads straight back to the title, with no F1 menu in between.
   The title screen's update cards wait until then.
-- After **Try it** or **Credits**, the F1 menu's next B or Esc comes back to What's new, once, with the cursor and
-  the page where they were; the footer names it (in the Classic style, the line at the bottom left). Another tab, or closing the F1 menu,
+- After **Try it**, the catalog's **Open** or **Credits**, the F1 menu's next B or Esc comes back to What's new, once, with the tab, the
+  cursor and the page where they were; the footer names it (in the Classic style, the line at the bottom left). Another tab, or closing the F1 menu,
   drops that, and B closes the menu as usual.
 - **To open it again**, press Y on a controller or U on the keyboard in the F1 menu, or click the version at its top
   right: the window that opens has a **What's new** button (a small screen may have no room for it in an update window
@@ -185,28 +218,36 @@ version, works offline, and works the same when RecompLauncher did the updating.
 `xcx.ini`): `1` (*On*, the default) or `0` (*Off*: never). The setting does not depend on the update check.
 
 The notes come with the release, not from the network: Setup writes `whats-new.json` into the game folder when it
-installs or updates a release (`installer/whats_new.py`), from the release's changelog files. Test builds carry
-none, so they never show the window. A release candidate's notes match only that candidate: `0.3.0-rc1` and `0.3.0`
-are different versions, each with its own notes and its own first start. The game keeps the version it last started on
-in `update/whats-new-seen.txt`; a start on another version with notes for it shows the window, and the window records
-the new version as soon as it opens. Going back to an older version counts as another version too, and so does a start
-with nothing recorded. A start with What's new off records the version all the same, so turning it on later never
-brings up an older release's notes. Notes with no notice, highlights or changes (a release of only documentation and
-internal changes) show nothing. When the game folder can't be written, the record can't be kept and the window shows at
-every start, like the update check's own state.
+installs or updates a release (`installer/whats_new.py`), from the release's changelog files. A release candidate
+carries its own notes too; other test builds carry none, so they never show the window. A release candidate's notes
+match only that candidate: `0.3.0-rc1` and `0.3.0` are different versions, each with its own notes and its own first
+start. The game keeps the version it last started on in `update/whats-new-seen.txt`; a start on another version with
+notes for it shows the window, and the window records the new version as soon as it opens. Going back to an older
+version counts as another version too, and so does a start with nothing recorded. A start with What's new off records
+the version all the same, so turning it on later never brings up an older release's notes. Notes with no notice,
+features, mods or changes (a release of only documentation and internal changes) never open the window by themselves;
+opened by hand it shows the newest earlier release's. When the game folder can't be written, the record can't be kept
+and the window shows at every start, like the update check's own state.
 
-![What's new at the title screen: three highlights, the release's contributors and the changes by area.](images/in-game-updates-whats-new.webp)
+![What's new at the title screen: the tabs, a notice, three large cards and the smaller features under them.](images/in-game-updates-whats-new.webp)
 *What's new in the Game menu style (a test release)*
+
+![The New mods tab: a picture, a name, a line, the categories and the author for each mod.](images/in-game-updates-whats-new-mods.webp)
+*The New mods tab*
 
 ## What is sent
 
 One request a day to `api.github.com`, for the project's public list of releases. Nothing about you or your game goes
 with it. **Update** downloads the release's Setup package from GitHub; nothing is sent with that either. Drafts and
-pre-releases are left out, and so are tags that are not a plain version number. After a failed check (no connection,
-GitHub busy) the game tries again at the next title screen at least an hour after the failed try, or at the next start;
-after GitHub's hourly limit, the next start waits out the hour too. The answer is kept in `update/state.json` in the
-game folder, so the plate and the notes show at once on the next start, even offline. The file also keeps how the last
-check went, so the status window can say so after a restart.
+pre-releases are left out, and so are tags that are not a plain version number. Release candidates (`test-0.3.0-rc2`)
+are the exception: with **Offer test builds** on the game offers them all, and a game that is itself a candidate, such
+as `0.3.0-rc1`, is always offered the later ones of its own version. Once the release is out, it takes the place of its
+candidates.
+
+After a failed check (no connection, GitHub busy) the game tries again at the next title screen at least an hour after
+the failed try, or at the next start; after GitHub's hourly limit, the next start waits out the hour too. The answer is
+kept in `update/state.json` in the game folder, so the plate and the notes show at once on the next start, even offline.
+The file also keeps how the last check went, so the status window can say so after a restart.
 
 GitHub allows 60 requests an hour without sign-in, shared by everyone behind one address (a household, a school, a
 café). The game tells that limit apart from other refusals by the answer's `X-RateLimit-Remaining` header.
@@ -215,9 +256,9 @@ café). The game tells that limit apart from other refusals by the answer's `X-R
 
 When RecompLauncher starts the game (it sets `RECOMPLAUNCHER`), the game never checks: the launcher keeps the game up
 to date and its rules ask games not to check for updates themselves. The plate still shows, whatever the setting: it
-reads the full version text, then "· RecompLauncher", and opens What's new for the installed version (when the
-install has its notes; otherwise nothing). The Check for updates row is grayed out with
-"RecompLauncher keeps this game up to date.".
+reads the full version text, then "· RecompLauncher", and opens What's new (when the install has
+notes, its own or an earlier release's; otherwise nothing). The Check for updates and Offer test builds rows are grayed
+out with "RecompLauncher keeps this game up to date.".
 
 ## For release makers
 
@@ -248,8 +289,15 @@ player's folder never uses up their window.
 
 `changelog/highlights.md`, written by hand for each release, holds the notice, the large cards and the small items, each
 with a title, a text and, for the last two, the setting it adds (`setting: XCX_KEY`, which gives it Try it) or the
-window it opens (`opens: catalog`, `opens: mod:<id>`; a mod's title shows with "Mod:" before it). Those buttons come
-with the Mod Catalog; until then such an item shows without one. `changelog/README.md` ("Highlights") says how. Without
-the file the window shows the contributors and the changes alone. The game offers Try it only for a key among its own
-settings, so a key a later change renamed or removed gives a card without the button. Setup and the game also take notes
-from before the notice and the small items.
+window it opens (`opens: catalog`, or `opens: mod:<id>` on a large card), which gives it Open. `opens: split-screen` gives
+Try it to the row that adds a player, which is no setting. `changelog/README.md`
+("Highlights") says how. Without the file the window shows the new mods, the contributors and the changes.
+
+The new mods need no writing: `tools/gather_changelog.py --release` lists the mods that ship with the game
+(`tools/data/builtin-mods/`) and that no earlier release's notes list, with the name, line and author from their own files.
+A mod from the library can be added by hand, and a `mod:` block for one that ships gives it other words and its place in the
+order. `hide:` leaves lines out of **Every change**. The notes keep these texts, so an earlier release still shows them
+after a mod changed; the picture is the installed mod's. `person:` says what a contributor did, for the **Credits** tab, and each
+`modders:` line goes at the end of **Every change**. The game offers Try it only for a key among its own settings, so a key a later
+change renamed or removed gives a card without the button. Setup and the game also take notes from before the notice,
+the small items and the mods' list, and a small item that opens a mod's page then counts as one of the new mods.

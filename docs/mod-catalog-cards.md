@@ -211,7 +211,7 @@ These three keys go at the top of `mod.json`, beside `id`, not inside `card`.
 | Key | Values | What it means for the player |
 |---|---|---|
 | `scope` | `all` (the default), `save` | Where your mod keeps its state: every save, or only this one. |
-| `coop` | `shared`, `local`, `never` | `shared`: everyone in a co-op session needs the same version. `local`: nobody else in the session needs it (camera, visuals, menus, your avatar's looks), and it never blocks a session. Left out, it is unknown and counts as `shared`. `never`: the mod isn't for co-op at all (below). Co-op is still in the works. |
+| `coop` | `shared`, `local`, `never` | `shared`: everyone in a co-op session needs the same version. `local`: nobody else in the session needs it (camera, visuals, menus, your avatar's looks), and it never blocks a session. Left out, it is unknown and counts as `shared`. `never`: the mod isn't for co-op at all (below). |
 | `applies` | `live` (the default), `area`, `load`, `restart` | When turning the mod on or off takes effect: at once, at the next area, at the next load of a save, or at the next start of the game. |
 
 For a mod with a script, say `live` when its script starts and stops while the game runs, and `restart` when it waits for
@@ -383,7 +383,7 @@ Classic one by itself, and so does one whose id starts with `classic.`.
 Every key on this page is optional, and none of them stops a mod from loading, except a wrong `coop` in a mod with a
 script. Three things to know:
 
-- **`depends` and `conflicts` count in the catalog only.** The list in F1 > Mods, XCX Setup and the start of the game don't look
+- **`depends` and `conflicts` count in the catalog only.** XCX Setup and the start of the game don't look
   at them. If your mod can't work without another, make it fail softly, or for a Lua mod name it in `mod.ini`'s `requires=`.
 - **A mod with a `script`** takes only `shared`, `local` or `never` for `coop`: with anything else it isn't started. Its `name` is
   not read when it has a backslash in it, and its whole `mod.json` must stay within 64 KiB, card included.

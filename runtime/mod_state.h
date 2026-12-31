@@ -200,7 +200,7 @@ uint32_t mod_state_loaded_time(void);                 // the save time in the ga
 typedef int (*ModFlagGet)(const char *owner, const char *name, uint32_t *v);
 typedef int (*ModFlagSet)(const char *owner, const char *name, uint32_t v);
 int mod_state_flag_hook(ModFlagGet get, ModFlagSet set);
-// - A flag a mod.json declares with an "answer" is never stored: {"name": "hide-act1", "type": 1, "answer": "never"}.
+// - A flag a mod.json declares with an "answer" is never stored: {"name": "hide-stall", "type": 1, "answer": "never"}.
 //   "never" reads 0 and "always" 1; "<feature>.<name>" reads what the answer registered under that name gives (get's
 //   1 with *v; its 0 reads 0), and a set goes to its set (the return is ignored) and nowhere else. An answer no feature
 //   of this build registered, or one this build can't read, reads 0 (one log line per answer). It still gets its

@@ -56,7 +56,7 @@ api 2 with the same checks and limits ([lua-mods.md](lua-mods.md)). What differs
   memory is as in the file and `init` runs again. A Lua mod keeps its values. One stopped in `init`, `on_started` or `on_settings_changed` stays off until
   the game is started again, as in Lua.
 - **Author mode** does the same to both (shuffled order, held events, skipped numbers, a new start at each save load), but a module keeps its 200,000 steps.
-- Two mods with the same module file can't both run: the second is refused, and its row on the Mods tab says so.
+- Two mods with the same module file can't both run: the second is refused, and its page in the Mod Catalog says so.
 
 ## Keeping numbers and sharing bytes
 
@@ -107,7 +107,7 @@ uint32_t MOD_EXPORT(draw)(uint32_t ms) {
   set in `draw`. The drawing keeps its globals through a save load, unless it had been stopped. A drawing call in a script stops the script, and an action, `mod_log`,
   `flag` or another call marked "script" in `mod_api.h` stops the drawing.
 - **Places** are pixels of a 1280 x 720 picture from the box's top left corner; the game fits them to the window. A box is at most 320 x 180, and what is drawn may
-  reach 32 pixels past it. The boxes of several mods lie under each other in the order of the Mods tab, as far as the screen has room: 258 pixels in all, 10 of them between two. A box without room is left out, with a line in the log.
+  reach 32 pixels past it. The boxes of several mods lie under each other in the order of the **Load order** tab, as far as the screen has room: 258 pixels in all, 10 of them between two. A box without room is left out, with a line in the log.
 - **Texts** are UTF-8 of at most 64 bytes, and `{name}` is the mod's text of that name from `"texts"` in the player's language.
 - **Numbers** drawn with the style `NUMERALS`, which a [page](mod-screens.md) does not have, are in the font of the game's own HUD numbers. It is for digits and what stands beside them, such as `+15%`: Latin and
   Cyrillic letters it lacks come from the ordinary font, a text with any other character it lacks (Chinese, Japanese, Korean, arrows) is drawn wholly in the
@@ -118,7 +118,7 @@ uint32_t MOD_EXPORT(draw)(uint32_t ms) {
 - **What the game leaves out**: a shape with a number that is not one or far outside the box, an unknown style or flag, a text that is not printable, and what comes
   after the frame's shapes painted 8 full boxes. The log says why, once for each reason and mod.
 - **Limits.** 10,000 steps and 64 shapes a frame, 16 mods that draw. A `draw` past them, or that traps, is stopped alone: its box is gone until a save loads, the
-  mod's script and rules go on. Its row on the Mods tab then says that its box is off, as it does for a mod whose drawing can't start, and the log has the reason.
+  mod's script and rules go on. Its page in the Mod Catalog then says that its box is off, as it does for a mod whose drawing can't start, and the log has the reason.
 - The box goes where the game's own HUD goes: on the title screen, while a save loads, in menus, shops, scenes, talks and while the Battle Spoils window is up it is away. With "Fit interface
   to widescreen" it follows the mini-map to the edge of a wide picture.
 

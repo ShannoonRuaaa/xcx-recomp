@@ -33,4 +33,6 @@ int game_icons_count(int sheet);      // cells in the sheet, 0 when it isn't loa
 int game_icon_draw(ImDrawList *dl, int sheet, int id, ImVec2 p0, ImVec2 p1, ImU32 col);
 // Draws a controller glyph tile (an input_glyphs.h art id: Xbox, PlayStation, Steam or keyboard artwork) into [p0, p1]
 // tinted by col; each tile becomes a small ImGui texture the first time it is drawn. 0 when the tile or the device is missing.
+// In both draw calls dl NULL draws nothing and only answers.
+enum { GAME_GLYPH_TILES = 96 };   // tiles kept, a descriptor set each: the menu's buttons in every style and appearance
 int game_glyph_draw(ImDrawList *dl, int art, ImVec2 p0, ImVec2 p1, ImU32 col);

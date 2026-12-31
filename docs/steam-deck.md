@@ -69,6 +69,16 @@ The row under *GPU frame prep on its own thread*, *Snapshot GPU data at submit* 
 Deck: it snapshots the device-local mirrors a discrete GPU gets of the game's memory pools, and the Deck's integrated
 GPU gets none.
 
+## Mods on the Deck
+
+- **In Game Mode**, press View and Menu together to open the F1 menu, then **Mods** > **Open the Mod Catalog**. Mods from the
+  library install and turn on right there.
+- **For a mod from another site**, switch to Desktop Mode to download it, then go back to Game Mode: the catalog finds the
+  file in your Downloads folder.
+- **To copy a mod in by hand, or your saves out**, use Desktop Mode. F1 > **Mods** shows where the folder is.
+
+[Installing a mod](installing-a-mod.md) has every step.
+
 ## What we measured
 
 On 2026-11-27 and 2026-11-28 on a Steam Deck OLED (SteamOS 3.9.5, build 20261023.100; Mesa 26.2 RADV) with commit

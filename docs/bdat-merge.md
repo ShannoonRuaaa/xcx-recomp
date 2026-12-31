@@ -330,13 +330,13 @@ and one line per event:
 
 The log has the same lines (the first few of each merge), and the Load order tab shows the counts and the caveats and
 left-out changes of this run. There each mod's row also carries what the merges said about it
-("adds nothing", "2 left out", "13/22 tables alike", per file when it has lines in several); selecting that note shows
+("adds nothing of its own", "not used: 2", "same as others: 13 of 22"); selecting that note shows
 the mod's own lines from the reports under its row. A row is moved by picking it up and carrying it (A, or a drag with
 the mouse) and turned off with X ([Load order](mod-catalog/setups.md#load-order)); the list is written when the mod is put
 down. A mod turned off and on again (here or on its page) while the game runs goes back where it was; any other mod
 turned on goes last, at the lowest priority, and is moved up from here if it should win. That is the rule for a mod
-turned on in the game, from the Load order tab or the mod's page, and the one for any mod manager writing
-`romfs-enabled.txt` (XCX Setup still puts a mod it turns on first, until #194). The mod's page says where it
+turned on in the game, from the Load order tab or the mod's page, and the one for XCX Setup and any mod manager writing
+`romfs-enabled.txt`. The mod's page says where it
 is in the list ("number 2 in Load order").
 
 The game reads most of its data tables only at start-up (a scene's text is read with the scene), so once the mods

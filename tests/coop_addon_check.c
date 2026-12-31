@@ -139,8 +139,9 @@ const char *cfg_get(const char *name) {
     if (!strcmp(name, "XCX_COOP_SECRET")) return set_secret;
     return NULL;
 }
-// The one setting the add-on reads with its default: NULL here stands for the row's "2".
+// The two settings the add-on reads with their defaults: NULL or empty here stands for the row's "1" and "2".
 const char *cfg_value(const char *name) {
+    if (!strcmp(name, "XCX_COOP_ADDON")) return set_addon && *set_addon ? set_addon : "1";
     MUST(!strcmp(name, "XCX_COOP_PLAYERS"), "cfg_value(%s)", name);
     return set_players ? set_players : "2";
 }
@@ -225,6 +226,7 @@ const char *ui_text(UiTextId id) {
     case UI_COOP_COPIED: return "Copied";
     case UI_COOP_RESTARTING: return "The squad is restarting.";
     case UI_COOP_YOURS: return "The squad is now yours.";
+    case UI_COOP_PORT_BUSY: return "Port %u is in use or blocked.";
     default: return "";
     }
 }
@@ -327,15 +329,22 @@ static int third_ended(void) { return third_reason != 0; }
 
 // ---- the cases
 
-// Without the setting nothing registers and the poll does nothing; with another add-on there first, ours stays out.
+// With coop_addon 0 nothing registers and the poll does nothing; unset or empty it registers, as the row's default 1
+// says. With another add-on there first, ours stays out.
 static void test_not_asked(void) {
-    const char *off[] = {NULL, "", "0"};
-    for (int i = 0; i < 3; i++) {
-        new_run(off[i], NULL, "create");
+    new_run("0", NULL, "create");
+    coop_addon_init();
+    CHECK(!registrations && !g.registered, "coop_addon 0 registers nothing");
+    for (int k = 0; k < 3; k++) coop_addon_poll();
+    CHECK(!g.session && !logged[0] && !told[0], "and a poll does nothing, coop_start included");
+    const char *unset[] = {NULL, ""};
+    for (int i = 0; i < 2; i++) {
+        new_run(unset[i], NULL, NULL);
         coop_addon_init();
-        CHECK(!registrations && !g.registered, "coop_addon %s registers nothing", off[i] ? off[i] : "(unset)");
+        CHECK(registrations == 1 && g.registered == 1, "coop_addon %s registers: the default is on",
+              unset[i] ? "empty" : "unset");
         for (int k = 0; k < 3; k++) coop_addon_poll();
-        CHECK(!g.session && !logged[0] && !told[0], "and a poll does nothing, coop_start included");
+        CHECK(!g.session && !logged[0] && !told[0], "and with no card or setting nothing starts");
     }
     new_run("1", NULL, "create");
     static const OnlineAddon lua = {.size = sizeof lua, .name = "a mod's add-on"};
@@ -479,8 +488,11 @@ static void test_create_port(void) {
     coop_addon_init();
     char passcode[ONLINE_ADDON_PASSCODE_MAX + 1] = "x";
     wait_now = 3;
-    CHECK(kept.create(passcode, sizeof passcode) == 0 && !passcode[0], "create on a taken port fails at once");
-    CHECK(log_has("create failed") && !told[0] && addon_idle() && !atomic_load(&g.live), "and nothing is left over");
+    char want[64];
+    snprintf(want, sizeof want, "F3:Port %u is in use or blocked. ", taken);
+    CHECK(kept.create(passcode, sizeof passcode) == 2 && !passcode[0] && !strcmp(told, want),
+          "create on a taken port fails at once, and the screen says which port: %s", told);
+    CHECK(log_has("create failed") && !session_on && addon_idle() && !atomic_load(&g.live), "and nothing is left over");
     others_free();
     // the same port, free now
     wait_now = 4;
@@ -499,6 +511,86 @@ static void test_create_port(void) {
     coop_addon_init();
     wait_now = 6;
     CHECK(kept.create(passcode, sizeof passcode) == 2 && !log_has("is not a port"), "coop_port 0 is any free port");
+}
+
+// A room open to other computers takes a fixed port unless coop_port says otherwise; one for this computer takes any.
+// The test's other build runs beside this one and takes the same port for a moment, so both steps are tried again.
+static PlatUdp *held_port;
+static int hold_port(void) { return (held_port = plat_udp_open(0, 24872, 0)) != NULL; }
+static int create_default(void) {
+    char passcode[ONLINE_ADDON_PASSCODE_MAX + 1];
+    new_run("1", NULL, NULL);
+    set_network = "1";
+    coop_addon_init();
+    wait_now = 8;
+    return kept.create(passcode, sizeof passcode) == 2 && strstr(told, "D8:") == NULL && !strstr(told, "F8:") &&
+           until(addon_active);
+}
+static void test_default_port(void) {
+    CHECK(DEFAULT_PORT == 24872, "the port the guide names");
+    CHECK(until(hold_port), "24872 is held");
+    char passcode[ONLINE_ADDON_PASSCODE_MAX + 1];
+    new_run("1", NULL, NULL);
+    set_network = "1";
+    coop_addon_init();
+    wait_now = 7;
+    CHECK(kept.create(passcode, sizeof passcode) == 2 && !strcmp(told, "F7:Port 24872 is in use or blocked. "),
+          "an open room asks for 24872: %s", told);
+    CHECK(coop_addon_next_port() == 24872, "and the Port row shows it");
+    plat_udp_close(held_port);
+    CHECK(until(create_default) && g.port == 24872, "and takes it when it is free: %u", g.port);
+    new_run("1", "0", NULL);
+    set_network = "1";
+    coop_addon_init();
+    wait_now = 9;
+    CHECK(kept.create(passcode, sizeof passcode) == 2 && until(addon_active) && g.port != 24872,
+          "coop_port 0 is any free port for an open room too: %u", g.port);
+    CHECK(!coop_addon_next_port(), "which the Port row shows as any");
+    new_run("1", NULL, NULL);
+    coop_addon_init();
+    wait_now = 10;
+    CHECK(kept.create(passcode, sizeof passcode) == 2 && until(addon_active) && g.port != 24872,
+          "a room on this computer takes any free port: %u", g.port);
+    CHECK(!coop_addon_next_port(), "which the Port row shows as any");
+}
+
+// What the Port row shows (0: "Any") for coop_port and Open to other computers.
+static void test_next_port(void) {
+    const struct { const char *port, *network; unsigned next; } rows[] = {
+        {NULL, NULL, 0},      {NULL, "0", 0},        {"", NULL, 0},          {NULL, "1", 24872},
+        {"", "1", 24872},     {"0", "1", 0},         {"24999", NULL, 24999}, {"24999", "1", 24999},
+        {"port", NULL, 0},    {"port", "1", 24872}};
+    for (size_t i = 0; i < sizeof rows / sizeof *rows; i++) {
+        new_run("1", rows[i].port, NULL);
+        set_network = rows[i].network;
+        CHECK(coop_addon_next_port() == rows[i].next, "coop_port %s, coop_network %s: %u",
+              rows[i].port ? rows[i].port : "unset", rows[i].network ? rows[i].network : "unset",
+              coop_addon_next_port());
+    }
+}
+
+// What the menu takes from the player for coop_port and coop_address.
+static void test_typed(void) {
+    char port[8];
+    const struct { const char *typed, *port; } ports[] = {
+        {"", ""}, {"  ", ""}, {"0", "0"}, {" 24872 ", "24872"}, {"65535", "65535"}, {"00080", "80"}};
+    for (size_t i = 0; i < sizeof ports / sizeof *ports; i++)
+        CHECK(coop_addon_port_typed(ports[i].typed, port) && !strcmp(port, ports[i].port), "port \"%s\": %s",
+              ports[i].typed, port);
+    const char *not_ports[] = {"65536", "123456", "-1", "80a", "8 0", "port"};
+    for (size_t i = 0; i < sizeof not_ports / sizeof *not_ports; i++)
+        CHECK(!coop_addon_port_typed(not_ports[i], port) && !port[0], "no port: %s", not_ports[i]);
+    char text[128];
+    CHECK(coop_addon_address_typed("", text, sizeof text) && !text[0], "no address");
+    CHECK(coop_addon_address_typed(" 192.0.2.5 ", text, sizeof text) && !strcmp(text, "192.0.2.5"), "one: %s", text);
+    CHECK(coop_addon_address_typed("192.0.2.5:40000,198.51.100.7  203.0.113.9:1,", text, sizeof text) &&
+              !strcmp(text, "192.0.2.5:40000, 198.51.100.7, 203.0.113.9:1"), "three: %s", text);
+    const char *not_addresses[] = {"192.0.2", "host.example", "192.0.2.5:", "192.0.2.5:65536", "192.0.2.256",
+                                   "192.0.2.5, x", "192.0.2.1 192.0.2.2 192.0.2.3 192.0.2.4"};
+    for (size_t i = 0; i < sizeof not_addresses / sizeof *not_addresses; i++)
+        CHECK(!coop_addon_address_typed(not_addresses[i], text, sizeof text) && !text[0], "no address: %s",
+              not_addresses[i]);
+    CHECK(!coop_addon_address_typed("192.0.2.5", text, 8) && !text[0], "nor one that does not fit");
 }
 
 // The join card: by passcode into another game's room; the room's end reaches the screens.
@@ -728,6 +820,19 @@ static void test_start_setting(void) {
     coop_addon_init();
     mode = ONLINE_HYBRID;
     CHECK(until(addon_active), "Hybrid makes the room");
+
+    // a port that is taken: no card to tell, so a toast
+    c = other_config(0);
+    others_free();
+    CHECK(coop_session_create(other_new(0), &c) && until(other0_active), "another game's room");
+    char taken[16], want[64];
+    snprintf(taken, sizeof taken, "%u", coop_session_port(other[0]));
+    snprintf(want, sizeof want, "A:Port %s is in use or blocked. ", taken);
+    new_run("1", taken, "create");
+    coop_addon_init();
+    for (int k = 0; k < 3; k++) coop_addon_poll();
+    CHECK(addon_idle() && !strcmp(told, want), "coop_start create on a taken port: %s", told);
+    others_free();
 }
 
 // A room for other computers: created with coop_network, joined with its invite, from the cards and the settings.
@@ -740,7 +845,7 @@ static CoopTpConfig by_invite(const CoopInvite *invite, unsigned i) {
 }
 static void test_invite(void) {
     couch_port = 0;
-    new_run("1", NULL, NULL);
+    new_run("1", "0", NULL);    // any free port: the other build of this check takes the fixed one in test_default_port
     set_network = "1";
     set_address = "203.0.113.7:40000, 10.1.2, 127.0.0.1";
     coop_addon_init();
@@ -817,7 +922,7 @@ static void test_invite(void) {
         if (round) CHECK(!strcmp(first, clipboard), "the same port and secret give the same invite");
         strcpy(first, clipboard);
     }
-    new_run("1", NULL, "create");
+    new_run("1", "0", "create");
     set_network = "1", set_secret = "short";
     coop_addon_init();
     CHECK(until(addon_active) && log_has("coop_secret is not 8 letters and digits") && clipboard[0], "a bad secret");
@@ -1195,6 +1300,7 @@ static int heir0_and_1(void) { return other_is_active(0) && other_is_active(1); 
 
 // A room for other computers that game 0 created, with game `second` in it before the add-on, which joins by the
 // invite (coop_start when `start`).
+static const char *join_port;   // coop_port while their_invite_room joins
 static CoopInvite their_invite_room(int second_does, int start) {
     CoopInvite theirs = {.count = 1, .secret = "7Q2M9XKD"};
     CoopTpConfig c = other_config(0);
@@ -1205,7 +1311,7 @@ static CoopInvite their_invite_room(int second_does, int start) {
     theirs.address[0] = plat_udp_address(PLAT_UDP_LOCALHOST, (uint16_t)coop_session_port(other[0]));
     static char passcode[COOP_INVITE_MAX + 1];
     coop_invite_put(&theirs, passcode);
-    new_run("1", NULL, start ? passcode : NULL);
+    new_run("1", join_port, start ? passcode : NULL);
     set_address = "127.0.0.1";
     coop_addon_init();
     if (second_does >= 0) {
@@ -1222,6 +1328,44 @@ static CoopInvite their_invite_room(int second_does, int start) {
 }
 
 // Next in line in an internet room: its addresses go to the others, and it makes the room again with the same secret.
+// The next in line listens on the coop_port it had when it joined, and says so when that port is taken.
+static void test_again_port(void) {
+    CoopTpConfig c = other_config(0);
+    CHECK(coop_session_create(other_new(3), &c), "a socket on a port of its own");
+    for (uint64_t t0 = plat_now_ms(); plat_now_ms() - t0 < 5000 && coop_session_state(other[3]) != COOP_SESSION_ACTIVE;
+         plat_sleep_ms(2))
+        others_poll();
+    static char taken[16];
+    snprintf(taken, sizeof taken, "%u", coop_session_port(other[3]));
+    for (int changed = 0; changed < 2; changed++) {
+        join_port = changed ? NULL : taken;
+        CoopInvite theirs = their_invite_room(-1, 0);
+        join_port = NULL;
+        CHECK(count_is(2), "this game is the second");
+        CoopTpConfig j = by_invite(&theirs, 0);
+        j.secret = "7Q2M9XKD";
+        CHECK(join_as(1, STAYS_OUT, &j, 3), "a third");
+        unsigned generation = coop_session_generation(g.session), port = g.port;
+        set_port = changed ? taken : NULL;      // changed in the menu during the squad
+        restart_ms = 1500;
+        host_clear();
+        coop_session_leave(other[0]);
+        if (changed) {
+            CHECK(until(restart_on) && until(addon_active) && coop_session_generation(g.session) == generation + 1 &&
+                      coop_session_port(g.session) == port && !strstr(told, "is in use"),
+                  "the setting as it was at the join: the room's port (%s)", told);
+        } else {
+            char want[64];
+            snprintf(want, sizeof want, "A:Port %s is in use or blocked. ", taken);
+            CHECK(until(addon_off) && strstr(told, want) && strstr(told, "A:The squad has ended."),
+                  "the room could not start again, and the screen says why: %s", told);
+        }
+        kept.leave();
+        heirs_free();
+    }
+    others_free();
+}
+
 static void test_again_invite_mine(void) {
     for (int start = 0; start < 2; start++) {
         CoopInvite theirs = their_invite_room(-1, start);
@@ -1559,6 +1703,9 @@ int main(int argc, char **argv) {
     test_kept_out();
     test_create_card();
     test_create_port();
+    test_default_port();
+    test_next_port();
+    test_typed();
     test_join_card();
     test_join_fails();
     test_capacity();
@@ -1574,6 +1721,7 @@ int main(int argc, char **argv) {
     test_again_fails();
     test_again_stopped();
     test_again_invite_mine();
+    test_again_port();
     test_again_invite_theirs();
     test_again_creator_silent();
     test_close();

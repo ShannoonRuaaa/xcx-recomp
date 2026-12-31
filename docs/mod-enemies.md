@@ -130,7 +130,7 @@ Two mods that each add enemies get rows of their own: their numbers are handed o
 When a file is left out (a JSON table that can't be used, or a name its `mod.json` doesn't declare, with the reason in
 the merge report), the numbers its names were given still stand, so the cells of the mod's other files that point at its
 rows point past the table's end (or at a gap row, when another mod's rows come after): a spawn group at an enemy row
-that isn't there, a `BookID` or `Name` that isn't there. Check the merge report and the Mods tab with the mod alone
+that isn't there, a `BookID` or `Name` that isn't there. Check the merge report and the Load order tab with the mod alone
 before relying on it.
 
 ## Where it spawns

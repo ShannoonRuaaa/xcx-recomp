@@ -19,7 +19,7 @@ still there when they are turned on again.
 - **Survey rewards:** a `SEG_ExploreReward` row whose `flag_index` is `0x8000` (32768) or more keeps its claimed mark
   in the mod state. The game's rows use 1 to 260.
 - **mod.json**, at the top of the mod's folder (`mods/<id>/mod.json`, next to `romfs/`; in an archive, beside its
-  `romfs/` folder, where Setup and the game's Mods tab take it from: [installer.md](installer.md)), names what the mod
+  `romfs/` folder, where Setup and the Mod Catalog take it from: [installer.md](installer.md)), names what the mod
   uses:
 
   ```json
@@ -273,21 +273,24 @@ may lack, or has switched off. Such a mod says so in its `mod.json`:
   its section of the mod state stays dormant like any turned-off mod's. It stays in `romfs-enabled.txt` in its place,
   so the player's order is kept. Its cheats follow their own list (`cheats-enabled.txt`), as a turned-off mod's do.
 - **The log** says so at each change of the enabled mods (`romfs mods: ice-shelf left out: needs globe (unknown to
-  this build, or off)`). **The Load order tab** (F1 > Mods) shows it on but not loaded, with what
-  it needs: its line is greyed and reads "On, not loaded: needs globe".
-- **Switching a capability applies at the next look at the list** (the next file the game opens, or the Mods tab's
+  this build, or off)`). A start's first look can come before the build's capabilities are registered; the line then
+  says that the mod waits, and the next look, once they are registered, says whether it is left out. **The Load order
+  tab** of the Mod Catalog shows it on but not loaded, with what it needs: "On, not loaded: needs globe". **The mod's
+  page** says the same for a capability that is switched off, and "On, not loaded. It needs a newer XCX Recomp." for one
+  this build doesn't have.
+- **Switching a capability applies at the next look at the list** (the next file the game opens, or the F1 menu's
   next look). The mods are read again, so a mod that needs it comes in or goes out
   as if the player had switched it, and its saved state comes back with it. As for any mod switched while the game
-  runs, its data tables and map pieces follow at the next start (the Mods tab shows the restart line).
+  runs, its data tables and map pieces follow at the next start (the Load order tab says so).
 - A `requires` that is there but not a list of names (a single string, a number in the list, a name outside the mod
   id rule; a name is compared as written, so one with an escape in it is outside the rule) leaves the mod out as well,
-  and the Mods tab and the log say that its list is not a list of names: a mistake there never loads the mod where it
+  and the mod's page and the log say that its list is not a list of names: a mistake there never loads the mod where it
   doesn't belong. So does a `mod.json` that is not JSON before its `requires` but names one anywhere. A `mod.json` that
   is not JSON and names no `requires` counts as having none; the mod state reports the file. A UTF-8 byte order mark
   at the start is skipped.
 - A `requires` edited by hand while the game runs counts from the next change of the enabled mods.
-- Cost: each change of the enabled mods reads each enabled mod's `mod.json` once more. The other readers and the Mods
-  tab ask the kept answers (a mod listed since the last change is asked directly until the next one). Nothing per
+- Cost: each change of the enabled mods reads each enabled mod's `mod.json` once more. The other readers and the F1
+  menu ask the kept answers (a mod listed since the last change is asked directly until the next one). Nothing per
   frame or per file the game opens.
 - **XCX Setup's Mods tab** says the same. Setup can't know what a build has, so the game writes what it
   registered to `mods/capabilities.txt` at boot, after the boot's own registrations (`mod_capabilities_publish`,

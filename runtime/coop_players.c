@@ -43,7 +43,15 @@ enum {
     RECORD_MODE = 0x28 + 0x12, RECORD_SIZE = 0xb0, SECOND = 0x2e8, SECOND_SIZE = 0x18, SECOND_MODES = SECOND + 0x12,
     DATA = 0x510, DATA_SIZE = 0x748, DATA_SECOND = 0x348, DATA_STATE = 0x78,
     LIST = 0x1b5dc, LIST_SIZE = 8,
+    // A character's data in the save, by its number (0: the player's), and in a party record's data at the same place.
+    CHARACTER = 0xf8, CHARACTER_SIZE = 0x7f8, CHARACTERS = 0x17, LEVEL = 0x7a, LEVEL_TOP = 99,
+    ACTOR_NUMBER = 0x28c, ACTOR_PART = 0x200,
 };
+// A character's fighter part: its class check, and the calls of its own class for HP, their maximum and TP (2 as the last
+// argument, as the game gives) and for making its numbers again from its level and gear, as after a level-up (0: HP stay).
+#define PART_IS COOP_MAIN(0x2007b0)
+enum { PART_CLASS = 0x26, PART_REFRESH = 0xc8, PART_HP_SET = 0xf0, PART_HP = 0xf8, PART_HP_MAX = 0x110,
+       PART_TP_SET = 0x150, PART_TP = 0x158, PART_TP_MAX = 0x178, NUMBERS_LEVEL_SET = 0x110 };
 
 // The bodies of other games that stand in this game's party: each other player, at the index of its station, and on a
 // game that is not the owner's, each of the owner's companions, after them at the index of the entry it has there.
@@ -93,6 +101,7 @@ static Scratch *scratch;
 static atomic_int on;                   // a session has begun: the hook looks further
 static uint64_t thread, controller;
 static unsigned own_station, owner_station;
+static atomic_uint stations_in;         // byte e: the station whose game has the character in party entry e; 0: this one, or nobody
 static atomic_uint held_now;            // the entries held, for the main menu's question from any thread
 static Body bodies[BODIES];             // [station] for a player, [STATIONS + entry] for a companion; 0 unused
 #define BODY_EACH(b) for (Body *b = bodies + 1; b < bodies + BODIES; b++)
@@ -155,6 +164,7 @@ static struct {
     Tie skell;                          // the member's Skell and its object (11e)
     uint16_t skell_shown;               // the state that object had while the Skell stood; 0 while it is shown
 } companions[ENTRIES];
+static uint8_t levels[STATIONS + 1][COOP_LEVEL_BYTES];     // what each station's game told of its characters' levels
 static uint32_t world;                  // counts the characters this game's player has had
 
 int coop_players_register(void) {
@@ -164,7 +174,7 @@ int coop_players_register(void) {
 
 static void clear(void) {
     memset(bodies, 0, sizeof bodies);
-    atomic_store(&held_now, 0);
+    atomic_store(&held_now, 0), atomic_store(&stations_in, 0);
     memset(&own, 0, sizeof own);
     memset(&own_skell, 0, sizeof own_skell);
     own_skell_shown = 0;
@@ -172,6 +182,7 @@ static void clear(void) {
     reports_known = reports_rides = 0, own_rides = 0;
     memset(companion_reports, 0, sizeof companion_reports), own_companions_ride = 0;
     memset(companions, 0, sizeof companions);
+    memset(levels, 0, sizeof levels);
     dressed = 0;
     world = 0;
 }
@@ -669,6 +680,24 @@ int rt_coop_record_publish(Cpu *c) {
     return 1;
 }
 
+// A record about another game's character (a hit on it, its heal, a reaction, a buff) is applied by that character's game.
+// The game finds the station by the character's party entry in a table it fills by player number (main+0x4465a8, read
+// by main+0x45eb50): in a mission the two are the same. Here the first joined player stands in entry 3 on the owner's
+// game and has number 1, so the table had no station for it, and the game drops such a record (main+0x77724). The
+// answer comes from the entries this file gave out. Any thread may queue a record, so it reads one word the update sets.
+static void stations_set(void) {
+    unsigned in = 0;
+    BODY_EACH(b)
+        if (b->entry && b->entry < ENTRIES && (b->state == BUILDING || b->state == SHOWN))
+            in |= (b->from ? owner_station : b->station) << 8 * b->entry;
+    atomic_store_explicit(&stations_in, in, memory_order_release);
+}
+void rt_coop_record_station(Cpu *c) {
+    uint32_t entry = (uint32_t)c->x[1];
+    unsigned station = entry < ENTRIES ? atomic_load_explicit(&stations_in, memory_order_acquire) >> 8 * entry & 0xff : 0;
+    if (station) c->x[0] = station;
+}
+
 void coop_players_join(unsigned station) {
     if (station < 1 || station > STATIONS || station == own_station || player_of(station)->state != AWAY) return;
     player_of(station)->station = station;
@@ -726,6 +755,7 @@ int coop_players_leave(Cpu *c, unsigned station, uint64_t actor, int attached, i
     if (party_gone()) {
         BODY_EACH(b) b->entry = 0;
     }
+    if (station <= STATIONS) memset(levels[station], 0, sizeof levels[station]);    // the next one there tells its own
     int all = 1;
     BODY_EACH(b)
         if (b->station == station && b->state != AWAY && !body_leave(c, b, actor, attached, late)) all = 0;
@@ -1496,6 +1526,68 @@ static void riding(Cpu *c, Received *r, unsigned index, unsigned entry, uint64_t
                early ? ", at once" : "", r->attempts);
 }
 
+// ---- levels
+// A player's data go to the others when its object is made and after a change of gear, so a level gained in between would
+// stay unknown to them. Giving the object new data would make them build the character again, in the middle of the fight
+// that paid the level. So the levels go in a message of the session's own (coop_game.c, TYPE_LEVELS), and each game does
+// to the character here what the game's own walk over the party does (main+0x1791b0, copies of players too): the level to
+// the numbers object, then the part's numbers made again without filling HP. HP keep their share of the maximum until the
+// player's own next arrive; the game's level-up itself fills them, on the player's own game.
+int coop_players_levels(uint8_t out[COOP_LEVEL_BYTES]) {
+    uint64_t save = coop_u64(SAVE, 0);
+    memset(out, 0, COOP_LEVEL_BYTES);
+    if (!save) return 0;
+    out[0] = coop_u8(save, CHARACTER + LEVEL);      // the others are shown the player's own character, whoever leads
+    for (unsigned e = 1; own_station == owner_station && e < ENTRIES; e++) {
+        uint16_t number = 0;
+        uint64_t actor = companions[e].tie.object.object ? companion_actor(e) : 0;
+        if (actor && coop_read(actor + ACTOR_NUMBER, &number, sizeof number) && number < CHARACTERS)
+            out[e] = coop_u8(save, CHARACTER + CHARACTER_SIZE * number + LEVEL);
+    }
+    return out[0] != 0;
+}
+
+int coop_players_levels_given(unsigned station, const uint8_t *fields, size_t size) {
+    if (!station || station > STATIONS || size < COOP_LEVEL_BYTES) return 0;
+    memcpy(levels[station], fields, COOP_LEVEL_BYTES);
+    return 1;
+}
+
+static uint32_t part_get(Cpu *c, uint64_t part, unsigned slot) {
+    return (uint32_t)coop_call(c, coop_u64(coop_u64(part, 0), slot), part, 2, 0, 0, 0);
+}
+static void part_set(Cpu *c, uint64_t part, unsigned slot, uint32_t value) {
+    coop_call(c, coop_u64(coop_u64(part, 0), slot), part, value, 2, 0, 0);
+}
+static void level_follow(Cpu *c, const Body *b) {
+    uint8_t level = levels[b->station][b->from];
+    uint64_t data = records() + DATA + DATA_SIZE * b->entry, actor = coop_actor(entry_handle(b->entry));
+    uint8_t was = coop_u8(data, LEVEL);
+    // entry 0 is this game's own player, always
+    if (b->state != SHOWN || !b->entry || !level || level > LEVEL_TOP || level == was || entry_handle(b->entry) == b->leaving[0] ||
+        coop_u64(actor, 0) != CHARACTER_VTABLE)
+        return;
+    uint64_t part = coop_u64(actor, ACTOR_PART), numbers;
+    if (!part || !(coop_call(c, PART_IS, part, PART_CLASS, 0, 0, 0) & 1) ||
+        !(numbers = coop_call(c, COOP_MAIN(0x1ef060), actor, 0, 0, 0, 0)))
+        return;
+    // the record's own byte as well: it is what is compared above, so a level is given once whatever the object does
+    memcpy((void *)(uintptr_t)(data + LEVEL), &level, sizeof level);
+    coop_call(c, coop_u64(coop_u64(numbers, 0), NUMBERS_LEVEL_SET), numbers, level, 0, 0, 0);
+    uint32_t hp = part_get(c, part, PART_HP), most = part_get(c, part, PART_HP_MAX);
+    coop_call(c, coop_u64(coop_u64(part, 0), PART_REFRESH), part, 0, 0, 0, 0);
+    uint32_t now = part_get(c, part, PART_HP_MAX), tp = part_get(c, part, PART_TP_MAX);
+    if (hp && most && now) {
+        uint64_t share = (uint64_t)hp * now / most;
+        part_set(c, part, PART_HP_SET, share < 1 ? 1 : share > now ? now : (uint32_t)share);
+    }
+    if (part_get(c, part, PART_TP) > tp) part_set(c, part, PART_TP_SET, tp);
+    char who[24] = "player";
+    if (b->from) snprintf(who, sizeof who, "companion %u", b->from);
+    rt_log("coop: station %u's %s is level %u now, was %u (HP %u of %u, were %u of %u)", b->station, who, level, was,
+           part_get(c, part, PART_HP), now, hp, most);
+}
+
 // ---- once per update
 void coop_players_update(Cpu *c, uint64_t actor) {
     if (party_gone()) return;
@@ -1512,7 +1604,9 @@ void coop_players_update(Cpu *c, uint64_t actor) {
             continue;
         }
         if (b->state != AWAY) step(c, b);
+        if (b->state == SHOWN) level_follow(c, b);
     }
+    stations_set();
     skells_update(c);
     // after the players have taken their entries, so that an entry a player takes is not shown as a companion first
     if (own_station == owner_station) companions_update(c);

@@ -148,6 +148,23 @@ class Made(unittest.TestCase):
         self.assertIn(('bob', 'The things bob built'), credits.people(self.inc())['CONTRIBUTOR'])
         self.assertEqual(self.found(), [])
 
+    def test_sorted(self):
+        # the most commits first, each entry whole; equal and uncounted ones keep their order, the rest of the file too
+        def c(name):
+            return f'CREDIT_CONTRIBUTOR("{name}", "What {name} built")\n'
+        dave = 'CREDIT_CONTRIBUTOR_AS("dave", "Davey", "What "\n              "dave built")\n'
+        head, tail = 'CREDIT_COLLABORATOR("alice", "A")\n\n', '\nCREDIT_PROJECT("Some Recomp", "its authors")\n'
+        count = credits.commits([{'login': 'Dave', 'contributions': 9}, {'login': 'alice', 'contributions': 50},
+                                 {'name': 'Silent', 'contributions': 4}, {'name': 'who', 'contributions': 99}])
+        self.assertEqual(count, {'dave': 9, 'alice': 50, 's-ilent': 4})
+        text = head + c('bob') + c('carol') + c('s-ilent') + dave + tail
+        self.assertEqual(credits.sorted_inc(text, count), head + dave + c('s-ilent') + c('bob') + c('carol') + tail)
+        self.assertEqual(credits.sorted_inc(head + tail, count), head + tail)
+        self.assertEqual(credits.sorted_inc(head + c('bob') + '  ' + c('s-ilent') + tail, count),   # an indented entry too
+                         head + '  ' + c('s-ilent') + c('bob') + tail)
+        with self.assertRaises(ValueError):
+            credits.sorted_inc(head + c('bob') + '// a comment\n' + dave, count)
+
     def test_shown_name(self):
         # a contributor who goes by another name: both in the README, the GitHub name in row files and the changelog
         def named(shown):

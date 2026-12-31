@@ -2,6 +2,8 @@
 // string gets an id in ui_text.h and an entry in every language that has one (a missing entry falls back to English).
 // All languages have keyboard labels. Only rows with a menu title can be selected for the menu.
 #include <stdatomic.h>
+#include <stdlib.h>
+#include "ui/font_face.h"
 #include <string.h>
 
 #include "cfg.h"
@@ -231,6 +233,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_COOP_COPIED] = "Copied",
     [UI_COOP_RESTARTING] = "The squad is restarting.",
     [UI_COOP_YOURS] = "The squad is now yours.",
+    [UI_COOP_PORT_BUSY] = "Port %u is in use or blocked.",
     [UI_CHEATS_GROUP_SPEED] = "Moves this many times as fast.",
     [UI_CHEATS_GROUP_HOVER] = "Hold ZL to stay at the current height; while holding it, B goes up and X goes down. "
                               "The 20 m values are the console cheats: each press moves 20 m. 0.5 m Steps is for "
@@ -393,15 +396,18 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_BLOOM_ORIGINAL] = "Original", [UI_MENU_BLOOM_SOFT] = "Soft", [UI_MENU_BLOOM_STRONG] = "Strong", [UI_MENU_BLOOM_INTENSE] = "Intense",
     [UI_MENU_SIM_ONLINE_GROUP] = "Online",
     [UI_MENU_SIM_ONLINE] = "Online mode",
-    [UI_MENU_SIM_ONLINE_DESC] = "Simulated: online play with no server. Connect to Server (Online in the main "
-                                "menu) joins a squad that lives on this computer, with hourly squad tasks that "
-                                "pay Material Tickets. Off: online play as the game ships, which can't connect. "
-                                "Co-op (play with real players) and Hybrid (your division simulated, friends and "
-                                "private squads real) use the co-op add-on; while this row says \"Coming soon\" they "
-                                "run as Simulated. From Off or at the title screen, changes apply at once; otherwise later "
-                                "(the row says when).",
-    [UI_MENU_ONLINE_OFF] = "Off", [UI_MENU_ONLINE_SIMULATED] = "Simulated", [UI_MENU_ONLINE_COOP] = "Co-op",
+    [UI_MENU_SIM_ONLINE_DESC] = "Co-op (alpha): play with real players. Stay near each other for story "
+                                "scenes, and use Make a bug report for anything that feels off. For friends on "
+                                "other computers, turn on Open to other computers before you create a room. "
+                                "Hybrid: friends and private squads are real, your division is simulated. "
+                                "Simulated: Connect to Server (Online in the main menu) joins a squad on this "
+                                "computer, with hourly tasks that pay Material Tickets. Off: online play as the "
+                                "game ships, which can't connect. \"Coming soon\": Co-op and Hybrid run as "
+                                "Simulated. Changes apply at once from Off or at the title screen, otherwise when "
+                                "the row says.",
+    [UI_MENU_ONLINE_OFF] = "Off", [UI_MENU_ONLINE_SIMULATED] = "Simulated", [UI_MENU_ONLINE_COOP] = "Co-op", [UI_MENU_ONLINE_COOP_ALPHA] = "Co-op (alpha)",
     [UI_MENU_ONLINE_HYBRID] = "Hybrid", [UI_MENU_ONLINE_SOON] = "Coming soon",
+    [UI_MENU_ONLINE_ALPHA] = "Something off? Make a bug report.",
     [UI_MENU_ONLINE_PENDING] = "Applies at the title screen", [UI_MENU_ONLINE_RESTART] = "Applies at the next start",
     [UI_MENU_SIM_ACTIVITY] = "Squad activity",
     [UI_MENU_SIM_ACTIVITY_DESC] = "How many of your squad mates are online. It follows this computer's clock: quietest "
@@ -416,6 +422,20 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_COOP_PLAYERS_DESC] = "How many players a co-op room you create takes, you included. A room keeps the number "
                                   "until it ends.",
     [UI_MENU_COOP_PLAYERS_NOTE] = "Needs Online mode Co-op or Hybrid.",
+    [UI_MENU_COOP_NETWORK] = "Open to other computers",
+    [UI_MENU_COOP_NETWORK_DESC] = "On: a room you create can be joined from other computers, and its passcode is an invite to send to a friend. The invite holds your address, so send it only to friends. Off (default): the room is for games on this computer only. Joining a friend needs no setting. A change applies to the next room you create.",
+    [UI_MENU_COOP_PORT] = "Port",
+    [UI_MENU_COOP_PORT_DESC] = "The UDP port of a room you create. Empty: 24872 for a room open to other computers, any free port for a room on this computer only. 0: any free port. A change applies to the next room.",
+    [UI_MENU_COOP_PORT_ANY] = "Any",
+    [UI_MENU_COOP_PORT_PROMPT] = "Port for your co-op rooms (empty: the default)",
+    [UI_MENU_COOP_PORT_BAD] = "Not a port (0 to 65535): kept as before.",
+    [UI_MENU_COOP_ADDRESS] = "Address",
+    [UI_MENU_COOP_ADDRESS_DESC] = "Your address for the invite, besides this computer's own: your VPN address, or your router's public address with the port forwarded (a.b.c.d or a.b.c.d:port, up to three). Whoever makes the room again after its creator leaves needs their own here too. A change applies to the next room you create or join.",
+    [UI_MENU_COOP_ADDRESS_WHEN] = "Needed for friends outside your home network, over a VPN or the internet.",
+    [UI_MENU_COOP_ADDRESS_SET] = "Set",
+    [UI_MENU_COOP_ADDRESS_NONE] = "None",
+    [UI_MENU_COOP_ADDRESS_PROMPT] = "Your VPN or public address, up to three with commas (empty: none)",
+    [UI_MENU_COOP_ADDRESS_BAD] = "Not an address: kept as before.",
     [UI_MENU_GRASS] = "Grass distance",
     [UI_MENU_GRASS_DESC] = "How far from the camera grass loads and is drawn. Original keeps the game's ranges (10 to 90 m "
                            "per grass layer); higher values multiply them, so grass appears further away and its denser "
@@ -888,6 +908,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_UPD_CHECK] = "Check for updates",
     [UI_UPD_CHECK_DESC] = "Daily: once a day, at the title screen, the game asks GitHub whether a newer release of XCX Recomp is out. When one is, a card says so on the title screen, and the version at the top right of this menu opens its notes. Once a day, in play, most mods from the mod library are updated too; the new versions are used from the next start. Nothing is sent but the requests.\n\nOff: no check, and mods are only updated when you do it.",
     [UI_UPD_DAILY] = "Daily",
+    [UI_UPD_TESTS] = "Offer test builds",
+    [UI_UPD_TESTS_DESC] = "On: the update check also offers test builds of the next version (such as 0.4.0-rc1), for players who want to help test it. They can have bugs. Your saves are backed up before every update.\n\nOff: only finished releases, and a downloaded test build that is not installed yet is removed. If you are on a test build, you are still offered the later ones of the same version, and then its release.",
     [UI_UPD_LAUNCHER_NOTE] = "RecompLauncher keeps this game up to date.",
     [UI_UPD_GET] = "Update",
     [UI_UPD_GET_AGAIN] = "Try again",
@@ -961,10 +983,13 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_WN_TITLE] = "What's new in %s",
     [UI_WN_NAME] = "What's new",
     [UI_WN_TRY] = "Try it",
+    [UI_WN_OPEN] = "Open",
     [UI_WN_THANKS] = "Thanks to the people who made %s",
-    [UI_WN_ALSO] = "Also new",
+    [UI_WN_FEATURES] = "New features",
+    [UI_WN_MODS] = "New mods",
     [UI_WN_EVERY] = "Every change",
-    [UI_WN_MOD] = "Mod:",
+    [UI_WN_EARLIER] = "Earlier releases",
+    [UI_WN_SKIPPED] = "Releases you skipped: %s",
     [UI_WN_ROW] = "What's new after an update",
     [UI_WN_ROW_DESC] = "On: the first time the game starts after an update, the title screen opens a window with the new version's highlights, the people who made it and every change. A highlight that adds a setting has Try it, which takes you to that setting. It shows once per version and needs no connection.\n\nOff: never.",
     [UI_SAVE_NEEDS_MOD] = "Needs %s",
@@ -2071,7 +2096,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_SIM_ONLINE_GROUP] = "在线",
     [UI_MENU_SIM_ONLINE] = "在线模式",
     [UI_MENU_SIM_ONLINE_DESC] = "模拟：无需服务器的在线游玩。“连接到服务器”（主菜单中的“在线”）会加入一个只存在于本机的小队，每小时有可赚取材料券的小队任务。关：游戏原本的在线功能，无法连接。联机（与真实玩家一起游玩）和混合（所属军团小队为模拟，好友和私人小队为真人）使用联机插件；此处显示“即将推出”时，按模拟运行。从“关”切换或在标题画面更改时立即生效；其他情况稍后生效（行下方会注明）。",
-    [UI_MENU_ONLINE_OFF] = "关", [UI_MENU_ONLINE_SIMULATED] = "模拟", [UI_MENU_ONLINE_COOP] = "联机",
+    [UI_MENU_ONLINE_OFF] = "关", [UI_MENU_ONLINE_SIMULATED] = "模拟", [UI_MENU_ONLINE_COOP] = "联机", [UI_MENU_ONLINE_COOP_ALPHA] = "联机（Alpha）",
     [UI_MENU_ONLINE_HYBRID] = "混合", [UI_MENU_ONLINE_SOON] = "即将推出", [UI_MENU_ONLINE_PENDING] = "将在标题画面生效", [UI_MENU_ONLINE_RESTART] = "重启后生效",
     [UI_MENU_SIM_ACTIVITY] = "小队活跃度",
     [UI_MENU_SIM_ACTIVITY_DESC] = "有多少小队队友在线。跟随本机时钟：深夜最少，傍晚和周末最多。安静：夜里几人，周末傍晚最多约14人。平稳：约7到24人。热闹：夜里约12人，傍晚常常满32人。小队越热闹，完成小队任务越快。几秒内生效。",
@@ -2081,6 +2106,20 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_COOP_PLAYERS] = "联机人数",
     [UI_MENU_COOP_PLAYERS_DESC] = "你创建的联机房间最多容纳几名玩家（包括你）。房间在结束前保持这个人数。",
     [UI_MENU_COOP_PLAYERS_NOTE] = "需要在线模式为联机或混合。",
+    [UI_MENU_COOP_NETWORK] = "对其他电脑开放",
+    [UI_MENU_COOP_NETWORK_DESC] = "开：其他电脑可以加入你创建的房间，房间的密码是发给好友的邀请码。邀请码包含你的地址，请只发给好友。关（默认）：房间仅供本机上的游戏使用。加入好友的房间无需任何设置。变更从下一次创建房间起生效。",
+    [UI_MENU_COOP_PORT] = "端口",
+    [UI_MENU_COOP_PORT_DESC] = "你创建的房间使用的 UDP 端口。留空：对其他电脑开放的房间使用 24872，仅限本机的房间使用任意空闲端口。0：任意空闲端口。变更从下一个房间起生效。",
+    [UI_MENU_COOP_PORT_ANY] = "任意",
+    [UI_MENU_COOP_PORT_PROMPT] = "联机房间的端口（留空：默认）",
+    [UI_MENU_COOP_PORT_BAD] = "不是端口（0 到 65535）：保持原样。",
+    [UI_MENU_COOP_ADDRESS] = "地址",
+    [UI_MENU_COOP_ADDRESS_DESC] = "除本机地址外写入邀请码的你的地址：VPN 地址，或已转发端口的路由器公网地址（a.b.c.d 或 a.b.c.d:port，最多三个）。房主离开后重新建立房间的玩家也需要在此填写自己的地址。变更从下一次创建或加入房间起生效。",
+    [UI_MENU_COOP_ADDRESS_WHEN] = "与家庭网络之外的好友通过 VPN 或互联网联机时需要。",
+    [UI_MENU_COOP_ADDRESS_SET] = "已设置",
+    [UI_MENU_COOP_ADDRESS_NONE] = "无",
+    [UI_MENU_COOP_ADDRESS_PROMPT] = "VPN 或公网地址，用逗号分隔最多三个（留空：无）",
+    [UI_MENU_COOP_ADDRESS_BAD] = "不是地址：保持原样。",
     [UI_MENU_VOLUME] = "音量",
     [UI_MENU_VOLUME_DESC] = "游戏的主音量。",
     [UI_MENU_SPEAKER_SETUP] = "扬声器配置",
@@ -2600,6 +2639,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_COOP_COPIED] = "Copied",
     [UI_COOP_RESTARTING] = "特遣队正在重新建立。",
     [UI_COOP_YOURS] = "特遣队现在由你主持。",
+    [UI_COOP_PORT_BUSY] = "端口 %u 被占用或被阻止。",
     [UI_CHEATS_GROUP_SPEED] = "移动速度变为这个倍数。",
     [UI_CHEATS_GROUP_HOVER] = "按住 ZL 停留在当前高度；按住时，B 上升，X 下降。20 m 的选项是主机版金手指：每按一次移动 20 米。"
                               "0.5 m Steps 适合步行时的平台边缘、洞穴和室内：每按一次移动半米，按住 B 或 X 则持续缓慢移动。",
@@ -2705,10 +2745,13 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_CREATOR_RESET] = "重置",
     [UI_WN_TITLE] = "%s 的新内容",
     [UI_WN_TRY] = "试试看",
+    [UI_WN_OPEN] = "打开",
     [UI_WN_THANKS] = "感谢制作 %s 的各位",
-    [UI_WN_ALSO] = "其他新内容",
+    [UI_WN_FEATURES] = "新功能",
+    [UI_WN_MODS] = "新模组",
     [UI_WN_EVERY] = "所有更改",
-    [UI_WN_MOD] = "模组：",
+    [UI_WN_EARLIER] = "早期版本",
+    [UI_WN_SKIPPED] = "你跳过的版本：%s",
     [UI_WN_ROW] = "更新后显示新内容",
     [UI_WN_ROW_DESC] = "开：更新后首次启动游戏时，标题画面会打开一个窗口，介绍新版本的亮点、参与制作的人员以及所有更改。带有设置的亮点有“试试看”，可直接跳到该设置。每个版本只显示一次，无需联网。\n\n关：从不显示。",
     [UI_CAT_SN_THIS_ONE] = "你有 %d 个存档需要此模组。模组关闭时，游戏会在读取前询问。",
@@ -3635,6 +3678,33 @@ const char *ui_text_in(const char *lang, UiTextId id) {
 
 const char *ui_text(UiTextId id) { return ui_text_in(ui_text_lang(ov_language()), id); }
 
+// Keep settings in the UI. Standalone tools also link the platform layer without the game configuration.
+uint8_t *menu_font_read(const char *lang, char *path, size_t cap, uint64_t *size, int *face) {
+    const char *setting = cfg_value("XCX_MENU_FONT_FONTCONFIG");
+    int use_fc = !setting || strcmp(setting, "0") != 0;
+    int preferred = 0;
+#ifdef _WIN32
+    use_fc = 0;
+#else
+    // The fixed Noto collection orders its faces JP, KR, SC, TC.
+    if (!strcmp(lang, "ko")) preferred = 1;
+    if (!strcmp(lang, "zh-Hans")) preferred = 2;
+    if (!strcmp(lang, "zh-Hant")) preferred = 3;
+#endif
+    // A fontconfig match can be unreadable or have no face supported by the atlas builder.
+    // Retry without fontconfig so it cannot hide a usable fixed-path Noto installation.
+    for (; use_fc >= 0; use_fc--) {
+        int fallback;
+        if (!plat_font_path(lang, path, cap, use_fc, &fallback)) break;
+        uint8_t *data = plat_file_read(path, size);
+        if (!data) continue;
+        *face = menu_font_face(data, *size, preferred, fallback);
+        if (*face >= 0) return data;
+        free(data);
+    }
+    return NULL;
+}
+
 // A menu can change while the game runs. Return only stable catalog pointers, never the
 // setting buffer or a temporary normalized tag. Keep the user's selection if a font is missing.
 static const char *resolve_menu_lang(void) {
@@ -3645,7 +3715,11 @@ static const char *resolve_menu_lang(void) {
     if (!row || !row->text[UI_MENU_TITLE]) return "en";
     if (!strcmp(tag.lang, "zh") || !strcmp(code, "ja") || !strcmp(code, "ko")) {
         char path[512];
-        if (!plat_font_path(code, path, sizeof path) || plat_file_size(path) <= 100) return "en";
+        int face;
+        uint64_t size;
+        uint8_t *data = menu_font_read(code, path, sizeof path, &size, &face);
+        if (!data) return "en";
+        free(data);
     }
     return row->lang;
 }

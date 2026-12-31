@@ -175,6 +175,10 @@
 # Chinese, Japanese and Korean require a matching system font. Without one the menu uses English.
 # This setting does not change the game's text or voices.
 # menu_lang =
+# Linux only: ask fontconfig for a CJK menu font instead of the fixed system paths. 0 keeps the fixed paths, for a
+# fontconfig that resolves to a face the font parser cannot read. The XCX_MENU_FONT environment variable names a font
+# file for every CJK language and wins over both. Default: 1.
+# menu_font_fontconfig = 1
 # Real minutes a game day lasts on the in-game clock (the F1 menu's Game tab, Day length). 24 (default) is the game's
 # own, a game minute each second; 12 runs the clock twice as fast, 48 half as fast, 0 stops it (a time change in the
 # game's own menu still moves it). 1 to 1440 (shorter counts as 1), or 0; a value between the menu's steps works too and shows in the
@@ -222,6 +226,13 @@
 # Co-op players (the Game tab, under Online mode, with the built-in co-op add-on on): how many players a room you
 # create takes, you included: 2 (default), 3 or 4. A room keeps the number until it ends.
 # coop_players = 2
+# Open to other computers, Port and Address (the Game tab, under Online mode, with the built-in co-op add-on on), for a
+# room you create (docs/coop-with-friends.md). coop_network 1: friends on other computers can join with the invite; 0
+# (default): this computer only. coop_port: the room's UDP port; unset, 24872 for a room open to other computers and any
+# free one otherwise. coop_address: your VPN or router address for the invite, a.b.c.d or a.b.c.d:port, up to three.
+# coop_network = 0
+# coop_port = 24872
+# coop_address =
 # Squad activity (the Game tab, under Online mode): how many squad mates are online, following this computer's
 # clock (quietest overnight, busiest in the evening and at weekends). quiet: a few at night, up to about 14 on weekend
 # evenings; steady (default): about 7 to 24; lively: about 12 at night and often the full 32 in the evening. Busier
@@ -234,6 +245,10 @@
 # the library's list and downloads new versions of the ones installed, for the next start. Nothing is sent but the
 # requests. off: neither. Never under RecompLauncher, which keeps the game up to date itself.
 # update_check = daily
+# Offer test builds (the Game tab, group Updates): 1 also offers release candidates of the next version, such as
+# 0.4.0-rc1, which can have bugs. 0 (default): only releases; a game that is itself a candidate still hears of the later
+# ones of its own version and of its release.
+# update_test_builds = 0
 # What's new after an update (the Game tab, group Updates): 1 (default) shows the new version's highlights, notes and
 # contributors once, at the title screen, on the first start after an update. 0: never.
 # whats_new = 1

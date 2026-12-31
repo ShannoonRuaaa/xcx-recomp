@@ -31,7 +31,8 @@ enemy; an enemy body's factory (main+0xfcc90) and the placement's set-up of the 
 note where the bodies that are spawned locally come from; and an enemy object's step after a read (main+0x43b77c), where
 another game notes the
 owner's enemies to build copies of. And one for bosses (runtime/coop_bosses.c): a spawner's condition method
-(main+0x383cd0), which answers "passes" on the owner's game for a spawner it asked for another game. And the owner's
+(main+0x383cd0), which answers "passes" on the owner's game for a spawner it asked for another game, and a spawner's
+request (main+0x3835a4), where the owner's own quest takes a boss up that was placed for another game. And the owner's
 Active Members press handler (main+0x89d2bc), where an entry another game's player holds is refused as the avatar's is.
 And the command that places a party member (main+0x123890), left out for a member that was asked back after another
 player left when a change of scene has already built it.
@@ -51,7 +52,15 @@ Skell that stand there (main+0x44661c), which is right in a mission only. The tw
 (main+0x44663c, main+0x446664) get a number without an entry instead. When a session is over, the game
 tells a part of the world (the call at main+0x446e78), which is gone once the player is back at the title: the call is
 left out then. When the event receiver has looked up an event record's actor (the call at main+0x4413fc), the
-records of a received Skell that does not stand yet are kept for it. Another build gets no hook.
+records of a received Skell that does not stand yet are kept for it. A battle's end stops the enemies until the Battle
+Spoils window is closed: in a session it lets them go once it has asked for the window (after the call at main+0x6984c),
+not in its last step (the call at main+0x698a8). The window's own pause (the call at main+0x79c8b4, undone at main+0x79f26c)
+is left out. The spoils that came while the window was open are kept before its closing clears the list (the call at
+main+0x79f238), and go back into it when a battle's end is about to ask for the window (main+0x40a58c). The game sends a record about
+another game's character (a hit, a heal, a reaction, a buff) to the station whose player has the number of that
+character's party entry (main+0x45eb50, the call at main+0x820ec); it gets the station that character comes from. The same
+lookup for a soul voice's cue (main+0x6a240) is left alone: the cue names a party entry, which is another one there.
+Another build gets no hook.
 """
 
 BUILD = 'ec4ed46bbc4a9ebbe7ce0af7a4a8ebbc09e5724a'
@@ -62,8 +71,15 @@ LEFT_CALLS = {0x44663c: 0x174eec, 0x446664: 0x1751f8}   # a left station's chara
 OVER_CALL, OVER_TARGET = 0x446e78, 0x166ec8             # the end of a session, told to a part of the world
 DEFEAT_CALL, DEFEAT_TARGET = 0x1a426c, 0x48088          # a death handler's actor, right after the defeat call or its skip
 EVENT_CALL, EVENT_TARGET = 0x4413fc, 0x1f57d0           # an event record's actor, looked up by the record's id
+SPOILS_HOLD, SPOILS_RELEASE, SPOILS_TARGET = 0x79c8b4, 0x79f26c, 0x41e638   # the spoils window's pause of the enemies
+ASKED_CALL, ASKED_TARGET = 0x6984c, 0x203884         # a battle's end, right after it asked for the spoils window
+CLEAR_CALL, CLEAR_TARGET = 0x79f238, 0x83ea0         # the window's closing clears the list of spoils
+END_CALL, END_TARGET = 0x698a8, 0xf30e0              # and is over: its pause given back
+TO_CALL, TO_TARGET = 0x820ec, 0x45eb50   # the station a record about a character goes to
 CALLS = {UPDATE_CALL: UPDATE_TARGET, **LEFT_CALLS, OVER_CALL: OVER_TARGET, DEFEAT_CALL: DEFEAT_TARGET,
-         EVENT_CALL: EVENT_TARGET}
+         EVENT_CALL: EVENT_TARGET, SPOILS_HOLD: SPOILS_TARGET, SPOILS_RELEASE: SPOILS_TARGET,
+         ASKED_CALL: ASKED_TARGET, END_CALL: END_TARGET, CLEAR_CALL: CLEAR_TARGET,
+         TO_CALL: TO_TARGET}
 HOOKS = {
     0x3bb5f0: 'if (rt_coop_start_host(c)) return;',
     0x3bbe90: 'if (rt_coop_start_join(c)) return;',
@@ -87,6 +103,7 @@ HOOKS = {
     0x382a10: 'rt_coop_enemy_spawners(c);',
     0x383e40: 'if (rt_coop_enemy_placement(c)) return;',
     0x383cd0: 'if (rt_coop_boss_condition(c)) return;',
+    0x3835a4: 'rt_coop_boss_requested(c);',
     0x384c60: 'if (rt_coop_enemy_spawn(c)) return;',
     0xfcc90: 'rt_coop_enemy_body(c);',
     0x384f70: 'rt_coop_enemy_placed(c);',
@@ -95,6 +112,7 @@ HOOKS = {
     0x123890: 'if (rt_coop_member_place(c)) return;',
     0x52050: 'if (rt_coop_enemy_engage(c)) return;',
     0x1f0a30: 'rt_coop_enemy_counted(c);',
+    0x40a58c: 'rt_coop_spoils_due(c);',
     0x1fdbfc: 'rt_coop_skell_ai_event(c);',
     0x1ef3fc: 'if (rt_coop_skell_copy_target(c)) return;',
 }
@@ -110,6 +128,13 @@ WORDS = {
     DEFEAT_CALL: 0x97fa8f87,  # bl main+0x48088
     EVENT_CALL: 0x97f6d0f5,   # bl main+0x1f57d0: the actor of an event record, into [x29, #-4]
     0x441408: 0x540045a0,     # b.eq main+0x441cbc: no actor, and the record is dropped
+    ASKED_CALL: 0x9406680e,   # bl main+0x203884
+    TO_CALL: 0x940f7299,      # bl main+0x45eb50: a hit, heal, reaction or buff for another game's character
+    END_CALL: 0x9402260e,     # bl main+0xf30e0 (groups 0x38000, 0)
+    0x40a58c: 0xa9bf7bfd,     # stp x29, x30, [sp, #-0x10]!
+    CLEAR_CALL: 0x97e3931a,   # bl main+0x83ea0 (the list of spoils, 0: all of it)
+    SPOILS_HOLD: 0x97f20761,  # bl main+0x41e638 (groups 0x30000, 1)
+    SPOILS_RELEASE: 0x97f1fcf3,   # bl main+0x41e638 (groups 0x30000, 0)
     0x3bb5f0: 0xd10343ff,     # sub sp, sp, #0xd0
     0x3bbe90: 0xd10343ff,     # sub sp, sp, #0xd0
     0x4df2a0: 0xa9bf7bfd,     # stp x29, x30, [sp, #-0x10]!
@@ -135,6 +160,7 @@ WORDS = {
     0x382a70: 0x9136c108,     # (the add)
     0x383e40: 0xd10543ff,     # sub sp, sp, #0x150
     0x383cd0: 0xa9be7bfd,     # stp x29, x30, [sp, #-0x20]!
+    0x3835a4: 0x394ab008,     # ldrb w8, [x0, #0x2ac]
     0x384c60: 0xd10283ff,     # sub sp, sp, #0xa0
     0xfcc90: 0xa9ba7bfd,      # stp x29, x30, [sp, #-0x60]!
     0x384f70: 0xb40014a0,     # cbz x0, ...
@@ -184,8 +210,18 @@ def call(mod, address, target):
         return f'if (!rt_coop_start_over(c)) f_{target:x}(c);'
     if site == DEFEAT_CALL:
         return f'f_{target:x}(c); rt_coop_enemy_defeated(c);'
+    if site == TO_CALL:
+        return f'f_{target:x}(c); rt_coop_record_station(c);'
     if site == EVENT_CALL:
         return f'f_{target:x}(c); rt_coop_skell_event(c);'
+    if site == ASKED_CALL:
+        return f'f_{target:x}(c); rt_coop_spoils_asked(c);'
+    if site == CLEAR_CALL:
+        return f'rt_coop_spoils_closing(c); f_{target:x}(c);'
+    if site == END_CALL:
+        return f'if (!rt_coop_battle_over(c)) f_{target:x}(c);'
+    if site in (SPOILS_HOLD, SPOILS_RELEASE):
+        return f'if (!rt_coop_spoils_hold(c)) f_{target:x}(c);'
     return f'f_{target:x}(c); rt_coop_controller_update(c, c->x[19]);'   # x19: the controller, kept by the callee
 
 

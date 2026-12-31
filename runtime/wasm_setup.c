@@ -49,6 +49,8 @@ static int setup_at(const char *path, const char *old, WasmSetup *t) {
     return programs_in(path, t);
 }
 
+// A release candidate's number in what follows the digits ("-rc2"); a release comes after all of its candidates.
+static unsigned long candidate(const char *s) { return strncmp(s, "-rc", 3) ? (unsigned long)-1 : strtoul(s + 3, NULL, 10); }
 // Whether version a (0.10.0) is newer than b.
 static int newer(const char *a, const char *b) {
     for (;; a++, b++) {
@@ -56,6 +58,7 @@ static int newer(const char *a, const char *b) {
         const unsigned long x = strtoul(a, &ea, 10), y = strtoul(b, &eb, 10);
         if (x != y) return x > y;
         a = ea, b = eb;
+        if (*a != '.' && *b != '.') return candidate(a) > candidate(b);
         if (*a != '.' || *b != '.') return *a == '.';
     }
 }

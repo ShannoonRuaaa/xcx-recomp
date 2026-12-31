@@ -8,7 +8,7 @@ mod and no idea why.
 A mod opts out of that with two keys in its `mod.json` ([mod-state.md](mod-state.md)):
 
 ```json
-{ "id": "classic.ending", "version": "1", "all_or_nothing": true, "game_versions": ["2.0.0"] }
+{ "id": "my-mod", "version": "1", "all_or_nothing": true, "game_versions": ["2.0.0"] }
 ```
 
 - **`all_or_nothing`**: `true` or `false` (the default). With `true`, every file of the mod is checked against the
@@ -51,7 +51,7 @@ mod's `requires` and its numbers (`mod_strict.c`):
 - Two mods changing the same value are settled by priority as always. All or nothing is about the game's files, not
   about other mods.
 - Before the game's archive is mounted nothing can be read: the mod is asked again once it is, before the game opens
-  any of its files. A check that meets a merge made ahead (the Mods tab's) lets the mod in for this look.
+  any of its files. A check that meets a merge made ahead (while the F1 menu is open) lets the mod in for this look.
 - A file that can't be looked at for a reason of the game's (out of memory, the game's copy can't be read) lets the
   mod in, with a line in the log; the merge at the file's open then says what it does.
 - A mod with variants ([mod-settings.md](mod-settings.md), "Variants") is checked once with `romfs/` alone and once with
@@ -68,10 +68,11 @@ mod's `requires` and its numbers (`mod_strict.c`):
   for a mod whose `requires` is unmet ([mod-state.md](mod-state.md), "Mods that need a capability"). Its numbers stay
   handed out, so no other mod's numbers move.
 - **The switch stays on.** That is the player's choice. A build or a mod update that fits again uses it with no clicks.
-- **The mod's page and the Load order tab** (F1 > Mods) say it: "On, not applied: all or nothing, and
-  not all of it fits this game, so none of it is used." followed by the first file and why (and how many more), or
+- **The Load order tab** of the Mod Catalog says it: "On, not applied: all or nothing, and not all of it fits this
+  game, so none of it is used." followed by the first file and why (and how many more). **The mod's page** gives that
+  file and why, under **Compatibility**. For another game version both say
   "On, not applied: made for game version 1.0.1; this game is 2.0.0".
-- **A start notice**: a line in the top left corner once the title screen or the world is up ("Mod Classic: Ending was
+- **A start notice**: a line in the top left corner once the title screen or the world is up ("Mod Traveling Cook was
   not applied. Its row in Mods in the F1 menu says why."), for 20 seconds or until the F1 menu opens. It
   shows once per build and set of such mods (`mods/mod-notice.txt`, reset when every mod fits again), so the player
   sees it after the update that caused it, not at every start.
@@ -100,5 +101,5 @@ a start.
 Only mods that ask for it are looked at, and only those with files of the game's to change. A data table is merged once
 more for the check: 20 to 150 ms for each of five real table mods (the first is the slowest: the game's file is read
 cold). That runs on the thread that looks at the mods list when it changes: at a start, a game thread opening its first
-file (which waits for it, so no table is used before its mod is judged); after a switch in the Mods tab, the thread that
+file (which waits for it, so no table is used before its mod is judged); after a switch in the Mod Catalog, the thread that
 draws the F1 menu. The answer is kept for the rest of the run, and a start checks again.

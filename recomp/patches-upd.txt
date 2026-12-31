@@ -68,6 +68,12 @@ site xcx60 main 1e28e0 1e204100 @page:x9 bd404d20 1e200900
 site xcx60 main 289734 2d0002c0 @page:x8 bd404d01 1e210801 2d0002c1
 site xcx60 main 280134 bd447500 bd447100
 site xcx60 main 289abc 1e200920 bd4006c1 1e200820
+# Emitters with the byte +0xce set, such as the rings of an answered Soul Voice, ignore that step: the emitter update
+# (main+0x286920) steps their clock by a constant 1.0 a frame (s10, picked at main+0x286d7c), so above 30 fps they were
+# over too soon, 4 times at 120 fps. s10 is scaled by the page's +0x4c (30 / frame rate). A spawn pre-warm (x20, its
+# emitter group, is set; the per-frame calls pass 0) runs a count of whole steps in one go and keeps the 1.0. x8 and s0
+# are rewritten before their next use on every path.
+site xcx60 main 286974 b4000860 b5000014@4 @page:x8 bd404d00 1e20094a b4000860
 
 # Cutscene choices (issue #233): the event clock's frame (+0x14 of the object at [main+0x26d4d48]) advances by the
 # event step, 30 fps frames (30 * the frame time, main+0x2dcb14), so unless that step is exact in binary (1, 1/2, 1/4:
@@ -482,20 +488,31 @@ site xcx60 main 2b969c 11000508 @page:x10 bd404d41 11000508 1e220100 1e211800 1e
 # an actor component's update (main+0x1afb68, from the virtual main+0x18da60) saves its per-frame step s0 into s8 at
 # main+0x1afba8 and uses s8 for both the [x20+0x2124] dynamics fade-in/fade-out weight (+0.2/-0.5 per frame) and the
 # s8 * 1/30 s solver step (main+0x1affc8), so scale s8 by page[+0x4c] once at main+0x1afba8 (x9 and s29 are dead; x8
-# is live for cbnz at 1afbac). A model's update (main+0x114ff4) steps each of its up to ten dynamics by a fixed 1/30 s
+# is live for cbnz at 1afbac). A model's update (main+0x114efc) steps each of its up to ten dynamics by a fixed 1/30 s
 # whenever its step is not 0 (main+0x1155f8); each 1/30 is the patch page's +0x78 instead, 1 / the frame rate shown
-# (1/30 s in a 30 fps cutscene, where +0x40 is 1/60 s with two vsyncs a frame). x8 only builds the constant at each.
+# (1/30 s in a 30 fps cutscene, where +0x40 is 1/60 s with two vsyncs a frame). Model activation (main+0x115354) runs
+# a fixed 120-iteration prewarm loop (w19 counts 120 down to 1) calling main+0x11546c, so using page[+0x78] there
+# shrank a 4.0 s prewarm to 0.73 s at 165 fps (#684). Above 30 fps (page[+0x4c] < 1.0), main+0x115360 negates s0 as a
+# negative sentinel for the first 104 iterations (w19 > 16; 0.0 stays equal to 0.0 on fcmp) and leaves the final 16
+# iterations at runtime page[+0x78], the step the dynamics that runtime/cloth_step.c doesn't drive go on with.
+# main+0x11546c has only two callers (main+0x114efc with a non-negative frame delta and main+0x115368); main+0x115480
+# records s0 < 0.0 in the unused stack slot [sp, #0x18] (main+0x11546c saves x29/x30 at [sp] and x19 at [sp, #0x10]),
+# and each slot keeps 1/30 s when [sp, #0x18] is nonzero. x8 and s16-s17 are dead at main+0x115360, and w8 and v16 at
+# main+0x115480. At main+0x115600..0x115790, x8 already holds the low 16 bits (0x8889) of 1/30 (overwritten on the
+# page[+0x78] path) and x9 is dead.
 site xcx60 main 1afba8 1e204008 @page:x9 bd404d3d 1e3d0808
-site xcx60 main 115600 72a7a108 @page:x8 b9407908
-site xcx60 main 11562c 72a7a108 @page:x8 b9407908
-site xcx60 main 115658 72a7a108 @page:x8 b9407908
-site xcx60 main 115684 72a7a108 @page:x8 b9407908
-site xcx60 main 1156b0 72a7a108 @page:x8 b9407908
-site xcx60 main 1156dc 72a7a108 @page:x8 b9407908
-site xcx60 main 115708 72a7a108 @page:x8 b9407908
-site xcx60 main 115734 72a7a108 @page:x8 b9407908
-site xcx60 main 115760 72a7a108 @page:x8 b9407908
-site xcx60 main 115790 72a7a108 @page:x8 b9407908
+site xcx60 main 115360 1e204120 1e204120 51004668 37f80008@10 @page:x8 bd404d10 1e2e1011 2eb0e630 1e214011 2e601e30 1e204200
+site xcx60 main 115480 1e202008 0ea0e810 1e260208 b9001be8 1e202008
+site xcx60 main 115600 72a7a108 72a7a108 b9401be9 35000009@5 @page:x8 b9407908
+site xcx60 main 11562c 72a7a108 72a7a108 b9401be9 35000009@5 @page:x8 b9407908
+site xcx60 main 115658 72a7a108 72a7a108 b9401be9 35000009@5 @page:x8 b9407908
+site xcx60 main 115684 72a7a108 72a7a108 b9401be9 35000009@5 @page:x8 b9407908
+site xcx60 main 1156b0 72a7a108 72a7a108 b9401be9 35000009@5 @page:x8 b9407908
+site xcx60 main 1156dc 72a7a108 72a7a108 b9401be9 35000009@5 @page:x8 b9407908
+site xcx60 main 115708 72a7a108 72a7a108 b9401be9 35000009@5 @page:x8 b9407908
+site xcx60 main 115734 72a7a108 72a7a108 b9401be9 35000009@5 @page:x8 b9407908
+site xcx60 main 115760 72a7a108 72a7a108 b9401be9 35000009@5 @page:x8 b9407908
+site xcx60 main 115790 72a7a108 72a7a108 b9401be9 35000009@5 @page:x8 b9407908
 # Menu value tweens (#263: the AM Terminal's level bar filled almost at once above 30 fps). Menus animate a gauge or a
 # number with a small record {value, from, to, time, duration, running}: each update adds a fixed 1/30 s to the time,
 # eases time / duration and stores from + (to - from) * eased as the value, then stops at the duration (main+0x8d1fb4

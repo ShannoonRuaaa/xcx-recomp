@@ -4,9 +4,7 @@ The Mod Catalog shows every mod you have as a card with a picture. You can searc
 without leaving the game. Every card opens a page with more about the mod. It holds the mods that come with XCX Recomp, the ones you
 installed, and the ones you can install from the community library.
 
-![The Mod Catalog: nine mods as cards with pictures, four of them with a tick because they are on, under the filters and the search box.](images/mod-catalog-grid.webp)
-
-Some of the mods in the picture are examples made for it.
+![The Mod Catalog: the nine mods that come with the game as cards with pictures, four of them with a check mark because they are on, under the tabs, the filters and the search box.](images/mod-catalog-grid.webp)
 
 Open it with F1 > **Mods** > **Open the Mod Catalog**. On a controller, press - and + together (View and Menu on an Xbox
 controller) to open the F1 menu. The catalog works with a controller, or with a mouse and keyboard.
@@ -45,6 +43,7 @@ Square and Y is Triangle.
 | Turn a mod on or off, or install it, on its card or its page | X | Space, or click the switch on its page |
 | Search | Y | Ctrl+F or /, or click the search box |
 | In the grid: [Install from a file](mod-catalog/installing.md#install-from-a-file) | View or - | I |
+| Change the tab of the catalog | LB / RB | Q / E |
 | On a page: the mod before or after it | LB / RB | Q / E |
 | On a page: change the tab | LT / RT | Z / C |
 | On a page: from section to section of a long text | up / down on the D-pad | Up / Down |
@@ -100,10 +99,10 @@ catalog downloads the library's picture once, when its card is first shown, and 
 
 ## A mod's page
 
-![Target Lines' page: its switch on, what it does, four pictures and the compatibility list.](images/mod-catalog-page.webp)
+![Target Lines' page: the strip with the mods before and after it, its switch on, why its author made it and what it does, four pictures and the compatibility list.](images/mod-catalog-page.webp)
 
 Open a card to see the mod's page. When there are other cards around it, a strip at the top names the mods before and after it, in
-the order of the cards. A page opened from a link on another mod's page, or from a setting that Search found, has no strip. B goes
+the order of the cards. A page opened from a link on another mod's page, from a setting that Search found or from What's new, has no strip. B goes
 back to where you came from: in the grid, to the card of the mod you looked at last.
 
 The line under **On** or **Off** at the top says what the switch does and what else to know, such as that a mod is included and can't
@@ -179,9 +178,17 @@ The **Load order** tab says which mod wins where two change the same thing: [Loa
 The **Profiles** tab keeps whole setups of yours, mods, settings and load order, and switches between them. It shows what would
 change before it does, and keeps the setup you had so you can go back: [Profiles](mod-catalog/setups.md#profiles).
 
+## Coming from 0.2
+
+- **Mods** are managed in the catalog now, instead of in a list on the F1 menu's Mods tab. The mods in your `mods` folder show
+  there as cards.
+- **Target Lines** was a setting on F1 > **Game** and is a mod now. If you had it on, the mod is on, with the same choice.
+- **Updates:** 0.2 can't update itself. Get 0.3.0 with its XCX Setup and pick the folder you already have; your saves and
+  settings are kept. From then on [the game does it](in-game-updates.md).
+
 ## Languages
 
-The catalog is in the language of the F1 menu. A mod's own texts are in the languages its author wrote, and otherwise in
+The catalog is in English and Simplified Chinese for now. With the F1 menu in another language, the catalog shows English. A mod's own texts are in the languages its author wrote, and otherwise in
 English.
 
 ## For mod authors
