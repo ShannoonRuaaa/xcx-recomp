@@ -252,13 +252,16 @@ __attribute__((weak)) const char *mod_zip_walk(const uint8_t *zip, size_t n, int
     each(&(ModZipItem){0, "a", size ? strtoull(size, NULL, 10) : n, 0}, ctx);
     return NULL;
 }
-const char *mod_zip_unpack_romfs(const uint8_t *zip, size_t n, const char *dir) {
+static const char *unpack_lines(const uint8_t *zip, size_t n, const char *dir, int game_only) {
     // no archive: for each file a line with its size and its path, then its bytes
     for (const uint8_t *p = zip, *end = zip + n; p < end;) {
         char rel[256], path[4400];
         int size, at;
         if (sscanf((const char *)p, "%d %255[^\n]%n", &size, rel, &at) != 2) return "not in this test";
         snprintf(path, sizeof path, "%s/%s", dir, rel);
+        int taken = !game_only || !strncmp(rel, "romfs/", 6);
+        for (size_t i = 0; i < sizeof MOD_ZIP_BESIDE / sizeof *MOD_ZIP_BESIDE; i++) taken |= !strncmp(rel, MOD_ZIP_BESIDE[i], strlen(MOD_ZIP_BESIDE[i]));
+        if (!taken) { p += at + 1 + size; continue; }
         *strrchr(path, '/') = 0;
         plat_file_mkdir_p(path);
         snprintf(path, sizeof path, "%s/%s", dir, rel);
@@ -269,6 +272,8 @@ const char *mod_zip_unpack_romfs(const uint8_t *zip, size_t n, const char *dir) 
     }
     return NULL;
 }
+const char *mod_zip_unpack_romfs(const uint8_t *zip, size_t n, const char *dir) { return unpack_lines(zip, n, dir, 0); }
+const char *mod_zip_unpack_game_files(const uint8_t *zip, size_t n, const char *dir) { return unpack_lines(zip, n, dir, 1); }
 // No game archive here: data tables two mods have are served from the top mod, as when they can't be merged.
 #include "../runtime/bdat_merge.h"
 int bdat_merge_serve(const char *mount, const char *key, const BdatModFiles *mods, int n, char *out, size_t cap) {
@@ -339,6 +344,7 @@ int bdat_merge_settle_rows(const char *mount, const char *key, const BdatModFile
 }
 // nor a merge made ahead for the next start
 // No requirements here (runtime/mod_state.c's mod_requires_unmet): every mod on is loaded.
+int mod_capabilities_ready(void) { return 1; }
 int mod_requires_unmet(const char *folder, char *why, size_t cap) {
     char path[4300];
     snprintf(path, sizeof path, "%s/%s/mod.json", romfs_mods_dir(), folder);

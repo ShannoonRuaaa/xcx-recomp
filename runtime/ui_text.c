@@ -2,6 +2,8 @@
 // string gets an id in ui_text.h and an entry in every language that has one (a missing entry falls back to English).
 // All languages have keyboard labels. Only rows with a menu title can be selected for the menu.
 #include <stdatomic.h>
+#include <stdlib.h>
+#include "ui/font_face.h"
 #include <string.h>
 
 #include "cfg.h"
@@ -981,6 +983,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_UPD_CARD_READY] = "XCX Recomp %s is ready",
     [UI_UPD_CARD_READY_LINE] = "Switches in seconds when you quit",
     [UI_UPD_CARD_READY_PRESS] = "Press %s to update now",
+    [UI_UPD_CARD_GONE] = "XCX Recomp %s was withdrawn",
+    [UI_UPD_CARD_GONE_LINE] = "It won't install when you quit",
+    [UI_UPD_CARD_GONE_PRESS] = "Press %s for details",
+    [UI_UPD_WITHDRAWN] = "%s was withdrawn from GitHub, so its download was removed and it won't install. Your game stays as it is.",
     [UI_CREATOR_MODIFY] = "Modify",
     [UI_CREATOR_SIZE] = "Size",
     [UI_CREATOR_SIDE] = "Left / Right",
@@ -1808,6 +1814,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_CAT_FILE_WHY_NO_FILES] = "The archive has no files of this game.",
     [UI_CAT_FILE_WHY_NO_GAME] = "The game's own files can't be read yet. Try again in a moment.",
     [UI_CAT_FILE_WHY_SCRIPT] = "This mod runs code of its own, so it can't be installed from a file. Unpack it and copy its folder into the mods folder.",
+    [UI_CAT_FILE_WHY_LISTED] = "These are only the game files of %s. Install it from the Mod Catalog: that brings all of it.",
     [UI_CAT_FILE_FROM_FILE] = "Install from a file",
     [UI_CAT_FILE_LIST_HINT] = "For mods that aren't in the mod library. Archives in Downloads and in the mods folder.",
     [UI_CAT_FILE_LOOKING] = "Looking in Downloads and the mods folder...",
@@ -3585,6 +3592,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_CAT_FILE_WHY_NO_FILES] = "压缩包中没有本游戏的文件。",
     [UI_CAT_FILE_WHY_NO_GAME] = "暂时无法读取游戏文件。请稍后重试。",
     [UI_CAT_FILE_WHY_SCRIPT] = "此模组会运行自己的代码，因此无法从文件安装。请解压后将其文件夹复制到模组文件夹中。",
+    [UI_CAT_FILE_WHY_LISTED] = "这只是 %s 的游戏文件。请从模组目录安装，这样才会安装全部内容。",
     [UI_CAT_FILE_FROM_FILE] = "从文件安装",
     [UI_CAT_FILE_LIST_HINT] = "用于模组库中没有的模组。列出“下载”和模组文件夹中的压缩包。",
     [UI_CAT_FILE_LOOKING] = "正在查找“下载”和模组文件夹...",
@@ -3694,6 +3702,33 @@ const char *ui_text_in(const char *lang, UiTextId id) {
 
 const char *ui_text(UiTextId id) { return ui_text_in(ui_text_lang(ov_language()), id); }
 
+// Keep settings in the UI. Standalone tools also link the platform layer without the game configuration.
+uint8_t *menu_font_read(const char *lang, char *path, size_t cap, uint64_t *size, int *face) {
+    const char *setting = cfg_value("XCX_MENU_FONT_FONTCONFIG");
+    int use_fc = !setting || strcmp(setting, "0") != 0;
+    int preferred = 0;
+#ifdef _WIN32
+    use_fc = 0;
+#else
+    // The fixed Noto collection orders its faces JP, KR, SC, TC.
+    if (!strcmp(lang, "ko")) preferred = 1;
+    if (!strcmp(lang, "zh-Hans")) preferred = 2;
+    if (!strcmp(lang, "zh-Hant")) preferred = 3;
+#endif
+    // A fontconfig match can be unreadable or have no face supported by the atlas builder.
+    // Retry without fontconfig so it cannot hide a usable fixed-path Noto installation.
+    for (; use_fc >= 0; use_fc--) {
+        int fallback;
+        if (!plat_font_path(lang, path, cap, use_fc, &fallback)) break;
+        uint8_t *data = plat_file_read(path, size);
+        if (!data) continue;
+        *face = menu_font_face(data, *size, preferred, fallback);
+        if (*face >= 0) return data;
+        free(data);
+    }
+    return NULL;
+}
+
 // A menu can change while the game runs. Return only stable catalog pointers, never the
 // setting buffer or a temporary normalized tag. Keep the user's selection if a font is missing.
 static const char *resolve_menu_lang(void) {
@@ -3704,7 +3739,11 @@ static const char *resolve_menu_lang(void) {
     if (!row || !row->text[UI_MENU_TITLE]) return "en";
     if (!strcmp(tag.lang, "zh") || !strcmp(code, "ja") || !strcmp(code, "ko")) {
         char path[512];
-        if (!plat_font_path(code, path, sizeof path) || plat_file_size(path) <= 100) return "en";
+        int face;
+        uint64_t size;
+        uint8_t *data = menu_font_read(code, path, sizeof path, &size, &face);
+        if (!data) return "en";
+        free(data);
     }
     return row->lang;
 }

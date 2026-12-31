@@ -364,6 +364,13 @@ static void saves(const char *id, float scale) {
 
 static int listed_body(float scale) {
     const ModLibRow &r = g_f.item.row;
+    if (g_f.item.game_files) {
+        ModFileError err = {};
+        char why[400];
+        err.other = MOD_FILE_LISTED, snprintf(err.detail, sizeof err.detail, "%s", r.name);
+        cat_file_why(&err, why, sizeof why);
+        return cant(why, scale);
+    }
     if (r.unmet[0]) return cant(menu_text(UI_CAT_JOB_WHY_NEEDS_GAME), scale);
     char t[CAT_NAME + CAT_VERSION + 160], size[48];
     const bool update = newer(r);

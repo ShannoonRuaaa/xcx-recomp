@@ -36,6 +36,11 @@ static const char *const MOD_ROOT[] = {"mod.json",    // its names for data tabl
                                        // (tutorials_mod.c) and artwork
                                        "text/", "tutorial/", "art/"};
 
+// What a library entry of way 3 takes from its zip beside romfs/: folders of files alone. The rest of such a mod is in the library, where
+// it was read, so nothing else of the zip is used. Fixed, whatever MOD_ROOT gets: an entry installs the same with every version.
+// installer/mod_layout.py, ZIP_BESIDE, is the same.
+static const char *const MOD_ZIP_BESIDE[] = {"minimap/", "mapscreen/", "collectopedia/", "variants/", "art/"};
+
 static inline char mod_root_low(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
 static inline int mod_root_same(const char *a, const char *b, size_t n) {
     for (size_t i = 0; i < n; i++)
@@ -87,6 +92,9 @@ static inline int mod_root_name(const char *entry, const char *name, char *out) 
 // zip: the whole archive in memory. folder: an existing, empty directory. NULL on success, else an English reason
 // (the folder may then hold part of the files; the caller deletes it).
 const char *mod_zip_unpack_romfs(const uint8_t *zip, size_t size, const char *folder);
+// The same for the zip of a mod whose own files are in the library: romfs/, which it must have, and MOD_ZIP_BESIDE. What else the mod's
+// folder holds is left out, a script too.
+const char *mod_zip_unpack_game_files(const uint8_t *zip, size_t size, const char *folder);
 
 // Every file of a zip into folder (created as needed), by the same name rules; strip_top: every entry must be in one
 // top folder, which is left out (make_release.py's zips hold XCX-Setup/...). tick (may be NULL) is called before each

@@ -52,8 +52,9 @@ CFG_CREDIT_PARTS("KEY", "value", "value1|value2")         // a value made of oth
 ```
 
 - Names are GitHub names, joined by `|`, the lead first (at most 16, each under 40 characters). Each one is a
-  `CREDIT_COLLABORATOR` or `CREDIT_CONTRIBUTOR` in `runtime/credits.inc` with a line on what they built, as they want it said; `python
-  tools/credits.py --write` then updates the README's People section.
+  `CREDIT_COLLABORATOR` or `CREDIT_CONTRIBUTOR` in `runtime/credits.inc` with a line on what they built, best in
+  their own words; `python tools/credits.py --write` then updates the README's People section. Each release brings the
+  lines and their order up to date ([docs/releasing.md](../../docs/releasing.md)).
 - Someone who goes by another name than their GitHub one has a `CREDIT_CONTRIBUTOR_AS` line with both: credit lines and
   the changelog still take the GitHub name; a setting's line shows the other (1 to 39 bytes), and the Credits tab and
   the README show both.
@@ -61,7 +62,8 @@ CFG_CREDIT_PARTS("KEY", "value", "value1|value2")         // a value made of oth
   names them in the line (and `Co-authored-by:` in the commits). A tool that wrote the code is never the credit.
 - An add-on that serves a value can give its own credit for it, which wins over the value's line (Online mode's
   Co-op: `OnlineAddon.credit`, [docs/sim-online/coop.md](../../docs/sim-online/coop.md)).
-- Never change someone else's credit, except when they agree to hand it over.
+- Never move someone's credit to anyone else, except when they agree to hand it over. What a person's line in
+  `runtime/credits.inc` says may change without asking, as long as it stays true to what they built.
 - Test rows (`test_*.inc`) take none.
 
 ## Checks

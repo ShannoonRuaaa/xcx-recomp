@@ -20,6 +20,7 @@ typedef struct {
     int is;               // MOD_FILE_IS_*
     int held;             // another program has it open (a download, a virus scan): is comes from its ending, and it is looked at again
     int listed;           // the library's file, under any name: row is what it installs as
+    int game_files;       // ... and that is only half of it: the zip with the game files of a mod whose program is in the library
     ModLibRow row;
 } ModFileItem;
 

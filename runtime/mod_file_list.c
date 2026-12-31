@@ -103,7 +103,7 @@ static int look(Names *l, ModFileItem *out, const ModFileItem *before, int nbefo
         it->is = kind_of(it->path, &it->held);
         if (it->is == MOD_FILE_IS_NONE || it->held) continue;
         if (!mod_file_know(f, it->path, going, NULL)) it->held = 1;
-        else if (f->sha256[0]) it->listed = 1, it->row = f->row;
+        else if (f->sha256[0]) it->listed = 1, it->game_files = f->game_files, it->row = f->row;
         if (!going(0, NULL)) n = -1;
         if (n < 0) break;
     }

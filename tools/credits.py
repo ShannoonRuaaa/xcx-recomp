@@ -6,6 +6,8 @@ the same file, so the two never disagree. runtime/cfg_rows/README.md, "Credits",
 
     python tools/credits.py            checks (tests/credits_test.py runs the same); exit 1 on a problem
     python tools/credits.py --write    rewrites the README's People section from runtime/credits.inc
+    python tools/credits.py --sort     puts the contributors in order, the most commits first as GitHub counts them (needs
+                                       the network), then does --write; collaborators keep their order (docs/releasing.md)
 
 Checked: every setting row (a CFG_ROW outside the test rows) has a credit line for its row; a credit line names a
 setting that has a row and, for a value, one of the row's values, once; at most 16 names, each under 40 characters,
@@ -15,8 +17,10 @@ credits (changelog/<n>.md, "(#n, by a and b)" at the end of a line), so a first-
 no person is listed twice; the name someone goes by (CREDIT_CONTRIBUTOR_AS) is 1 to 39 bytes without a "|", and a
 line's names stay under 128 bytes with those; the README's People section is what --write would write.
 """
+import json
 import re
 import sys
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -85,6 +89,50 @@ def readme_with(text, sec):
     if i < 0 or j < i:
         raise ValueError(f'README.md has no People section between "{BEGIN}" and "{END}"')
     return text[:i] + sec + text[j + len(END):]
+
+
+CONTRIBUTORS = 'https://api.github.com/repos/jmars125/xcx-recomp/contributors?anon=1&per_page=100'
+# Commits whose address belongs to no GitHub account are counted under the name in the commit.
+NO_ACCOUNT = {'Silent': 's-ilent', 'Simon W. Jackson': 'simonwjackson'}
+_CONTRIBUTOR = re.compile(r'^\s*CREDIT_CONTRIBUTOR(?:_AS)?\s*\(\s*"([^"\\]*)"')
+
+
+def commits(rows):
+    """{github name in lower case: commits} from GitHub's list of contributors; prints the ones it can't name."""
+    out = {}
+    for row in rows:
+        if not row.get('login') and row.get('name') not in NO_ACCOUNT:
+            print(f'no GitHub account: {row["contributions"]} commit(s) by "{row.get("name")}" (NO_ACCOUNT can name them)')
+        name = (row.get('login') or NO_ACCOUNT.get(row.get('name'), '')).lower()
+        if name:
+            out[name] = out.get(name, 0) + row['contributions']
+    return out
+
+
+def sorted_inc(text, count):
+    """The text of credits.inc with its contributors by count, the highest first; equal ones, and those GitHub counts
+    nothing for (someone else carried their work in), stay in the order they had. Their entries must stand together."""
+    lines = text.splitlines(keepends=True)
+    entries, at, n = [], None, 0
+    while n < len(lines):
+        m = _CONTRIBUTOR.match(lines[n])
+        if not m:
+            n += 1
+            continue
+        end = n + 1
+        while end < len(lines) and lines[end].lstrip().startswith('"'):
+            end += 1
+        if at is None:
+            at = n
+        elif n != at + sum(len(e) for _, e in entries):
+            raise ValueError(f'credits.inc:{n + 1}: the contributors must stand together, with nothing between them')
+        entries.append((m.group(1), lines[n:end]))
+        n = end
+    if at is None:
+        return text
+    stop = at + sum(len(e) for _, e in entries)
+    entries.sort(key=lambda e: -count.get(e[0].lower(), 0))
+    return ''.join(lines[:at] + [line for _, e in entries for line in e] + lines[stop:])
 
 
 CHANGELOG = ROOT / 'changelog'
@@ -158,7 +206,18 @@ def problems(runtime=ROOT / 'runtime', readme=README, inc=INC, changelog=CHANGEL
 
 
 def main():
-    if sys.argv[1:] == ['--write']:
+    if sys.argv[1:] == ['--sort']:
+        people()   # a malformed file or a README without its markers stops here, before anything is written
+        readme_with(README.read_text(encoding='utf-8'), '')
+        try:
+            with urllib.request.urlopen(CONTRIBUTORS, timeout=30) as r:
+                count = commits(json.load(r))
+        except (OSError, ValueError) as e:
+            sys.exit(f'credits: GitHub gave no list of contributors ({e}); nothing changed')
+        INC.write_text(sorted_inc(INC.read_text(encoding='utf-8'), count), encoding='utf-8', newline='\n')
+        for name, _ in people()['CONTRIBUTOR']:
+            print(f'{count.get(name.lower(), 0):5} {name}')
+    if sys.argv[1:] in (['--write'], ['--sort']):
         text = README.read_text(encoding='utf-8')
         README.write_text(readme_with(text, section()), encoding='utf-8', newline='\n')
         print('README.md: People section written')

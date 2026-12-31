@@ -13,7 +13,8 @@ extern "C" {
 // Why a file can't be installed: one of the three is set. text() in English, for the log and modlib_status.
 enum { MOD_FILE_OK, MOD_FILE_NO_GAME /* the game's own files are not known (yet) */, MOD_FILE_NOT_IT /* not the library's file any more */,
        MOD_FILE_NEEDS_GAME /* the library says it needs something this version doesn't have */,
-       MOD_FILE_SCRIPT /* it runs code, which only comes from the library or a folder the player puts there */ };
+       MOD_FILE_SCRIPT /* it runs code, which only comes from the library or a folder the player puts there */,
+       MOD_FILE_LISTED /* the game files of a mod whose other files are in the library; detail: its name */ };
 typedef struct {
     int archive;              // MOD_AR_*
     int layout;               // MOD_LAYOUT_*
@@ -34,6 +35,7 @@ typedef struct ModFile {
     int64_t size, mtime;
     char sha256[65];          // the library lists the file: what it must be. Empty: a file the library does not know
     ModLibRow row;            // what it installs as
+    int game_files;           // ... from the library only: this is a part of it (MOD_FILE_LISTED)
     int read;                 // mod_file_read has succeeded: the rest is set
     int picked;               // the layout's top is the player's choice
     ModArchiveList list;
