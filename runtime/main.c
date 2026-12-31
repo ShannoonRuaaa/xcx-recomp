@@ -72,8 +72,9 @@ unsigned rt_trace;
 
 // Log file. A game run also writes its log to logs\xcx.log next to xcx.exe, so a player has one to attach to a report;
 // run_game.py and `2> file` keep their own file (log_place.h). Each start moves the earlier logs to xcx.1.log ..
-// xcx.4.log. A file stops at 64 MiB (XCX_TRACE can write that much). Lines from before log_open wait in a static buffer: mem_init runs first so that
-// nothing else lands in the guest address space, and an earlier open would put the CRT's heap there.
+// xcx.4.log. A file stops at 64 MiB (XCX_TRACE can write that much). Lines from before log_open wait in a static
+// buffer: mem_init runs first so that nothing else lands in the guest address space, and an earlier open would put the
+// CRT's heap there.
 #define LOG_KEEP 5
 #define LOG_CAP (64ull << 20)
 enum { LOG_EARLY, LOG_FILE, LOG_OFF };

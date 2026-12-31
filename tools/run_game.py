@@ -533,6 +533,7 @@ def main():
             raise
 
         env = dict(os.environ, XCX_ASSUME_FOCUS='1', XCX_INPUT='none', XCX_INPUT_SCRIPT=str(a.script.resolve()))
+        env.pop('RECOMPLAUNCHER', None)   # from a shell the launcher opened: the log would go to the player's logs folder
         if not a.show:
             env['XCX_BACKGROUND_WINDOW'] = '1'
             env['XCX_VOLUME'] = '0'

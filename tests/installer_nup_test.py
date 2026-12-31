@@ -19,7 +19,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / 'tools')]
-from installer import cli, extracted, game_files, nup, steps  # noqa: E402
+from installer import cli, events, extracted, game_files, nup, steps  # noqa: E402
 from installer.guilogic import Form  # noqa: E402
 from installer.layout import Layout  # noqa: E402
 from installer.runner import InstallError  # noqa: E402
@@ -454,13 +454,16 @@ class NupTest(unittest.TestCase):
 
     def launcher_lines(self, game, *more):
         """Setup's exit code and what RecompLauncher reads of it, from the arguments recomplauncher.json gives. Only the
-        steps that read the game, without the look at the computer (compiler, graphics card, disk)."""
-        out = io.StringIO()
+        steps that read the game, without the look at the computer (compiler, graphics card, disk). The output is a pipe
+        as Python opens it on a Western Windows, which cannot write every path before cli.main changes it."""
+        raw = io.BytesIO()
+        out = io.TextIOWrapper(raw, encoding='cp1252', newline='')
         with contextlib.redirect_stdout(out), mock.patch.object(steps.Check, 'host'), \
                 mock.patch.object(cli, 'all_steps', lambda: [steps.Check(), steps.Extract()]), \
                 mock.patch.object(steps.Check, 'space'), mock.patch.object(Layout, 'missing', return_value=[]):
             code = cli.main([f'--base={game}', '--lang', 'en-US', '--dest', str(self.dir / 'out'), *more])
-        return code, [line for line in out.getvalue().splitlines() if not line.startswith('progress ')]
+        out.flush()
+        return code, [line for line in raw.getvalue().decode('utf-8').splitlines() if not line.startswith('progress ')]
 
     def test_a_wrong_game_is_not_called_damaged(self):
         main = {'exefs': {'main': b'm', 'main.npdm': b'npdm'}, 'romfs': BASE_ROMFS}
@@ -468,7 +471,7 @@ class NupTest(unittest.TestCase):
         for name in ('exefs/main', 'romfs/a.bin'):
             (folder / name).parent.mkdir(parents=True)
             (folder / name).write_bytes(b'another game')
-        cases = {'check.nup_other_game': self.write(pack([(0x0100000000010000, nup.BASE, 0, main)]), 'other.nup'),
+        cases = {'check.nup_other_game': self.write(pack([(0x0100000000010000, nup.BASE, 0, main)]), 'игра ü.nup'),
                  'check.nup_no_program': self.write(pack([(APP + 0x1001, nup.ADDON, 0, {'romfs': DLC_ROMFS})]), 'dlc.nup'),
                  'check.nup_wrong_version': self.write(full_game(), 'version.nup'),   # this game's, with another main
                  'check.exefs_wrong_version': folder,
@@ -479,15 +482,38 @@ class NupTest(unittest.TestCase):
             with self.subTest(id):
                 code, lines = self.launcher_lines(game, '--progress-lines')
                 self.assertEqual((code, len(lines)), (1, 2), lines)   # RecompLauncher reads the second only when it fails
-                start = texts[id].split('{')[0]
-                self.assertTrue(lines[0].startswith('error: ' + start), lines)
-                self.assertEqual(lines[1], 'wrong-input base ' + lines[0].removeprefix('error: '))
-                self.assertIn(str(game), lines[1])
+                self.assertTrue(lines[0].startswith('error: ' + texts[id].split('{')[0]), lines)
+                self.assertTrue(lines[0].endswith(texts[id].split('}')[-1]), lines)
+                self.assertIn(str(game), lines[0])
+                where = str(game if game.is_dir() else game.parent) + os.sep   # the launcher shows the path itself
+                reason = lines[0].removeprefix('error: ').replace(where, '')
+                self.assertEqual(lines[1], 'wrong-input base ' + reason)
+                self.assertLessEqual(len(reason), 300)   # it cuts there
                 self.assertEqual('damaged' in lines[0], id == 'check.input_damaged')
                 # the window and scripts read JSON events, and nothing else
                 code, lines = self.launcher_lines(game)
                 events = [json.loads(line) for line in lines]
                 self.assertEqual((code, [e['id'] for e in events if e['type'] == 'error']), (1, [id]))
+
+    def test_a_game_that_cannot_be_opened_is_not_a_wrong_one(self):
+        """Held by another program, or no right to read it: it may be the right one, so the launcher keeps it."""
+        path, folder = self.write(full_game()), self.dir / 'folder'
+        for name in ('exefs/main', 'romfs/a.bin'):
+            (folder / name).parent.mkdir(parents=True)
+            (folder / name).write_bytes(b'data')
+        real = Path.iterdir
+
+        def closed(p, *a, **k):
+            if p in (path, folder / 'romfs'):
+                raise PermissionError(errno.EACCES, 'Permission denied', str(p))
+            return real(p)
+
+        for game, call in ((path, 'open'), (folder, 'iterdir')):
+            with self.subTest(call), mock.patch.object(Path, call, closed):
+                options = SimpleNamespace(game=game)
+                game_files.resolve(options, self.dir / 'temp')
+                self.assertEqual(options.game_error.id, 'check.input_unreadable')
+        self.assertNotIn('check.input_unreadable', events.WRONG_GAME)
 
     def test_a_full_disk_stops_only_a_run_that_needs_the_game(self):
         path = self.write(full_game())

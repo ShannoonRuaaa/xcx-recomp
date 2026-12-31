@@ -52,6 +52,7 @@
  "check.game_not_supported": "This is not a game Setup can use: {path}. Setup takes a folder with the extracted 2.0.0 game (exefs and romfs) or a .nup file. Another install folder that Setup built works too, if its game files are complete.",
  "check.game_is_dest": "The game folder is the install folder itself ({path}) or lies in its exefs or romfs folder, and Setup has to replace the game files there. Choose a copy of the extracted game somewhere else.",
  "check.input_missing": "File not found ({input}): {path}",
+ "check.input_unreadable": "Setup could not open {path} ({detail}). Close other programs that use it and check that you may read it, then run the setup again.",
  "check.input_damaged": "The {input} file is damaged or incomplete: {path} ({detail}). Copy that file again from its source, then run the setup again.",
  "check.disk_space": "Not enough free space for {path}: {need_gb} GB needed, {free_gb} GB free.",
  "extract.exefs_mismatch": "The extracted game code does not match version {version} ({modules}).",

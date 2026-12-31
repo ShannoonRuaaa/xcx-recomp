@@ -489,7 +489,7 @@ python -m installer --rollback --dest GAME [--wait-pid PID] [--relaunch]
 - Each run writes `GAME/update/result.json`: `ok`, `action`, `from` and `to` (releases), `error` (a message id of
   `installer/text/en.json`, empty on success), `params` (the message's parameters, when it has any), `intact` (the
   build that was there is still in place), `exit`, `finished`. Builds also write the launcher's progress lines
-  (`--progress-lines`' format) to `GAME/update/progress.txt`; stdout carries the usual events. `--relaunch` starts the
+  (`--progress-lines`' format, without `wrong-input`) to `GAME/update/progress.txt`; stdout carries the usual events. `--relaunch` starts the
   game, detached, after a success and after a failure that left the old build intact, never after a refusal or a
   cancel that came while it waited for the game.
 - One helper runs per install at a time: `update/helper.lock` is locked by the operating system for the helper's life
@@ -523,7 +523,8 @@ python -m installer --game PATH --lang CODE --dest DIR [--root DIR] [--temp DIR]
   `--progress-lines` prints `progress 0.4 Text` lines instead of JSON events. When the folder or `.nup` given is the
   wrong one (another game, another version, damaged), it also prints `wrong-input base <reason>` before it fails:
   RecompLauncher then shows the reason beside the file and asks for another
-  (`WRONG_GAME` in `installer/events.py` lists the errors). Empty values
+  (`WRONG_GAME` in `installer/events.py` lists the errors). A file or folder that Setup may not read, or that is gone,
+  gets no such line, since the player may have picked the right one. The output is UTF-8. Empty values
   (`--base=`, a launcher's input left empty) count as not given.
 - `recomplauncher.json` lists `xcx-install.done` as `prepare.done`, so RecompLauncher takes a folder without it as not
   built. `xcx-install.json` cannot say that by its presence: it is saved after every step. `prepare.keeps_copy` and

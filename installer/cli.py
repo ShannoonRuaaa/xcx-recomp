@@ -118,6 +118,10 @@ def main(argv=None):
                                                                  'process ends (update/stage.stop always stops it)')
     ap.add_argument('--jobs', type=int, metavar='N', help='with --stage: at most N parallel jobs for the lift and the '
                                                           'compile')
+    # Python writes to a pipe in the PC's code page on Windows, which lacks the letters of many paths, and an error that
+    # names such a path would raise there. The launcher and the window read UTF-8.
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     argv = list(sys.argv[1:] if argv is None else argv)
     after = []
     if '--' in argv:

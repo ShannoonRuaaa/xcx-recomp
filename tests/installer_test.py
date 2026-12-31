@@ -948,7 +948,7 @@ class EventsTest(unittest.TestCase):
         self.assertEqual([i['id'] for i in inputs if i['role'] == 'game'], [events.GAME_INPUT])
         catalog = json.loads((ROOT / 'installer' / 'text' / 'en.json').read_text(encoding='utf-8'))
         self.assertLessEqual(events.WRONG_GAME, set(catalog))
-        params = {'input': 'game', 'path': 'D:\\my games\\x.nup', 'detail': 'two\nlines'}
+        params = {'input': 'game', 'path': str(Path('my games') / 'x.nup'), 'detail': 'two\nlines'}
         for lines in (True, False):
             out, also = io.StringIO(), io.StringIO()
             Reporter(out=out, lines=lines, also=also).error('check.input_damaged', params, step='check')
@@ -956,8 +956,9 @@ class EventsTest(unittest.TestCase):
             self.assertEqual(len(said), int(lines))
             self.assertNotIn('wrong-input', also.getvalue())
             if lines:
-                self.assertTrue(said[0].startswith('wrong-input base The game file is damaged'), said)
-                self.assertIn('(two lines)', said[0])
+                # the launcher shows the path itself, so the reason has the name alone
+                self.assertTrue(said[0].startswith('wrong-input base The game file is damaged or incomplete: x.nup '
+                                                   '(two lines). '), said)
 
     def test_catalog_has_every_id_the_code_uses(self):
         catalog = json.loads((ROOT / 'installer' / 'text' / 'en.json').read_text(encoding='utf-8'))

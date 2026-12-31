@@ -46,7 +46,7 @@ class LogPlace(unittest.TestCase):
         built.rename(cls.exe)
 
     def place(self, stderr, mode=False, **env):
-        """(what, folder) of a run whose stderr is a file (open for appending, as the launcher does it), a pipe or
+        """(what, folder) of a run whose stderr is a file (as RecompLauncher and `2> file` give it), a pipe or
         nothing."""
         out = self.dir / 'answer.txt'
         out.unlink(missing_ok=True)

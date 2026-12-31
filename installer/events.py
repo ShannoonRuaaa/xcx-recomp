@@ -28,8 +28,9 @@ from .layout import ffx_windows
 CATALOG = Path(__file__).resolve().parent / 'text' / 'en.json'
 PROGRESS_EVERY = 0.5   # seconds between two progress events of one phase
 GAME_INPUT = 'base'    # the game's id among the inputs of recomplauncher.json
-# The errors that another file or folder for the game cures. Each is about the one the player gave, never about the
-# install folder or the computer.
+# The errors that say the file or folder given for the game is the wrong one: a launcher then drops it and asks for
+# another. Not among them: one that cannot be read right now (check.input_unreadable) or is gone (check.input_missing),
+# and what is about the install folder, the release or the computer.
 WRONG_GAME = {'check.game_not_supported', 'check.game_is_dest', 'check.input_damaged', 'check.nup_other_game',
               'check.nup_no_program', 'check.nup_wrong_version', 'check.exefs_wrong_version', 'check.romfs_files_wrong',
               'extract.exefs_mismatch', 'extract.romfs_mismatch'}
@@ -183,8 +184,12 @@ class Reporter:
         event = self.emit('error', **fields)
         if self.lines and id in WRONG_GAME:
             # `wrong-input <input id> <reason>`: RecompLauncher shows the reason beside the file and asks for another one.
-            # It counts only when the run fails, as every error here makes it do. Not for `also`: no launcher reads that.
-            reason = ' '.join(render(self.catalog, id, params).split())
+            # It counts only when the run fails, as every error here makes it do. The launcher shows the path itself and
+            # cuts the reason at 300 characters: the name alone leaves room for what to choose instead. Not for `also`:
+            # no launcher reads that.
+            path = str(params.get('path', ''))
+            named = {**params, 'path': os.path.basename(path) or path}
+            reason = ' '.join(render(self.catalog, id, named).split())
             with self.lock:
                 self.out.write(f'wrong-input {GAME_INPUT} {reason}\n')
                 self.out.flush()
