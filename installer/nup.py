@@ -41,6 +41,15 @@ class NupError(ValueError):
     pass
 
 
+class OtherGame(NupError):
+    """A sound package without the program of the game asked for. parts: it holds other packages of that game, such as
+    its add-on content."""
+
+    def __init__(self, message, parts):
+        super().__init__(message)
+        self.parts = parts
+
+
 def require(ok, message):
     if not ok:
         raise NupError(message)
@@ -242,7 +251,7 @@ def game(path, app_id):
     """The game in the .nup at path: {'exefs': {name: Member}, 'romfs': {path: Member}, 'aoc': {title id (16 hex
     digits): {path: Member}}, 'versions': the update versions it holds}. The ExeFS is the newest update's, else the
     base game's; the RomFS is the base game's with each update's laid over it, oldest first. Packages of other games
-    are left out. NupError when the file is damaged or holds no program of app_id."""
+    are left out. NupError when the file is damaged, OtherGame when it holds no program of app_id."""
     pkg = Package(path)
     family = app_id & ~0xFFF   # the base game, its update (+0x800) and its add-on content (+0x1000 + index)
     own = [p for p in pkg.packages if p['title_id'] & ~0xFFF == family or (p['title_id'] - 0x1000) & ~0xFFF == family]
@@ -251,7 +260,8 @@ def game(path, app_id):
     program = [p for p in own if p['kind'] in (BASE, UPDATE) and p['title_id'] & ~0xFFF == family]
     program.sort(key=lambda p: (p['kind'], p['version']))   # base first, then the updates oldest first
     exefs = [p for p in program if p['exefs'] != NO_DIR]
-    require(exefs, f'it holds no program of {app_id:016X}')
+    if not exefs:
+        raise OtherGame(f'it holds no program of {app_id:016X}', parts=bool(own))
     romfs = {}
     for p in program:
         if p['romfs'] != NO_DIR:

@@ -27,6 +27,13 @@ from .layout import ffx_windows
 
 CATALOG = Path(__file__).resolve().parent / 'text' / 'en.json'
 PROGRESS_EVERY = 0.5   # seconds between two progress events of one phase
+GAME_INPUT = 'base'    # the game's id among the inputs of recomplauncher.json
+# The errors that say the file or folder given for the game is the wrong one: a launcher then drops it and asks for
+# another. Not among them: one that cannot be read right now (check.input_unreadable) or is gone (check.input_missing),
+# and what is about the install folder, the release or the computer.
+WRONG_GAME = {'check.game_not_supported', 'check.game_is_dest', 'check.input_damaged', 'check.nup_other_game',
+              'check.nup_no_program', 'check.nup_wrong_version', 'check.exefs_wrong_version', 'check.romfs_files_wrong',
+              'extract.exefs_mismatch', 'extract.romfs_mismatch'}
 
 
 def load_catalog(path=CATALOG):
@@ -53,7 +60,8 @@ def render(catalog, id, params=None):
 class Reporter:
     def __init__(self, out=None, log_path=None, lines=False, also=None):
         self.out = out or sys.stdout
-        # lines: print "progress <0 to 1> <text>" lines for a launcher instead of JSON events (--progress-lines)
+        # lines: print "progress <0 to 1> <text>" lines for a launcher instead of JSON events (--progress-lines), and
+        # `wrong-input` when the game given is the wrong one (error)
         self.lines = lines
         # also: a second stream that gets the launcher's lines whatever out gets (the updater's progress file,
         # installer/update.py)
@@ -173,7 +181,19 @@ class Reporter:
         fields = {'id': id, 'params': params}
         if step:
             fields['step'] = step
-        return self.emit('error', **fields)
+        event = self.emit('error', **fields)
+        if self.lines and id in WRONG_GAME:
+            # `wrong-input <input id> <reason>`: RecompLauncher shows the reason beside the file and asks for another one.
+            # It counts only when the run fails, as every error here makes it do. The launcher shows the path itself and
+            # cuts the reason at 300 characters: the name alone leaves room for what to choose instead. Not for `also`:
+            # no launcher reads that.
+            path = str(params.get('path', ''))
+            named = {**params, 'path': os.path.basename(path) or path}
+            reason = ' '.join(render(self.catalog, id, named).split())
+            with self.lock:
+                self.out.write(f'wrong-input {GAME_INPUT} {reason}\n')
+                self.out.flush()
+        return event
 
     def close(self):
         if self.log_file:

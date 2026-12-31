@@ -497,7 +497,7 @@ python -m installer --rollback --dest GAME [--wait-pid PID] [--relaunch]
 - Each run writes `GAME/update/result.json`: `ok`, `action`, `from` and `to` (releases), `error` (a message id of
   `installer/text/en.json`, empty on success), `params` (the message's parameters, when it has any), `intact` (the
   build that was there is still in place), `exit`, `finished`. Builds also write the launcher's progress lines
-  (`--progress-lines`' format) to `GAME/update/progress.txt`; stdout carries the usual events. `--relaunch` starts the
+  (`--progress-lines`' format, without `wrong-input`) to `GAME/update/progress.txt`; stdout carries the usual events. `--relaunch` starts the
   game, detached, after a success and after a failure that left the old build intact, never after a refusal or a
   cancel that came while it waited for the game.
 - One helper runs per install at a time: `update/helper.lock` is locked by the operating system for the helper's life
@@ -528,7 +528,11 @@ python -m installer --game PATH --lang CODE --dest DIR [--root DIR] [--temp DIR]
 - For a launcher or a script (RecompLauncher passes them, `recomplauncher.json`): `--lang auto` keeps the language already in `xcx.ini`;
   `--dlss-file PATH` copies a DLSS library, only NVIDIA's release the download takes (`DLSS_SHA256`), instead of
   downloading one; `--fsr4` runs the FidelityFX step (step 8) as the window's row does, on by default there;
-  `--progress-lines` prints `progress 0.4 Text` lines instead of JSON events. Empty values
+  `--progress-lines` prints `progress 0.4 Text` lines instead of JSON events. When the folder or `.nup` given is the
+  wrong one (another game, another version, damaged), it also prints `wrong-input base <reason>` before it fails:
+  RecompLauncher then shows the reason beside the file and asks for another
+  (`WRONG_GAME` in `installer/events.py` lists the errors). A file or folder that Setup may not read, or that is gone,
+  gets no such line, since the player may have picked the right one. The output is UTF-8. Empty values
   (`--base=`, a launcher's input left empty) count as not given.
 - `recomplauncher.json` lists `xcx-install.done` as `prepare.done`, so RecompLauncher takes a folder without it as not
   built. `xcx-install.json` cannot say that by its presence: it is saved after every step. `prepare.keeps_copy` and
@@ -733,7 +737,8 @@ script copies its output).
   the setup runs or builds reads its arguments and paths as UTF-8 through an `activeCodePage` manifest: xcx.exe (`runtime/xcx.rc`), ninja (upstream). The Python steps write
   their files and logs as UTF-8, and `build_game.py` quotes paths with spaces on its Ninja command lines.
 - A `.nup` whose data fails its hash checks or ends early stops the setup with `check.input_damaged`, which names the file
-  and asks to copy it again. A game that is gone midway (an unplugged drive) stops it with `check.input_missing`, and the
+  and asks to copy it again. A sound `.nup` of another game or of the Switch 2 Edition stops it with
+  `check.nup_other_game`, one with only add-on content with `check.nup_no_program`. A game that is gone midway (an unplugged drive) stops it with `check.input_missing`, and the
   installed ExeFS is replaced only by one that is whole. The installed RomFS goes only after the new one matched its
   hash, so a wrong game costs nothing; a write that fails after that needs the game again. When the install's `aoc` is a
   link, Setup replaces only the add-on content its record says it put there.

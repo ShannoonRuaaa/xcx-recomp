@@ -17,7 +17,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from installer import ini, runner, state  # noqa: E402
+from installer import events, ini, runner, state  # noqa: E402
 from installer.events import Reporter  # noqa: E402
 from installer.layout import Layout  # noqa: E402
 
@@ -939,6 +939,26 @@ class EventsTest(unittest.TestCase):
         rep = Reporter(out=out, lines=True)
         rep.error('check.lang_missing', {})
         self.assertTrue(out.getvalue().startswith('error: '))
+        self.assertNotIn('wrong-input', out.getvalue())   # another file would not help
+
+    def test_a_wrong_game_is_named_for_the_launcher_alone(self):
+        """RecompLauncher's `wrong-input <input id> <reason>`: one line, the reason last. The updater's progress file
+        (also) goes to the game, which shows its last lines."""
+        inputs = json.loads((ROOT / 'recomplauncher.json').read_text(encoding='utf-8'))['inputs']
+        self.assertEqual([i['id'] for i in inputs if i['role'] == 'game'], [events.GAME_INPUT])
+        catalog = json.loads((ROOT / 'installer' / 'text' / 'en.json').read_text(encoding='utf-8'))
+        self.assertLessEqual(events.WRONG_GAME, set(catalog))
+        params = {'input': 'game', 'path': str(Path('my games') / 'x.nup'), 'detail': 'two\nlines'}
+        for lines in (True, False):
+            out, also = io.StringIO(), io.StringIO()
+            Reporter(out=out, lines=lines, also=also).error('check.input_damaged', params, step='check')
+            said = [line for line in out.getvalue().splitlines() if line.startswith('wrong-input')]
+            self.assertEqual(len(said), int(lines))
+            self.assertNotIn('wrong-input', also.getvalue())
+            if lines:
+                # the launcher shows the path itself, so the reason has the name alone
+                self.assertTrue(said[0].startswith('wrong-input base The game file is damaged or incomplete: x.nup '
+                                                   '(two lines). '), said)
 
     def test_catalog_has_every_id_the_code_uses(self):
         catalog = json.loads((ROOT / 'installer' / 'text' / 'en.json').read_text(encoding='utf-8'))
