@@ -39,7 +39,8 @@ For a build of your own from source:
 
 Every run writes its log to `logs\xcx.log` next to `xcx.exe`; the four runs before it are kept as `xcx.1.log` to
 `xcx.4.log`, and Open log folder in the settings menu's Advanced tab (F1) shows them. Copy the log before you start the
-game again. A file stops at 64 MiB. Started with `2> file`, the game writes its log to that file instead.
+game again. A file stops at 64 MiB. Started with `2> file`, the game writes its log to that file instead,
+except under RecompLauncher, which keeps a copy of its own: the log is in `logs` there as well.
 
 From `cmd.exe` in the repository root, with the validation layer on:
 
