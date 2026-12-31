@@ -1145,8 +1145,12 @@ class WholeTest(unittest.TestCase):
         (self.root / 'VERSION').write_text('9.9.9\n', encoding='utf-8')
         self.count = whole.write(self.root)
 
+    # What python -m does with the folder it starts in, also for a python whose ._pth leaves that folder out
+    PATH = 'import os, sys; sys.path.insert(0, os.getcwd()); '
+
     def run_setup(self, *args):
-        r = subprocess.run([sys.executable, '-B', '-m', 'installer', '--dest', str(self.root.parent / 'game'), *args],
+        code = self.PATH + "import runpy; runpy.run_module('installer', run_name='__main__')"
+        r = subprocess.run([sys.executable, '-B', '-c', code, '--dest', str(self.root.parent / 'game'), *args],
                            cwd=self.root, capture_output=True, text=True, encoding='utf-8', timeout=120)
         if not r.stdout and not r.stderr:
             self.fail(f'Setup ended without a word, exit code {r.returncode:#x}')
@@ -1205,7 +1209,7 @@ class WholeTest(unittest.TestCase):
 
     def test_the_window_says_so_without_its_modules(self):
         (self.root / 'installer' / 'theme.py').unlink()
-        code = ('import sys, tkinter\nfrom tkinter import messagebox\n'
+        code = (self.PATH + 'import tkinter\nfrom tkinter import messagebox\n'
                 'tkinter.Tk = type("Tk", (), {"withdraw": lambda self: None})\n'
                 'messagebox.showerror = lambda title, text: print(text)\nimport installer.gui\n')
         r = subprocess.run([sys.executable, '-B', '-c', code], cwd=self.root, capture_output=True, text=True, timeout=120)
