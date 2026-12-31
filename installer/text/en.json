@@ -293,6 +293,7 @@
  "mods.zip_unsafe": "The archive has an unsafe entry ({name}): a link, a path that leaves its folder, or a name Windows can't hold. Nothing was installed.",
  "mods.zip_no_romfs": "The archive holds no game files XCX Recomp can use: it has no romfs folder and no folder of the game's (such as bdat or chr).",
  "mods.zip_script": "This mod has a script ({name}), which XCX Setup can't add from an archive. Nothing was installed. If you added this mod before, remove it here first. To add it yourself, unpack the archive and move the folder that holds the script into the game's mods folder. Name that folder exactly like the id in its mod.ini or mod.json. If there is no id, use a short name in lowercase letters. Then click Refresh and turn the mod on.",
+ "mods.zip_listed": "These are only the game files of {name}, a mod in the mod library. Install it from the list: that brings all of it.",
  "mods.zip_too_big": "The archive unpacks to more than 16 GB.",
  "mods.zip_duplicate": "The archive has {name} twice.",
  "mods.zip_other_game": "The archive is made for another game (title ID {title}); nothing was installed.",
