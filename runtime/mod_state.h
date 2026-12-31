@@ -156,6 +156,35 @@ int mod_state_forget(const char *owner);
 // moves, and writes none until then, or they would go back into the state.
 uint32_t mod_state_forgets(void);
 
+// ---- Saves that need a mod (docs/mod-state.md)
+// A mod's mod.json says which saves need it ("saves_need"); each slot's state file lists the mods its save needs. The id
+// decides; name and version are what the mod had when the save was written, for messages, also once it is deleted.
+typedef struct { char id[64], name[96], version[32]; } ModNeed;
+// The mods the save in a slot needs, up to cap into out (NULL with cap 0), and how many there are, read from the slot's
+// state file without loading the save. slot is the data file's own name ("gamedata04" on the second page of slots). 0 for
+// a save that needs none, a slot without a usable file, and a list written with other data than the slot holds now. NULL:
+// the save in play. Usable as soon as the save is mounted, before the game's first read of a slot, from any thread. It
+// reads the state file, and the slot's whole data file when the state file lists a mod (5 ms or less): keep the answer.
+int mod_state_slot_needs(const char *slot, ModNeed *out, int cap);   // -1: its file could not be read just now
+// 1 when the mod id runs in this session: on, not left out by the loader, and on since the game started, unless all of it
+// switches in play (mod_in_play.h; any other turned on later waits for a restart). For game-file mods by the id of their
+// mod.json, their script running too when that names one, and for script mods with a mod.ini, which run until the game closes once started. 0 for any other id, and with
+// XCX_MOD_STATE=0. A mod switched off or on shows here within half a second.
+int mod_state_mod_running(const char *id);
+// 1 when the save in play needs the mod id: listed, or marked by its flag since the last save, so the next one lists it.
+int mod_state_needed(const char *id);
+// The mods the save in play needs, up to cap into out, and how many there are; unsaved[i] is 1 when no save written so far
+// says so (a New Game that wasn't saved yet, or a mark set since the last save).
+int mod_state_play_needs(ModNeed *out, int cap, int *unsaved);
+// For runtime/saves_need.c. A number that moves when a slot's list may have changed: the game writes a slot, a Commit, the
+// save folder set, a slot's file created, deleted or renamed (mod_state_slots_changed). Never 0.
+uint32_t mod_state_needs_serial(void);
+void mod_state_slots_changed(void);
+int mod_state_slot_writing(const char *slot);         // 1 while the game writes the slot, until its Commit
+int mod_state_save_dir(char *out, size_t cap);        // the save folder (mod_state_set_save_dir); 0 before it is set
+int mod_state_slot_time(const char *slot, uint32_t *time);   // the save time in the slot's state file; 0 without a usable file
+uint32_t mod_state_loaded_time(void);                 // the save time in the game data as it is now; 0 while there is none
+
 // ---- Answered and heard flags (docs/mod-flag-answers.md)
 // A runtime feature can answer flags itself and hear when the game sets them, so a mod's tables and scripts ask the
 // feature questions and tell it things through the game's own flag test and set (the conditions of FLD_GameCondition
@@ -171,7 +200,7 @@ uint32_t mod_state_forgets(void);
 typedef int (*ModFlagGet)(const char *owner, const char *name, uint32_t *v);
 typedef int (*ModFlagSet)(const char *owner, const char *name, uint32_t v);
 int mod_state_flag_hook(ModFlagGet get, ModFlagSet set);
-// - A flag a mod.json declares with an "answer" is never stored: {"name": "hide-act1", "type": 1, "answer": "never"}.
+// - A flag a mod.json declares with an "answer" is never stored: {"name": "hide-stall", "type": 1, "answer": "never"}.
 //   "never" reads 0 and "always" 1; "<feature>.<name>" reads what the answer registered under that name gives (get's
 //   1 with *v; its 0 reads 0), and a set goes to its set (the return is ignored) and nowhere else. An answer no feature
 //   of this build registered, or one this build can't read, reads 0 (one log line per answer). It still gets its

@@ -24,6 +24,8 @@ int builtin_mods_waiting(const char *id);   // on the list, not marked, and xcx.
 // How many marked mods have no folder in the mods folder (XCX Setup puts them back). A look at the disk for each: not per frame.
 int builtin_mods_missing(void);
 const char *builtin_mods_moved_at(int i);   // the i-th marked id, NULL past the last
+// On the list as one of the catalog's own collection "TechnoOerba's Core Experience" (mod_catalog_collections.c).
+int builtin_mods_core(const char *id);
 
 // Whether our mod id has game files (under romfs/). Those are read at start-up; a mod without any only switches a feature
 // of the runtime, which follows the switch at once.

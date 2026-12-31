@@ -7,6 +7,7 @@
 
 #include "ui/menu_look.h"
 
+#include <stdio.h>
 #include <string.h>
 
 extern "C" {
@@ -105,16 +106,37 @@ static void cap_size(const char *t, float scale, bool round, float *fs, float *t
     *w = round ? *h : fmaxf(*h * 1.15f, *tw + roundf(12 * scale));
 }
 
-float cap_width(const char *t, float scale, bool round) {
-    float fs, tw, h, w;
-    cap_size(t, scale, round, &fs, &tw, &h, &w);
-    return w;
+static ButtonArt g_art;   // none in the headless tests: plain caps
+void button_art(ButtonArt draw) { g_art = draw; }
+
+// The player's icons for the button named t, or for the two of a pair ("LB/RB"), from x; returns their width, 0 when one has
+// no icon. dl NULL measures.
+static float art_cap(ImDrawList *dl, float x, float cy, const char *t, float scale) {
+    if (!g_art) return 0;
+    char name[2][16];
+    const bool whole = g_art(NULL, t, ImVec2(), ImVec2());   // "Up/Down" is one icon
+    const char *slash = whole ? NULL : strchr(t, '/');
+    const size_t n0 = slash ? (size_t)(slash - t) : strlen(t);
+    if (n0 >= sizeof name[0] || (slash && strlen(slash + 1) >= sizeof name[1])) return 0;
+    memcpy(name[0], t, n0), name[0][n0] = 0;
+    if (slash) snprintf(name[1], sizeof name[1], "%s", slash + 1);
+    const int n = slash ? 2 : 1;
+    for (int i = 0; i < n; i++)
+        if (!g_art(NULL, name[i], ImVec2(), ImVec2())) return 0;
+    const float h = roundf(ImGui::GetFontSize() * 1.3f), gap = roundf(3 * scale), y = roundf(cy - h * 0.5f);   // the icons have a margin of their own
+    if (dl)
+        for (int i = 0; i < n; i++) {
+            const float ax = roundf(x) + i * (h + gap);
+            g_art(dl, name[i], ImVec2(ax, y), ImVec2(ax + h, y + h));
+        }
+    return n * h + (n - 1) * gap;
 }
 
-float cap(ImDrawList *dl, float x, float cy, const char *t, float scale, bool round) {
+static float plain_cap(ImDrawList *dl, float x, float cy, const char *t, float scale, bool round) {
     ImFont *font = ImGui::GetFont();
     float fs, tw, h, w;
     cap_size(t, scale, round, &fs, &tw, &h, &w);
+    if (!dl) return w;
     ImVec2 a(x, roundf(cy - h * 0.5f)), b(x + w, a.y + h);
     if (round) dl->AddCircleFilled(ImVec2(x + w * 0.5f, cy), h * 0.5f, kCap);
     else dl->AddRectFilled(a, b, kCap, roundf(4 * scale));
@@ -122,15 +144,24 @@ float cap(ImDrawList *dl, float x, float cy, const char *t, float scale, bool ro
     return w;
 }
 
-float stick_cap_width(const char *t, float scale) { return cap_width(t, scale, true); }
+float cap(ImDrawList *dl, float x, float cy, const char *t, float scale, bool round) {
+    const float w = art_cap(dl, x, cy, t, scale);
+    return w > 0 ? w : plain_cap(dl, x, cy, t, scale, round);
+}
+float cap_width(const char *t, float scale, bool round) { return cap(NULL, 0, 0, t, scale, round); }
 
-float stick_cap(ImDrawList *dl, float x, float cy, const char *t, float scale) {
-    const float w = cap(dl, x, cy, t, scale, true);
+float right_stick_cap(ImDrawList *dl, float x, float cy, float scale) {
+    static const char *const names[] = {"RSV", "RS"};
+    for (const char *name : names)   // the stick with its arrows, else the stick alone
+        if (const float w = art_cap(dl, x, cy, name, scale)) return w;
+    const float w = plain_cap(dl, x, cy, "R", scale, true);
+    if (!dl) return w;
     const float mx = x + w * 0.5f, r = w * 0.5f + fmaxf(roundf(2 * scale), 1), k = roundf(w * 0.2f);
     dl->AddTriangleFilled(ImVec2(mx, cy - r - k), ImVec2(mx + k, cy - r), ImVec2(mx - k, cy - r), kCap);
     dl->AddTriangleFilled(ImVec2(mx, cy + r + k), ImVec2(mx - k, cy + r), ImVec2(mx + k, cy + r), kCap);
     return w;
 }
+float right_stick_cap_width(float scale) { return right_stick_cap(NULL, 0, 0, scale); }
 
 // a chip's parts: half its slant, the space beside the content, the gap before the arrowhead, the arrowhead (as wide as
 // half its height) and the label's width

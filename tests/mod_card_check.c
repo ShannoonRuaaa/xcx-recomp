@@ -4,12 +4,16 @@
 //   mod_card_check paths <path>...                           which picture paths a card may give
 //   mod_card_check hostile <mod.json>                         every cut and every changed byte of it
 //   mod_card_check hostile-ini <mod.ini>                      the same
+//   mod_card_check threads <mods folder> <id>...              a thread for each mod, all reading at once
 #include "mod_catalog_card.h"
 #include "mod_catalog_deps.h"
 #include "mod_catalog_remote.h"
 #include "mod_catalog_source.h"
 #include "ui_text.h"
 
+#include <pthread.h>
+#include <sched.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -161,6 +165,59 @@ static int hostile(const char *path) {
     return 0;
 }
 
+// Each thread reads its own mod's card again and again. The first read is made before any other thread runs, and every later one must
+// say the same (not byte for byte: what is after a text's end is anything).
+enum { SAID = 4096 };
+typedef struct {
+    char *json, want[SAID], got[SAID];
+    size_t n;
+    CatRow start, row;
+    int wrong;
+} Reader;
+static void what_it_says(const CatRow *r, char out[SAID]) {
+    int n = snprintf(out, SAID, "%s|%s|%s|%s|%s|%d|%d|%d|%x|%d|", r->id, r->name, r->name_en, r->version, r->tagline, r->scope, r->coop,
+                     r->applies, r->cats, r->hue);
+    for (int i = 0; i < r->need_count; i++) n += snprintf(out + n, (size_t)(SAID - n), "%s(%s),", r->needs[i].id, r->needs[i].range);
+    n += snprintf(out + n, (size_t)(SAID - n), "|");
+    for (int i = 0; i < r->conflict_count; i++) n += snprintf(out + n, (size_t)(SAID - n), "%s,", r->conflicts[i].id);
+}
+static int read_once(Reader *r, char out[SAID]) {
+    r->row = r->start;
+    const int ok = cat_card_json(&r->row, r->json, r->n, "fr", NULL, NULL);
+    what_it_says(&r->row, out);
+    return ok;
+}
+static atomic_int go;
+static void *reader(void *arg) {
+    Reader *r = arg;
+    while (!atomic_load(&go)) sched_yield();
+    for (int i = 0; i < 20000; i++) r->wrong += !read_once(r, r->got) || strcmp(r->got, r->want);
+    return NULL;
+}
+static int threads(int argc, char **argv) {
+    enum { MOST = 8 };
+    static Reader r[MOST];
+    pthread_t t[MOST];
+    const int n = argc - 3;
+    if (n < 2 || n > MOST) return 2;
+    for (int i = 0; i < n; i++) {
+        char path[1024];
+        snprintf(path, sizeof path, "%s/%s/mod.json", argv[2], argv[3 + i]);
+        if (!(r[i].json = read_all(path, &r[i].n))) return 2;
+        cat_card_defaults(&r[i].start, argv[3 + i]);
+        if (!read_once(&r[i], r[i].want)) return 2;
+    }
+    for (int i = 0; i < n; i++)
+        if (pthread_create(&t[i], NULL, reader, &r[i])) return 3;
+    atomic_store(&go, 1);
+    for (int i = 0; i < n; i++) pthread_join(t[i], NULL);
+    for (int i = 0; i < n; i++) {
+        printf("%s: %d wrong\n", argv[3 + i], r[i].wrong);
+        free(r[i].json);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc >= 4 && !strcmp(argv[1], "rows")) return rows(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "paths")) {
@@ -169,5 +226,6 @@ int main(int argc, char **argv) {
     }
     if (argc == 3 && !strcmp(argv[1], "hostile")) return hostile(argv[2]);
     if (argc == 3 && !strcmp(argv[1], "hostile-ini")) return hostile_ini(argv[2]);
+    if (argc > 3 && !strcmp(argv[1], "threads")) return threads(argc, argv);
     return 2;
 }

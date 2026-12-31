@@ -63,6 +63,13 @@ void avatar_beard_flush(void);
 // Mustache and Beard style mustache and beard (0 none) instead of its line of the picks file, and each of the player's
 // models seen so far draws them again (*redrawn: how many). 0 when the head mod is not on or has fewer styles.
 int avatar_beard_test_styles(unsigned mustache, unsigned beard, int *redrawn);
+// The styles picked for the player's avatar as the field shows them (style[0] the Mustache, style[1] the Beard, 0 none; never
+// the creator's preview), and the styles hash they are numbers of: what a co-op game tells the others (coop_facial.c). 0
+// when no head mod with a styles line is on, with style 0, 0.
+int avatar_beard_picked(uint32_t style[2], uint64_t *styles);
+// The model controller ctl runs its facial-hair loop again, which asks for its styles anew. 0 when it is no male avatar's
+// (any more). Any thread. The game clears the request with others when it builds a model, so one can be lost.
+int avatar_beard_redraw(uint64_t ctl);
 // The male base face (0 to 6) of the player's avatar and the styles it has now (style[0] the Mustache, style[1] the Beard,
 // 0 none): the ones on show while the creator is up, else the ones the field gives it. 0 when there is no male avatar or
 // no head mod.

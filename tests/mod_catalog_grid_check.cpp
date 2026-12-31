@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+#include "mod_catalog_own_stub.h"
+
 extern "C" {
 #include "mod_catalog_news.h"
 }
@@ -62,6 +64,13 @@ static std::string entry_text;         // what the menu's text entry answers wit
 static int entry_answer, entries;
 extern "C" {
 void cat_refresh(void) {}
+static int watched;
+int cat_rows_clash(int, int) { return 0; }
+void cat_collection_notes_watch(void) { watched++; }
+int cat_collection_count(void) { return 0; }
+const CatCollection *cat_collection(int) { return NULL; }
+void cat_collection_notes_add(const CatCollection *, const char (*)[CAT_ID], int) {}
+void cat_id_list_add(CatIdList *, const char *) {}
 void cat_source_install(void) { installs_asked++; }
 void cat_showing(void) {}
 uint64_t cat_generation(void) { return gen; }
@@ -155,6 +164,7 @@ void cat_card_ini(CatRow *, const char *, size_t, CatWarn, void *) {}
 int cat_card_json(CatRow *, const char *, size_t, const char *, CatWarn, void *) { return 0; }
 void cat_range_words(const char *range, char *out, size_t cap) { snprintf(out, cap, "%s", range); }
 int cat_version_matches(const char *v, const char *range) { return range[0] ? !strncmp(v, range, strlen(v)) : 1; }   // "" or the version itself
+int cat_load_order_set(const char (*)[CAT_ID], int) { return 1; }
 int cat_version_parse(const char *, unsigned v[3]) { return v[0] = v[1] = v[2] = 0; }
 int64_t plat_disk_free(const char *) { return -1; }
 int cat_plan_on(const int *row, int, CatPlan *p) {   // everything it needs that is off
@@ -205,6 +215,22 @@ int cat_mod_name(const char *id, char *out, size_t cap) {
     return i >= 0;
 }
 int modlib_set_enabled(const char *id, int on) { return !cat_set_on(cat_find(id), on); }
+static int saves_need;   // how many saves need the mod or the part that is asked about
+int saves_need_asking(int *) { return 0; }
+int cat_saves_of_mod(const char *) { return saves_need; }
+int cat_saves_mod_row(const char *id, int *) { return cat_find(id); }
+int cat_part_id(int row, const char *part, char *out, size_t cap) { return snprintf(out, cap, "%s.%s", rows[row].id, part), 1; }
+static const char *has_say;   // turning this mod on says something about saves
+int cat_saves_ask(const int *on, int on_n, const int *off, int off_n, CatSavesAsk *a) {
+    memset(a, 0, sizeof *a);
+    for (int i = 0; i < on_n; i++)
+        if (has_say && on[i] >= 0 && !rows[on[i]].on && !strcmp(rows[on[i]].id, has_say)) a->says[a->says_count++] = on[i];
+    for (int i = 0; i < off_n && saves_need; i++) a->saves = saves_need, a->mods++;
+    return a->says_count || a->saves;
+}
+int cat_saves_ask_files(int row, CatSavesAsk *a) { return cat_saves_ask(&row, 1, NULL, 0, a); }
+int cat_saves_placed(const char *, CatRow *) { return 0; }
+const char *cat_saves_sentence(const CatRow *r) { return r->saves_which ? "Every save will need it." : NULL; }
 static std::vector<ModLibNote> notes;   // on the mods folder (ui/catalog_folder.cpp is the real one)
 static uint64_t notes_generation = 1;
 static int left_out;
@@ -230,6 +256,8 @@ const char *plat_ui_language(void) { return "en"; }
 int plat_font_path(const char *, char *, size_t) { return 0; }
 int64_t plat_file_size(const char *) { return -1; }
 unsigned cfg_version(void) { return 1; }
+int g_test_hooks;
+const char *test_key(const char *) { return NULL; }
 void rt_log(const char *, ...) {}
 void menu_text_begin(const char *, const char *, int, int, uint32_t, int) { entries++; }
 int menu_text_poll(char *out, size_t cap) { snprintf(out, cap, "%s", entry_text.c_str()); return entry_answer; }
@@ -240,6 +268,8 @@ CatCover catalog_picture(const char *, int) { return CatCover{0, ImVec2(0, 0), I
 // ---- a mod's page: which one is open, and the bar's X
 static int page_row = -1;
 static std::string page_note;
+static int a_holds;
+void catalog_page_hold_a(void) { a_holds++; }
 void catalog_page_open(int row, const char *) { page_row = row, ImGui::SetNavCursorVisible(false); }   // hidden, as on the real one
 void catalog_page_close(void) { page_row = -1; }
 bool catalog_page_shown(void) { return page_row >= 0; }
@@ -251,13 +281,113 @@ void catalog_page_draw(float, bool, float, void (*toggle)(int), kit::CardCover (
 int catalog_page_hints(kit::Hint *, int) { return 0; }
 bool catalog_page_holds_keys(void) { return false; }
 
+// ---- Install from a file: what the folders hold and what reading a file gives
+extern "C" {
+#include "mod_file_list.h"
+#include "mod_language.h"
+}
+static ModFileItem files[80];
+static int nfiles, looks, reading, handed, file_picked;
+static ModFile the_file;
+static ModFileError file_err;
+static std::string read_path, read_top, handed_id, handed_path;
+static int64_t handed_time;
+static ModArchiveEntry in_it[8];
+static ModArchivePick picks[8];
+static uint8_t what_is[8];
+static char *versions[] = {(char *)"pack/Red", (char *)"pack/Blue"};
+extern "C" {
+void mod_file_list_show(void) {}
+void mod_file_list_again(void) { looks++; }
+static std::string failed_file;
+static std::string file_key(const ModFileItem *it) { return std::string(it->path) + "|" + std::to_string(it->size) + "|" + std::to_string(it->mtime); }
+void mod_file_list_failed(const ModFileItem *it) { failed_file += file_key(it) + "\n"; }
+int mod_file_list_has_failed(const ModFileItem *it) { return failed_file.find(file_key(it) + "\n") != std::string::npos; }
+void mod_file_own_id(ModFile *f, int (*taken)(const char *id, void *ctx), void *ctx) {
+    char base[60];
+    snprintf(base, sizeof base, "%.50s", f->row.id);
+    for (int k = 2; taken(f->row.id, ctx) && k < 9; k++) snprintf(f->row.id, sizeof f->row.id, "%s-%d", base, k);
+}
+int mod_file_list(const ModFileItem **items) { *items = files; return nfiles; }
+void mod_file_list_read(const char *path, const char *top) { read_path = path, read_top = top ? top : "-", reading = MOD_FILE_READING; }
+int mod_file_list_reading(const ModFile **f, ModFileError *err) {
+    if (f) *f = &the_file;
+    if (err) *err = file_err;
+    return reading;
+}
+static ModOldver old_tables;
+static bool old_known = true;
+int mod_file_list_old_version(ModOldver *out) { return *out = old_tables, old_known; }
+ModFile *mod_file_list_take(void) {
+    if (reading != MOD_FILE_READ) return NULL;
+    ModFile *f = (ModFile *)calloc(1, sizeof *f);
+    f->row = the_file.row, f->picked = file_picked, memcpy(f->twin, the_file.twin, sizeof f->twin), snprintf(f->path, sizeof f->path, "%s", read_path.c_str());
+    reading = MOD_FILE_READ_NONE;
+    return f;
+}
+void mod_language_add(ModLanguages *l, const char *path) { l->langs |= !strcmp(path, "romfs/bdat/jp/a.bdat"); }
+int mod_language_line(const ModLanguages *l, char *out, size_t cap) { return l->langs ? snprintf(out, cap, "only Japanese") : (*out = 0); }
+int mod_oldver_line(const ModOldver *o, int i, char *out, size_t cap) {
+    return i < o->tables ? snprintf(out, cap, "older version line %d", i) : (*out = 0);
+}
+void mod_file_is_twin(ModFile *f, int i) { snprintf(f->row.id, sizeof f->row.id, "%s", f->twin[i].id), f->row.same_mod = 1; }
+int plat_file_stat(const char *, int64_t *size, int64_t *mtime) { return *size = 22 << 20, *mtime = 1700000000123456789, 1; }
+void mod_file_list_drop(void) { reading = MOD_FILE_READ_NONE; }
+int plat_localtime(int64_t t, struct tm *out) { const time_t at = (time_t)t; *out = *gmtime(&at); return 1; }
+size_t mod_read_text(char *out, size_t cap, const char *s) { return (size_t)snprintf(out, cap, "%s", s); }
+int modlib_listed(const char *id, uint64_t, ModLibListed *out, int) {
+    memset(out, 0, sizeof *out), snprintf(out->row.id, sizeof out->row.id, "%s", id), snprintf(out->sha256, sizeof out->sha256, "%064d", 7);
+    return 1;
+}
+}
+static int file_install(ModFile *f, int n) {
+    handed += n, handed_id = f->row.id, handed_path = f->path, handed_time = f->mtime;
+    const char id[1][65] = {};
+    memcpy((void *)id[0], f->row.id, sizeof id[0]);
+    lib.state = MODLIB_WORKING, set_ids = f->row.id;
+    memset(&set, 0, sizeof set), set.state = MODLIB_SET_RUNNING, set.n = 1, snprintf(set.id, sizeof set.id, "%s", f->row.id);
+    return set.serial = 1000 + handed;
+}
+static ModFileItem *file(const char *name, int is, const char *id = NULL, const char *title = "") {
+    ModFileItem *it = &files[nfiles++];
+    memset(it, 0, sizeof *it);
+    snprintf(it->path, sizeof it->path, "D:/%s", name), snprintf(it->name, sizeof it->name, "%s", name);
+    it->size = 22 << 20, it->mtime = 1700000000, it->is = is, it->listed = id != NULL;
+    if (id) snprintf(it->row.id, sizeof it->row.id, "%s", id), snprintf(it->row.name, sizeof it->row.name, "%s", title), snprintf(it->row.version, sizeof it->row.version, "2.0");
+    return it;
+}
+
 static bool bar_waits;   // the restart bar has something to say
+namespace catsaves {   // ui/catalog_saves.cpp
+void wary_cursor(const CatSavesAsk &) {}
+void ask_body(const CatSavesAsk &a, int, float) {
+    if (a.says_count || a.saves) ImGui::Text("saves: %d sentence, %d saves", a.says_count, a.saves);
+}
+}
+static int bars;
 bool catalog_restart_bar(float, bool) {
-    if (bar_waits) ImGui::TextUnformatted("[restart bar]");
-    return bar_waits;
+    bars++;
+    if (!bar_waits && !mod_boot_without_mods()) return false;
+    ImGui::TextUnformatted(mod_boot_without_mods() ? "[without mods]" : "[restart bar]");
+    return true;
 }
 
 void opt_section(const char *) {}
+// ---- the Collections tab (ui/catalog_collections_tab.cpp, tests/mod_catalog_collections_tab_check.cpp): only what it tells the footer
+namespace cattab { bool runs_script(int) { return false; } }
+static const char *a_on = "Turn on", *x_off;
+void collections_tab(float, bool, float) {}
+void collections_tab_opened(void) {}
+const char *collections_tab_hint(void) { return a_on; }
+const char *collections_tab_hint_x(void) { return x_off; }
+// ---- and the Profiles tab (ui/catalog_profiles_tab.cpp, tests/mod_catalog_profiles_tab_check.cpp)
+static bool long_list;
+static int polled;
+void profiles_tab(float, bool, float) { ImGui::TextUnformatted("[profiles]"); }
+void profiles_tab_opened(void) {}
+void profiles_tab_text_poll(void) { polled++; }
+const char *profiles_tab_hint(void) { return "Select"; }
+bool profiles_tab_scrolls(void) { return long_list; }
 static ModsOrderState order_state;   // Load order's rows are ui/mods_page.cpp's (tests/mods_priority_check.cpp)
 static int let_go;
 bool mods_load_order(float, void (*)(const char *), bool (*)(const char *)) { return ImGui::TextUnformatted("[load order]"), true; }
@@ -280,6 +410,8 @@ static int marks() {
     return n / 4;
 }
 static bool pad_page;   // draw F1 > Mods' banner instead of the window
+static bool news_up;    // and What's new over it
+bool upd_ui_window_up(void) { return news_up; }
 static bool game_page;  // and F1 > Game's notices
 static float game_page_height;
 static void frame() {
@@ -364,6 +496,7 @@ static void start() {
     refuse_id.clear(), refuse_why = refusal = room = 0, needs_too = clashes[0] = clashes[1] = NULL, calls.clear();
     memset(&job, 0, sizeof job), job_id.clear(), last_install.clear(), opened.clear(), clip.clear(), busy_with.clear();
     installs = retries = 0, open_works = clip_works = 1, library = CAT_LIBRARY_OK, busy = false, order_state = ModsOrderState{}, let_go = 0;
+    read_path.clear(), nfiles = looks = handed = file_picked = 0, reading = MOD_FILE_READ_NONE, own_install = file_install;
     add("alpha", "Alpha", 1, CAT_F_DATA);
     add("beta", "Beta", 1, CAT_F_DATA);
     add("gamma", "Gamma", 0, CAT_F_DATA);
@@ -378,6 +511,227 @@ static void start() {
 }
 static void go(const char *id) { g_focus = cat_find(id); frames(5); }
 static void only(const char *id) { snprintf(g_filter.query, sizeof g_filter.query, "%s", rows[cat_find(id)].name); go(id); }
+
+static const ImGuiKey VIEW = ImGuiKey_GamepadBack;
+static void from_a_file() {
+    start();
+    check(seen("Install from a file") && seen("View"), "the button is in the footer's line, with its button");
+    press(VIEW);
+    check(seen("There is no zip, RAR or 7z file in Downloads or in the mods folder.") && looks > 0, "nothing there: said, with where");
+    press(B);
+    check(!seen("There is no zip") && g_shown, "B: back to the catalog");
+    click("Install from a file");
+    check(seen("There is no zip"), "a click on it, too");
+    nfiles = -1, frames(2);
+    check(seen("Looking in Downloads"), "before the first look is done");
+    nfiles = 0, press(B);
+
+    file("better-map.zip", MOD_FILE_IS_ZIP);
+    file("raw name.rar", MOD_FILE_IS_RAR, "avail-a", "Avail A");
+    file("pack.7z", MOD_FILE_IS_SEVEN), file("page.zip", MOD_FILE_IS_NONE);
+    file("alpha.zip", MOD_FILE_IS_ZIP, "alpha", "Alpha")->in_mods = 1;
+    press(VIEW);
+    check(seen("better-map.zip") && seen("Not in the library") && seen("22 MB   2023-11-1") && seen("   Downloads"), "a file nobody knows");
+    check(seen("From the library") && !seen("raw name.rar"), "the library's, by the mod's name");
+    check(seen("pack.7z") && seen("Not an archive") && seen("Installed") && seen("   mods folder"), "the others say what they are");
+    check(seen("For mods that aren't in the mod library."), "what the list is for");
+    int was = looks;
+    press(X);
+    check(looks == was + 1 && read_path.empty(), "X looks again, and picks nothing");
+
+    press(A);   // the first row has the cursor
+    check(read_path == "D:/better-map.zip" && read_top == "-" && seen("Reading..."), "it is read, and says so");
+    press(DOWN), press(A);
+    check(read_path == "D:/better-map.zip", "one at a time");
+    press(B);
+    check(reading == MOD_FILE_READ_NONE && seen("better-map.zip") && !seen("Reading..."), "B stops the reading, the list stays");
+    press(UP), press(A);
+    memset(&the_file, 0, sizeof the_file);
+    snprintf(the_file.row.id, sizeof the_file.row.id, "better-map"), snprintf(the_file.row.name, sizeof the_file.row.name, "better-map");
+    static const char *const names[] = {"romfs/a.wimdo", "romfs/odd.bin", "x/cheats/1.txt", "x/exefs/main", "x/exefs/sdk", "x/readme.txt"};
+    static const char *const targets[] = {"romfs/a.wimdo", "romfs/odd.bin", "cheats/1.txt"};
+    static const uint8_t kinds[] = {MOD_LAYOUT_GAME, MOD_LAYOUT_NEW, MOD_LAYOUT_ROOT, MOD_LAYOUT_LEFT_EXEFS, MOD_LAYOUT_LEFT_EXEFS, MOD_LAYOUT_LEFT_DOC};
+    for (int i = 0; i < 6; i++) in_it[i].name = (char *)names[i], in_it[i].size = 3 << 20, the_file.layout.count[what_is[i] = kinds[i]]++;
+    for (int i = 0; i < 3; i++) picks[i].entry = i, picks[i].target = targets[i];
+    the_file.list.entry = in_it, the_file.list.n = 6, the_file.layout.what = what_is, the_file.layout.picks = picks, the_file.layout.npicks = 3;
+    the_file.unpacked = 9 << 20, the_file.read = 1;
+    reading = MOD_FILE_READ, frames(5);
+    check(seen("Install better-map?") && times("Not checked by the mod library") == 1, "the question, with the one warning");
+    check(seen("Files for the game") && seen("2 (9 MB)") && seen("Cheats") && seen("exefs, readme.txt") && !seen("exefs, exefs"), "what goes in and what doesn't");
+    check(seen("Files that match nothing in the game and do nothing: 1") && seen("The downloaded file stays where it is."), "what does nothing");
+    check(!seen("only Japanese"), "no word of a language for a mod without one");
+    picks[1].target = "romfs/bdat/jp/a.bdat", in_it[5].name = (char *)"x/notes.txt";
+    press(B), press(A), reading = MOD_FILE_READ, frames(5);
+    check(times("only Japanese") == 1, "its language, before it is installed");
+    check(seen("exefs, notes.txt") && !seen("readme.txt"), "another reading, another answer");
+    picks[1].target = targets[1], in_it[5].name = (char *)names[5];
+    press(B), press(A), reading = MOD_FILE_READ, frames(5);
+    check(!seen("only Japanese") && seen("exefs, readme.txt"), "and back");
+    check(!seen("older version line"), "nothing about the game's version for a mod without old tables");
+    old_tables.tables = 2, frames(2);
+    check(times("older version line 0") == 1 && times("older version line 1") == 1 && seen("Install better-map?") && seen("Install and turn on"),
+          "made for an older game: said, and the question stays the same");
+    old_tables.tables = 0, frames(2);
+    old_known = false, frames(2);
+    check(seen("Comparing its data tables with your game's...") && seen("Install and turn on"), "the box doesn't wait for a long look at its tables");
+    old_known = true, frames(2);
+    check(!seen("Comparing its data"), "and the line goes when there is nothing to say");
+    press(DOWN), press(DOWN), press(A);
+    check(seen("romfs/odd.bin") && seen("matches nothing") && seen("cheats/1.txt") && !seen("readme.txt"), "Show the files");
+    press(B);
+    check(seen("Install better-map?") && reading == MOD_FILE_READ, "B: back to the question");
+    press(B);
+    check(!seen("Install better-map?") && seen("better-map.zip") && !handed, "B: back to the list");
+    press(A), reading = MOD_FILE_READ, frames(5), press(A);   // its row has the cursor again
+    check(handed == 1 && handed_id == "better-map" && handed_path == "D:/better-map.zip" && !seen("Install better-map?"), "Install and turn on");
+    check(seen("Installing 1 of 1") && seen("better-map"), "the strip");
+    add("better-map", "better-map", 0, 0), lib_ends(MODLIB_SET_DONE), frames(4);
+    check(rows[cat_find("better-map")].on, "and it is on");
+
+    the_file.replaces = 1;
+    press(VIEW), press(A), reading = MOD_FILE_READ, frames(5);
+    check(seen("It takes the place of the one that is here."), "the same file again: said");
+    press(DOWN), press(A);
+    rows[cat_find("better-map")].on = 0;
+    lib_ends(MODLIB_SET_DONE), frames(4);
+    check(handed == 2 && !rows[cat_find("better-map")].on, "Install only: off");
+    the_file.replaces = 0;
+
+    // a library's mod of its name: named, and it stays
+    snprintf(the_file.beside, sizeof the_file.beside, "Zinc Bell");
+    press(VIEW), press(A), reading = MOD_FILE_READ, frames(5);
+    check(seen("Zinc Bell is installed already. This file does not replace it.") && !seen("It takes the place"), "beside a mod of its name: said");
+    the_file.beside[0] = 0;
+    press(B), press(B);
+
+    // two files whose names give one id: the second while the first is under way
+    snprintf(the_file.row.id, sizeof the_file.row.id, "mod");
+    press(VIEW), press(A), reading = MOD_FILE_READ, frames(5), press(A);
+    check(handed == 3 && handed_id == "mod", "the first has the id");
+    nfiles++, files[nfiles - 1] = files[0], snprintf(files[nfiles - 1].path, sizeof files[0].path, "D:/other.zip"), std::swap(files[0], files[nfiles - 1]), frames(3);
+    press(VIEW), press(A), reading = MOD_FILE_READ, frames(5), press(A);
+    add("mod", "better-map", 0, 0), lib_ends(MODLIB_SET_DONE), frames(6);
+    check(handed == 4 && handed_id == "mod-2", "the second gets a number");
+    add("mod-2", "better-map", 0, 0), lib_ends(MODLIB_SET_DONE), frames(6);
+    std::swap(files[0], files[nfiles - 1]), nfiles--;
+    snprintf(the_file.row.id, sizeof the_file.row.id, "better-map"), frames(3);
+
+    // another version of a mod that is here: asked, whatever the answer
+    const int so_far = handed;
+    snprintf(the_file.row.id, sizeof the_file.row.id, "better-map-2"), snprintf(the_file.row.name, sizeof the_file.row.name, "better-map 0.6");
+    the_file.twin[0] = {"better-map", "better-map 0.5", 1}, the_file.ntwins = 1;
+    press(VIEW), press(A), reading = MOD_FILE_READ, frames(5);
+    check(seen("Update better-map 0.5, or install as a separate mod?") && times("Not checked by the mod library") == 1 && seen("better-map 0.6") && !seen("older"), "one: asked about by name");
+    press(B);
+    check(handed == so_far && seen("better-map.zip"), "B: nothing");
+    press(A), reading = MOD_FILE_READ, frames(5), press(DOWN), press(A);
+    check(handed == so_far && seen("Install better-map 0.6?") && !seen("Update better-map 0.5"), "as a separate mod: the usual question");
+    press(DOWN), press(A);
+    check(handed == so_far + 1 && handed_id == "better-map-2", "and it is one");
+    add("better-map-2", "better-map 0.6", 0, 0), lib_ends(MODLIB_SET_DONE), frames(4);
+    the_file.twin[0].order = -1, old_tables.tables = 1;
+    press(VIEW), press(A), reading = MOD_FILE_READ, frames(5);
+    check(seen("older version line 0"), "made for an older game: said when it may be an update too");
+    old_tables.tables = 0;
+    check(seen("Update better-map 0.5, or install as a separate mod?") && seen("This file is the older version."), "the next file is asked about again; an older one says so");
+    press(A);
+    check(handed == so_far + 2 && handed_id == "better-map" && !seen("or install as a separate mod?"), "Update: in its place");
+    lib_ends(MODLIB_SET_DONE), frames(4);
+    check(!rows[cat_find("better-map")].on, "one that was off stays off");
+    snprintf(the_file.row.id, sizeof the_file.row.id, "better-map-2"), the_file.row.same_mod = 0;
+    the_file.twin[1] = {"better-map-2", "Better Map 0.4", 1}, the_file.ntwins = 2;
+    press(VIEW), press(A), reading = MOD_FILE_READ, frames(5);
+    check(seen("Is better-map 0.6 another version of one of these mods?") && seen("better-map 0.5") && seen("Better Map 0.4"), "two: both are named");
+    press(DOWN), press(A);
+    check(handed == so_far + 3 && handed_id == "better-map-2", "the picked one");
+    lib_ends(MODLIB_SET_DONE), frames(4);
+    the_file.ntwins = 0, the_file.row.same_mod = 0;
+    snprintf(the_file.row.id, sizeof the_file.row.id, "better-map"), snprintf(the_file.row.name, sizeof the_file.row.name, "better-map");
+
+    // versions
+    press(VIEW), press(A);
+    the_file.layout.choices = versions, the_file.layout.nchoices = 2;
+    reading = MOD_FILE_READ_SEVERAL, frames(5);
+    check(seen("This archive holds several versions.") && seen("Red") && seen("Blue") && !seen("pack/"), "the versions, by their folders");
+    press(DOWN), press(A);
+    check(read_path == "D:/better-map.zip" && read_top == "pack/Blue", "the picked one is read");
+    the_file.layout.choices = NULL, the_file.layout.nchoices = 0, reading = MOD_FILE_READ;
+    in_it[0].name = (char *)"pack/Red/a.wimdo", in_it[1].name = (char *)"pack/Red/b.wimdo", what_is[0] = what_is[1] = MOD_LAYOUT_LEFT_OUTSIDE;
+    in_it[5].name = (char *)"readme.txt", the_file.picked = 1, strcpy(the_file.layout.top, "pack/Blue"), frames(5);
+    check(seen("Install better-map?") && seen("Files for the game") && seen("Red, exefs, readme.txt"), "then the question, the other version left out by its name");
+    press(B);
+
+    // one that can't be read
+    press(A), reading = MOD_FILE_READ_FAILED, frames(5);
+    check(seen("better-map.zip can't be installed"), "a failure says which file");
+    press(A);
+    check(seen("Can't be installed"), "and the list remembers it");
+    files[0].mtime++, frames(2);
+    check(!seen("Can't be installed"), "until the download has gone on");
+    files[0].mtime--;
+    press(DOWN), press(DOWN), press(A), reading = MOD_FILE_READ_FAILED, frames(5);
+    check(seen("pack.7z can't be installed") && read_path == "D:/pack.7z", "7z: read as the others are");
+    press(B);
+    check(!seen("Not in the library"), "and remembered as they are");
+    press(DOWN), press(A);
+    check(seen("page.zip can't be installed"), "nor is a page saved under the name");
+    press(B), press(B);
+
+    // a long name in letters of two bytes is cut between two of them, with its dots
+    std::string longest = "a", shown;
+    for (int i = 0; i < 600; i++) longest += "\xd1\x82";
+    ImGui::NewFrame(), drawn.clear();
+    ImFont *font = ImGui::GetFont();
+    const float all = font->CalcTextSizeA(20, FLT_MAX, 0, longest.c_str()).x;
+    kit::fit_text(ImGui::GetForegroundDrawList(), font, 20, ImVec2(0, 0), ~0u, longest.c_str(), all / 2);
+    for (const Drawn &d : drawn) shown += d.text;
+    ImGui::Render();
+    check(shown.size() > 500 && shown.size() % 2 == 0 && shown.substr(shown.size() - 3) == "...", "a long name in Cyrillic letters");
+
+    // the library's own
+    const int before = handed;
+    press(VIEW), press(DOWN), press(A);
+    check(seen("Install Avail A?") && seen("Avail A 2.0") && !seen("Not checked"), "a file of the library: no warning");
+    press(A);
+    check(handed == before + 1 && handed_id == "avail-a", "goes on as that mod");
+    check(handed_time == 1700000000123456789, "with the time the file has on disk");
+    lib_ends(MODLIB_SET_DONE), frames(4);
+    check(rows[3].on, "on");
+    rows[0].flags |= CAT_F_UPDATE_PAGE, snprintf(rows[0].version, sizeof rows[0].version, "1.0"), gen++;
+    press(VIEW);
+    check(seen("Newer version found"), "newer than the one that is here");
+    rows[0].waits = CAT_WAITS_UPDATE | CAT_WAITS_QUEUED, snprintf(rows[0].wait_version, sizeof rows[0].wait_version, "%s", files[1].row.version), gen++, frames(3);
+    check(seen("Next start") && !seen("Newer version found"), "the same file while that version waits for the next start: not offered as new");
+    rows[0].waits = 0, rows[0].wait_version[0] = 0, gen++, frames(3);
+    snprintf(files[1].row.unmet, sizeof files[1].row.unmet, "install"), frames(2);
+    press(DOWN), press(A);
+    check(seen("Avail A can't be installed"), "one for a newer game");
+    press(B), press(B);
+
+    // a long list, and one that grows above the cursor
+    for (int i = 0; i < 40; i++) file(("more " + std::to_string(i) + ".zip").c_str(), MOD_FILE_IS_ZIP);
+    press(VIEW), press(DOWN);
+    memmove(files + 1, files, sizeof *files * (size_t)nfiles), nfiles++;
+    snprintf(files[0].path, sizeof files[0].path, "D:/new.zip"), snprintf(files[0].name, sizeof files[0].name, "new.zip"), frames(3);
+    snprintf(files[2].row.unmet, sizeof files[2].row.unmet, "install");
+    press(A);
+    check(seen("Avail A can't be installed"), "the cursor stays on its file");
+    press(B);
+    for (int i = 0; i < 60; i++) press(DOWN);
+    check(seen("more 39.zip"), "the list scrolls to its end");
+    press(B);
+
+    // the keyboard, and where the button isn't
+    press(ImGuiKey_I);
+    check(seen("new.zip"), "I opens it, too");
+    press(ImGuiKey_Escape);
+    page_row = 0, frames(3);
+    check(!seen("Install from a file"), "not on a mod's page");
+    press(VIEW);
+    check(!seen("new.zip"), "nor its button");
+    page_row = -1, frames(3);
+    catalog_file_menu_closed();
+}
 
 // The mods of the library have cards too: X installs one, and the card and the hint say how it goes.
 static void the_library_has_cards() {
@@ -625,6 +979,20 @@ static void a_failure_asks() {
     check(stops == 1 && installs == 2 && g_shown && !seen("Installing"), "B: given up, the catalog stays");
     go("avail-b");   // the mod the library named
     check(seen("Retry"), "its card still says that it failed");
+    // What's new over F1 > Mods, where the install went on: no box under it takes its B
+    start();
+    needs("avail-a", "avail-b");
+    go("avail-a");
+    press(X), press(A), catalog_window_hide();
+    pad_page = news_up = true;
+    lib_ends(MODLIB_SET_FAILED, MODLIB_WHY_OFFLINE);
+    frames(4);
+    check(!seen("could not be downloaded"), "no failure under What's new");
+    press(B), news_up = false, frames(4);
+    check(!stops && seen("could not be downloaded"), "it asks once What's new is closed");
+    press(B);
+    check(stops == 1, "and B answers it");
+    pad_page = false;
     // Cancel on the strip, with the pad
     start();
     needs("avail-a", "avail-b");
@@ -659,7 +1027,7 @@ static void kept_is_no_failure() {
 
 // The queue's note is read once: wherever the player is then, it is on the screen.
 static void a_note_shows_on_every_tab() {
-    for (int tab : {(int)TAB_LOAD_ORDER}) {
+    for (int tab : {(int)TAB_COLLECTIONS, (int)TAB_LOAD_ORDER}) {
         start();
         go("avail-a");
         press(X);
@@ -808,6 +1176,94 @@ static void load_order_hints() {
     check(seen("Beta stayed as it was: The mods folder could not be written to."), "refused: the reason, on that tab");
     refuse_id.clear();
     check(!load_order_off("not-listed"), "a mod the catalog doesn't list is the page's");
+}
+
+// A change that says something about the player's saves is asked first; one that saves need goes off only after a yes, and the
+// cursor starts on No.
+static void saves_are_asked_about() {
+    start();
+    rows[1].on = 0, has_say = "beta";
+    go("beta"), calls.clear();
+    press(X), frames(3);
+    check(calls.empty() && seen("saves: 1 sentence, 0 saves"), "on: its sentence first");
+    press(A);
+    check(calls == " +beta", "the cursor starts on Yes");
+    has_say = NULL, saves_need = 2, calls.clear(), frames(3);
+    press(X), frames(3);
+    check(calls.empty() && seen("saves: 0 sentence, 2 saves"), "off with saves that need it: asked");
+    press(A);
+    check(calls.empty(), "the cursor starts on No");
+    press(X), frames(3), press(UP), press(A);
+    check(calls == " -beta", "yes: off");
+    // Load order's Turn off
+    start(), calls.clear();
+    g_tab = TAB_LOAD_ORDER, frames(4);
+    check(load_order_off("beta"), "the catalog's mod");
+    frames(4);
+    check(calls.empty() && seen("saves: 0 sentence, 2 saves"), "asked first");
+    press(A);
+    check(calls.empty(), "No");
+    refuse_id = "beta", refuse_why = MODLIB_WHY_CANT_WRITE;
+    load_order_off("beta"), frames(4), press(UP), press(A), frames(2);
+    check(seen("Beta stayed as it was: The mods folder could not be written to."), "refused after the yes: said on that tab");
+    refuse_id.clear(), saves_need = 0;
+}
+
+// The same before a file is installed: one found in Downloads, one of the library that was picked, one nobody knows.
+static void files_say_it_too() {
+    start();
+    own_plan = [](int row, CatGetPlan *p) {
+        memset(p, 0, sizeof *p), p->n = p->fetch = 1;
+        snprintf(p->item[0].id, CAT_ID, "%s", rows[row].id), snprintf(p->item[0].name, CAT_NAME, "%s", rows[row].name);
+        return p->item[0].act = CAT_GET_INSTALL, 1;
+    };
+    own_files = [](int row, const CatGetPlan *) {
+        ModFile *f = (ModFile *)calloc(1, sizeof *f);
+        return snprintf(f->row.id, sizeof f->row.id, "%s", rows[row].id), f;
+    };
+    // another mod's question first: beta goes off for it, which saves need
+    CatRow *b = &rows[cat_find("avail-b")];
+    needs("avail-b", "avail-a"), b->conflict_count = 1, snprintf(b->conflicts[0].id, CAT_ID, "beta"), saves_need = 2, has_say = "avail-a", gen++, frames(3);
+    catalog_queue_ask(cat_find("avail-b")), frames(3);
+    check(seen("saves: 1 sentence, 2 saves"), "a question with both");
+    press(B), saves_need = 0, has_say = NULL;
+    catalog_queue_files(cat_find("avail-a")), frames(3);
+    check(seen("Install Avail A?") && !seen("saves:"), "the next one, of a file from Downloads: nothing of the one before");
+    press(A);
+    check(handed == 1 && handed_id == "avail-a", "and the cursor on its first answer");
+    lib_ends(MODLIB_SET_DONE), frames(4);
+    check(rows[cat_find("avail-a")].on, "on");
+    start(), has_say = "avail-a";
+    catalog_queue_files(cat_find("avail-a")), frames(3);
+    check(seen("saves: 1 sentence, 0 saves"), "its own sentence, when it has one");
+    press(B), own_plan = NULL, own_files = NULL;
+
+    // picked: a file of the library
+    file("a.zip", MOD_FILE_IS_ZIP, "avail-a", "Avail A"), file("beta.zip", MOD_FILE_IS_ZIP, "beta", "Beta"), file("map.zip", MOD_FILE_IS_ZIP);
+    press(VIEW), press(A);
+    check(seen("Install Avail A?") && seen("saves: 1 sentence, 0 saves"), "a picked file of the library: its row's sentence");
+    has_say = NULL, frames(2);
+    check(seen("Install Avail A?") && !seen("saves:"), "none, no line");
+    press(B), has_say = "beta", rows[1].on = 0, rows[1].flags |= CAT_F_UPDATE_PAGE, snprintf(rows[1].version, sizeof rows[1].version, "1.0"), gen++, frames(3);
+    press(DOWN), press(A);
+    check(seen("Update Beta?") && !seen("saves:"), "an update turns nothing on");
+    press(B);
+
+    // one nobody knows: only its mod.json does, once it is here
+    memset(&the_file, 0, sizeof the_file), the_file.read = 1;
+    snprintf(the_file.row.id, sizeof the_file.row.id, "map"), snprintf(the_file.row.name, sizeof the_file.row.name, "Map");
+    press(DOWN), press(A), reading = MOD_FILE_READ, frames(5);
+    check(seen("Install Map?") && !seen("saves:"), "nothing is known of it yet");
+    press(A);
+    check(handed == 1 && handed_id == "map", "Install and turn on");
+    add("map", "Map", 0, 0)->saves_which = 1, lib_ends(MODLIB_SET_DONE), frames(4);
+    check(!rows[cat_find("map")].on && seen("Map is installed but still off. Every save will need it."), "it stays off, and why");
+    press(VIEW), has_say = "map", the_file.replaces = 1;
+    press(DOWN), press(DOWN), press(A), reading = MOD_FILE_READ, frames(5);
+    check(seen("It takes the place of the one that is here.") && seen("saves: 1 sentence, 0 saves"), "the same file again: now it is known");
+    press(A), lib_ends(MODLIB_SET_DONE), frames(4);
+    check(rows[cat_find("map")].on, "and a yes turns it on");
+    has_say = NULL, the_file.replaces = 0;
 }
 
 static void add_note(int kind, const char *name, const char *more) {
@@ -975,7 +1431,6 @@ static void the_way_back_outlives_a_rebuild() {
 // Opened by its id from What's New: B goes back there, and no mods stand beside it.
 static void a_page_opened_from_elsewhere() {
     start(), catalog_window_hide();
-    check(catalog_window_lists_mod("beta") && !catalog_window_lists_mod("nowhere") && !catalog_window_lists_mod(NULL), "only a mod the catalog has");
     catalog_window_open_mod("beta"), frames(4);
     check(g_shown && page_row == 1 && !seen(" of 5"), "its page, without the strip");
     press(ImGuiKey_GamepadR1);
@@ -993,6 +1448,44 @@ static void a_page_opened_from_elsewhere() {
     check(page_row == 2, "a page from there");
     press(B);
     check(g_shown && page_row < 0, "B: the cards again, not What's New");
+    press(B);
+    check(!g_shown && !g_back_to_pad, "B: What's New, and F1's banner doesn't take the cursor");
+    // the first look of a run: nothing is read yet, then the folder's mods, then the library's
+    start(), catalog_window_hide();
+    const uint64_t was = gen;
+    const int had = row_count, lib_was = library;
+    gen = 0, row_count = 0, library = CAT_LIBRARY_READING;
+    catalog_window_open_mod("beta"), frames(4);
+    check(g_shown && page_row < 0 && seen(menu_text(UI_MODS_LOADING)) && !seen(menu_text(UI_CAT_NO_MATCH)), "it says the mods are being read");
+    check(!seen(menu_text(UI_CAT_HINT_TOGGLE)) && seen(menu_text(UI_CAT_HINT_BACK)), "with nothing to turn on");
+    press(B);
+    check(!g_shown, "B while it waits: What's New");
+    catalog_window_open_mod("beta"), frames(4);
+    a_holds = 0, gen = was + 1, row_count = had, frames(4);
+    check(page_row == 1, "its page, as soon as it is listed");
+    check(a_holds == 1, "an A pressed while it waited does nothing there");
+    press(B);
+    check(!g_shown, "B: What's New");
+    // another tab while it waits, Ctrl+F's / and Install from a file: no page behind the tab, nothing in the search box later
+    gen = 0, row_count = 0;
+    catalog_window_open_mod("beta"), frames(4);
+    bars = 0, frames(2);
+    check(!bars, "no Restart button for another A to press");
+    press(ImGuiKey_Slash);
+    check(!g_search_focus, "no search box to go to yet");
+    press(VIEW);
+    check(!ImGui::IsPopupOpen((const char *)NULL, ImGuiPopupFlags_AnyPopupId) && !seen(menu_text(UI_CAT_FILE_FROM_FILE)), "no file list for the page to open over");
+    press(ImGuiKey_GamepadR1), gen = was + 2, row_count = had, frames(4);
+    check(g_tab == TAB_COLLECTIONS && page_row < 0 && !g_open_id[0], "another tab: no page comes behind it");
+    press(B);
+    // one that is nowhere: the cards, once the library has answered
+    catalog_window_open_mod("nowhere"), frames(200);
+    check(g_open_id[0] && page_row < 0, "the library is still being read");
+    library = lib_was, frames(200);
+    check(!g_open_id[0] && g_shown && page_row < 0 && seen("Alpha"), "then the cards");
+    check(bars > 0, "and the restart bar again");
+    press(B);
+    check(!g_shown && !g_back_to_pad, "B: What's New");
 }
 
 // F1 > Game, where features that are mods now had their rows.
@@ -1197,6 +1690,28 @@ static void the_banner_comes_whole() {
     covers_wait = pad_page = false;
 }
 
+// A start without mods: its line stays above the strip of an install, which takes only the restart bar's place, and no mod is
+// said to run.
+static void without_mods_the_line_stays() {
+    start();
+    bar_waits = true;
+    go("avail-a");
+    check(times("[restart bar]") == 1 && marks() == 2 && !seen("Next start"), "a usual start: the restart bar, and a check mark on each of the two mods that are on");
+    press(X);
+    check(!seen("[restart bar]") && seen("Installing 1 of 1"), "the strip takes the bar's place");
+    start();
+    mod_boot_off_now = 1;
+    go("avail-a");
+    check(times("[without mods]") == 1 && times("Next start") == 2 && !marks(), "without mods: the line, and Next start on the cards of the mods that are on");
+    press(X);
+    check(times("[without mods]") == 1 && seen("Installing 1 of 1") && find_text("[without mods]")->y < find_text("Installing 1 of 1")->y, "the line stays above the strip");
+    catalog_window_hide();
+    pad_page = true;
+    frames(4);
+    check(seen("On from the next start with mods") && !seen("On now") && times("Next start") == 2 && !marks(), "F1 > Mods says so too");
+    pad_page = false, bar_waits = false, mod_boot_off_now = 0;
+}
+
 static void a_check_mark_says_on() {
     start();
     go("gamma");
@@ -1386,6 +1901,10 @@ static void a_cards_words() {
     snprintf(r.author, sizeof r.author, "An author with a very long name, longer than any card is wide on any screen");
     gen++, frames(3);
     check(times("Quality of life") == cat + 1, "the first category stays with a long author");
+    snprintf(r.tagline, sizeof r.tagline, "What it does"), gen++, frames(3);
+    check(seen("What it does") && !seen("being made ready"), "its own words");
+    r.making = 1, gen++, frames(3);
+    check(seen("being made ready") && !seen("What it does"), "while the game makes it ready it says that");
 }
 
 static void what_waits_for_a_restart() {
@@ -1431,6 +1950,49 @@ static void the_keyboard_finds_the_search() {
     press(ImGuiKey_GamepadL3);
 }
 
+// Both places a mod is switched in look after the collections' notes.
+static void collections_hear_of_switches() {
+    start();
+    int before = watched;
+    frames(1);
+    check(watched > before, "the window looks after the notes");
+    catalog_window_hide();
+    pad_page = true, before = watched;
+    frames(1);
+    check(watched > before, "and so does the launch pad");
+    pad_page = false;
+}
+
+static void collections_say_what_x_does() {
+    start();
+    press(ImGuiKey_GamepadR1);
+    check(seen("Turn on") && !seen("Turn off"), "Collections: no X while A does all there is");
+    x_off = "Turn off";
+    frame();
+    const Drawn *a = find_text("Turn on"), *x = find_text("Turn off"), *tabs = find_text("LB/RB"), *back = find_text("Back");
+    check(a && x && tabs && back && a->x < x->x && x->x < tabs->x && tabs->x < back->x, "with only some on, X turns off, beside A");
+    x_off = NULL;
+    a_on = NULL;
+    frame();
+    check(!seen("Turn on") && seen("LB/RB") && seen("Back"), "no collections: nothing to press A for");
+    a_on = "Turn on";
+    press(ImGuiKey_GamepadL1);
+}
+
+static void profiles_are_the_last_tab() {
+    start();
+    for (int i = 0; i < 3; i++) press(ImGuiKey_GamepadR1);
+    check(seen("[profiles]") && seen("Select") && seen("Back") && !seen("Scroll"), "Profiles: its word beside A");
+    long_list = true;
+    frame();
+    check(seen("Scroll"), "a list longer than its pane scrolls");
+    long_list = false;
+    const int before = polled;
+    catalog_window_text_poll();
+    check(polled == before + 1, "it hears what was typed");
+    for (int i = 0; i < 3; i++) press(ImGuiKey_GamepadL1);
+}
+
 int main(void) {
     ImGui::CreateContext();
     ImGuiIO &io = ImGui::GetIO();
@@ -1460,6 +2022,7 @@ int main(void) {
     f1_game_says_where_they_went();
     more_by_an_author();
     what_it_needs_is_asked();
+    from_a_file();
     a_box_answers_the_first_press();
     the_caps_are_of_the_device_in_use();
     switched_cards_stay();
@@ -1467,6 +2030,10 @@ int main(void) {
     off_is_a_filter();
     the_banner_comes_whole();
     a_check_mark_says_on();
+    collections_hear_of_switches();
+    collections_say_what_x_does();
+    profiles_are_the_last_tab();
+    without_mods_the_line_stays();
     a_question_keeps_its_mods();
     filters_at_the_opening();
     a_pads_search();
@@ -1474,6 +2041,8 @@ int main(void) {
     clashing_mods();
     all_or_nothing();
     our_missing_folder_is_said();
+    saves_are_asked_about();
+    files_say_it_too();
     the_tags_on_a_cover();
     a_cards_words();
     what_waits_for_a_restart();

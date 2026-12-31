@@ -14,6 +14,9 @@ bool catalog_page_shown(void);
 // plain: it is no fault (the player's own answer): dim, not amber.
 void catalog_page_note(const char *text, bool plain = false);
 int catalog_page_row(void);   // -1 when not shown
+// The page just opened came by itself, after a wait: A, Enter and Space do nothing on it until they have been up for 0.4 s, so a
+// press meant for the button that led here doesn't install the mod or restart the game.
+void catalog_page_hold_a(void);
 
 // The page in the space left in the window, height high. toggle: how the window turns a row on or off (through its
 // confirm, cat_plan_toggle); cover_of: the cover the row's card shows (the window's loader).

@@ -2,7 +2,7 @@
 
 In a co-op room the creator owns the world ([session.md](session.md), "the owner"), and that includes its enemies:
 every game shows the owner's enemies, in the owner's places, moving as the owner's game moves them. This page is about
-how they get to the other games. Hits, deaths and rewards across games are a later step. Code:
+how they get to the other games, and how hits, deaths and rewards cross between them. Code:
 `runtime/coop_enemies.c`, called from `runtime/coop_game.c`.
 
 ## What the game does in a mission
@@ -55,6 +55,9 @@ The owner's enemies are the shared ones; a game that joined shows copies of them
 - **When the owner removes an enemy**, the session removes its object on every game, and the copy goes with it: the
   game's own removal. A copy that goes while this game's player stays is not built again; one that went with a change
   of scene (a travel, a reset) is built again.
+  The joined game keeps the enemies it has read in 128 entries, and shows no new ones while all are taken ("more than
+  128 of the owner's enemies at once" in its log). An entry whose copy went while this game's player stays is kept until
+  the owner's object is gone too: at most one such entry is looked up an update, in turn, and is free then.
 - **At the end.** On the owner's game each enemy keeps its body as a local one: its object is let go
   (main+0x43b0f0, main+0xbae8b0, while the session still holds it), its network part is removed (main+0x1ed5c4) and
   the body no longer holds it, as for a player ([players.md](players.md)). On a game that joined the copies are retired
@@ -71,6 +74,15 @@ only while the controller's byte +0x10e9 is set, as in a mission; otherwise main
 publisher instead while a session of the add-on runs. The byte stays clear, so nothing else of a mission runs, and
 category 1 still never leaves (main+0x4568d0, [players.md](players.md)). The receiving game takes the records at
 main+0x44139c, each case finding its actor (main+0x1f57d0) and dropping a record whose actor it does not have.
+
+A record about another game's character (a hit on it, a heal, a reaction) goes to that character's game only: the game
+finds the station (main+0x8208c, seven callers) by handing the character's party entry to a lookup by player number
+(main+0x45eb50). In a mission the two are the same. In a room the first joined player has number 1 and stands in party
+entry 3 on the owner's game, so the lookup answered none and the record was dropped: enemies hit that player and nothing
+happened. `rt_coop_record_station` (runtime/coop_players.c) corrects the answer after that call to the station whose
+character stands in the entry, and for a companion's copy to the owner's. The seven records name their actors by network
+object, so they need no change on the receiving game. Played on two games, the joined player alone in a fight for a
+minute: its HP stayed at 1543 of 1543 before, and went 1401, 1245, 943, 444, 274, 0 with the correction.
 
 In the game (`r10a2`, the owner standing idle, the joiner attacking a shared enemy, a temporary readout of the owner's
 enemy objects' HP at +0x264): the joiner's hit showed 99 on the enemy's tail, and the owner's enemy went from 61605
@@ -214,10 +226,35 @@ receiver):
 
 The owner's fourth kill was its own: the joiner was not in the battle, and got no call, no count and no reward.
 
-### A fight before the rest of step 10
+### While someone takes their spoils
 
-Battle starts, deaths and rewards across games are the rest of step 10. Until then a fight is each game's own, apart
-from the hits above:
+Offline the enemies stand still from a battle's end until the Battle Spoils window is closed. The game counts pauses of
+groups of characters, and two of them add up here: the battle manager's end pauses three groups (main+0xf30e0 with 0x38000
+and 1, from step 1 to 2) and gives them back in its last step (main+0x698a8), which waits for the window; the window
+pauses two of them, 0x30000, once more while it is open (main+0x41e638 at main+0x79c8b4, undone at main+0x79f26c). The
+owner's game runs the enemies of all, so with its window open they stood still for every joiner and took no damage. The
+main menu and the map pause nothing.
+
+In a session the battle's end gives all three back right after it has asked for the window (`rt_coop_spoils_asked`,
+after the call at main+0x6984c), and its last step then none (`rt_coop_battle_over`). Giving back 0x30000 alone changed
+nothing: the third group, 0x8000, is the one that the enemies' behavior and their damage ask about (main+0xf3308 with
+0x8000, for example at main+0x4bc6c and main+0x1a8640). The window's own pause is left out (`rt_coop_spoils_hold`, all
+three in runtime/coop_enemies.c). This holds on every game, since a joiner may become the owner with its window open.
+Only what was given back or left out is not undone later, so a session that begins or ends meanwhile leaves the counts
+right. The battle's end decides anew each time: a return to the title ends a battle without its last step, and clears the
+counts. A battle without spoils ends the same way, a step earlier than offline. The moments before the window, while the
+experience and the notices show, still stop the enemies.
+
+An enemy that a joiner kills meanwhile may owe the player at the window its spoils. The window shows the list of spoils
+(main+0x1f7ac48, up to 20 groups, one an enemy) as it was when it opened, and its closing clears the list
+(main+0x83ea0, called at main+0x79f238). `rt_coop_spoils_closing` keeps the groups that came later in memory of ours, and
+`rt_coop_spoils_due` adds them to the list when the next battle's end is about to ask for the window (main+0x40a58c). They
+do not stay in the list until then: the game refuses some things while it has spoils to show (main+0x5645ac), and a fast
+travel clears it (main+0x121140). The session's end drops what is still kept.
+
+### The rest of a fight
+
+Hits, battle starts, deaths and rewards cross between the games as described above. How the rest of a fight works:
 
 - **The owner's enemies on the owner** are its own bodies: the network spawn gives them an object, they are not copies.
   Its kill runs the game's death handler as offline, with experience and spoils through the answers of 4b
@@ -229,7 +266,7 @@ from the hits above:
   where quests are the mission's. Since 4b the answer table says no to that caller (return address main+0xcff80,
   [provider.md](provider.md)), so each game's quest manager works on its own save during a room as offline (run
   `r10d2`: the owner's count of an accepted kill mission rose at its kills). A joiner's quests hear of the kills of
-  copies through 10d (below).
+  copies through 10d (above).
 - **A joiner and the owner's enemies.** A joiner's hits reach the owner's enemy (10a), and with 10c the owner's game
   keeps the enemy in the fight and a joiner's kill rewards both (above); before 10c the owner's game released the enemy
   within seconds. Before 10a nothing reached it: in the game (`fk2`) the joiner fought a copy for 85 s, its TP rising,
@@ -315,7 +352,7 @@ boss comes when the owner's does.
   +0x70) answers with that copy wherever the spawn's own place lies. Until then the update stays held (no waiting
   spawn is lost), also while no node is due, where the update would take none either (main+0x383fa4, main+0x383ff4).
   The game asks the owner for that spawner: its bank, row, enemy and place, up to 8 requests in one message
-  (`TYPE_BOSSES`, 20 bytes each), sent when they change and every second. A spawner whose update has not come and
+  (`TYPE_BOSSES`, 22 bytes each, with the game's story number when a script asked for the boss), sent when they change and every second. A spawner whose update has not come and
   waited for 120 updates (its bank unloaded, or it waits no more) gives its request up; with more than 8 waiting, the
   others stay held without a request until one is free.
 - **At the enemy limit** the placement's update of a spawner (main+0x382a10) runs a spawner of size class 1 or 2 only
@@ -337,7 +374,18 @@ boss comes when the owner's does.
   joined game. A request is done with once the owner's spawner took it; every other answer can change (the spawner's
   bank loads, its enemy goes, its removal ends), so it is looked at again each time the requests come, which is every
   second. When a game leaves the room, what its station asked for is forgotten, and the condition answers for a spawner
-  only while a game that asked for it is still there.
+  only while a game that asked for it is still there (or, for a boss the owner's story is past, until that boss is gone).
+- **A boss the owner's story is past**: the owner's script asks for it no more while its spawner's condition still
+  passes, so "at its own time" would be never, and the joined game's quest would wait for good (played: the owner at
+  story 8, the joined game at the grexes of story 6, no enemies, no way out). When the owner's story number is higher
+  than the joined game's, both have a script's boss there, and ten looks in a row (about ten seconds) found it so, the
+  owner's spawner is asked as above. Once the boss is gone the spawner gets its "asked for", "appeared" and "extinct"
+  bits back as they were, so its end is not taken for one of the owner's quest. The story number says nothing about a
+  side mission, so when the owner's own script asks for that boss while it stands (`rt_coop_boss_requested` at the
+  request's entry, main+0x3835a4), it is the owner's from then on and its end counts there too. The bits also stay as
+  they are when the session ends while the boss lives. With the owner at the same step or behind,
+  nothing is forced: its own script may still be about to ask, and RequestEnpop does nothing for a boss that is already
+  extinct (main+0x3835ec).
 - **A copy the owner removes during the session** (it walked or warped away) goes with the game's network removal,
   which leaves it in the joined game's spawner as the retirement below does, and the story step moved (TechnoOerba's
   runs at chapter 13's boss, 3 of 3). While the copy's body is still there and the owner's object is gone or its
@@ -361,7 +409,7 @@ boss comes when the owner's does.
 |---|---|
 | a joined game's boss spawner runs only when an unheld copy of its next enemy stands within 150 m | the copy answers the spawn; a spawner that runs without one would place the game's own boss beside the owner's |
 | a request names its bank, row and enemy, and a place that is finite and within 10,000 km | the owner looks its own spawner up by them; a record that cannot be one is not read |
-| the owner asks its spawner only when its enemy is neither there, queued nor its own to place | the owner's own script keeps its order; a second request would place a second boss |
+| the owner asks its spawner only when its enemy is neither there, queued nor its own to place, or its story is past that boss | the owner's own script keeps its order; a second request would place a second boss |
 | the condition answers "passes" only for a spawner the owner asked, while that request stands | the owner's other spawners keep their own conditions |
 | a copy leaves its spawner before it is retired only while it lives | a beaten boss ends as the game has it |
 | the removal and the request are called only for a spawner of a loaded bank, with the bank and row it had, that holds the copy | both write to the spawner, and its memory may be another object's once its bank unloaded |
@@ -381,8 +429,10 @@ boss comes when the owner's does.
 - a joining game: its own enemy goes; its placement's update is held, another caller's is not, and its spawn is not
   changed; after the end the update runs again; objects of the
   owner's are built once each after their values arrived, its own objects and another caller's reads are not; a copy
-  that went is built again only in a new world; none while the list is full; a removed object is not built; at the end
-  the copies are retired.
+  that went is built again only in a new world; none while the list is full; a removed object is not built; a copy
+  that went while its object stands is neither built nor noted again, and the looks at the object leave its references
+  as they were; twice as many enemies as there are entries come and go in one world, and each is shown; at the end the
+  copies are retired.
 
 In the game (two games on one computer, 640x360, the owner from a save in Noctilum, the joiner from a save in New Los
 Angeles, 2026-12-18): the owner gave objects to its 56 enemies; the joiner travelled to it and built 56 copies, and

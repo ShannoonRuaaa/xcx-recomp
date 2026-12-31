@@ -30,7 +30,7 @@ namespace {
 // about 1100 at 1440 lines); frames before an unused texture may go (more than the renderer keeps in flight); frames
 // before an unused cover goes (about 5 s at 60 fps: the window closed, the grid moved on).
 enum { kCovers = 40, kGallery = 12, kSlots = kCovers + kGallery, kGraceFrames = 4, kCoverIdleFrames = 300 };
-const uint32_t kMaxW[CAT_PIC_KINDS] = {640, 1280}, kMaxH[CAT_PIC_KINDS] = {360, 720};
+const uint32_t kMaxW[CAT_PIC_KINDS] = {640, 1280, 640}, kMaxH[CAT_PIC_KINDS] = {360, 720, 360};
 
 enum State { FREE = 0, QUEUED, WORKING, UPLOADED, READY, FAILED };
 
@@ -352,7 +352,7 @@ void catalog_covers_frame(void) {
 // kind unused longest, if it has been unused past the grace frames), or NULL when there is no room this frame.
 static Slot *find_or_ask(const char *path, int kind) {
     Slot *free_one = NULL, *oldest = NULL;
-    const int first = kind == CAT_PIC_GALLERY ? kCovers : 0, last = kind == CAT_PIC_GALLERY ? kSlots : kCovers;
+    const int first = kind == CAT_PIC_GALLERY ? kCovers : 0, last = kind == CAT_PIC_GALLERY ? kSlots : kCovers;   // a collection's cover is a card's
     for (int i = first; i < last; i++) {
         Slot &s = g_slot[i];
         if (s.state == FREE) {

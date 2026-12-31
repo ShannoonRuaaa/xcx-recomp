@@ -11,11 +11,14 @@ typedef struct {
     uint16_t prompt[0x101];              // header, else guide, else sub text (UTF-16, NUL-terminated; may be empty)
     uint16_t initial[KB_LIMIT + 1];      // starting text (the game's, else the catalog's default name)
     int game_initial;                    // the starting text is the game's
-    int max_len, min_len, password, numeric;
+    int max_len, min_len, password, numeric;   // numeric: 1 digits only, SWKBD_ADDRESS an address list
     uint32_t disabled;
     int game_presents;                   // the caller's game keeps presenting while the entry is up: a front end that
                                          // draws the entry itself does not present again (zero for the applet's own calls)
 } SwkbdRequest;
+
+// `numeric` and `digits_only` for IPv4 addresses: digits, '.', ':', ',' and space (the co-op Address row's entry).
+enum { SWKBD_ADDRESS = 2 };
 
 // Shows the text entry and waits for the answer, on the guest thread that called (its virtual core given up, the
 // game's input blocked). Returns 1 with the text in out (n units), 0 when cancelled.
@@ -26,5 +29,5 @@ size_t swkbd_utf16_to_utf8(const uint16_t *s, size_t n, char *out, size_t cap);
 // UTF-8 -> UTF-16, at most cap units (a character that does not fit whole is dropped); bad bytes become U+FFFD.
 size_t swkbd_utf8_to_utf16(const char *s, uint16_t *out, size_t cap);
 // Whether the applet would let this character through (single UTF-16 units). Disabled-key bits as the applet's: 1 space,
-// 2 '@', 3 '%', 4 '/', 5 '\', 6 digits.
+// 2 '@', 3 '%', 4 '/', 5 '\', 6 digits. digits_only: 1 digits, SWKBD_ADDRESS an address list.
 int swkbd_allowed(uint16_t c, uint32_t disabled, int digits_only);

@@ -76,7 +76,7 @@ Windows not while the game still has the file open from before: see "A patch tha
   When the top patch can't be used, the top whole copy below it is read (the same mod's or a lower one's), or the
   game's own copy when there is none.
 - **Map pieces win.** A map, navmesh or collision file served from map pieces ([map-mods.md](map-mods.md)) is built
-  from the game's copy and every mod's pieces, so a patch of it is not used; the log and the Mods tab name it.
+  from the game's copy and every mod's pieces, so a patch of it is not used; the log and the Load order tab name it.
 - **Placement files are combined without patches.** A zone's placement file that is combined from several mods
   ([placement-files.md](placement-files.md)) is made from their whole copies and records; a patch of it is used only
   while no mod has records for it and at most one has it whole, and the log names the ones left out.

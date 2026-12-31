@@ -185,7 +185,12 @@ class Journal(keep.Game):
 
     def test_the_one_that_ran_in_the_last_good_start_stays_the_version_before(self):
         self.have('1.0')
-        good = [line for line in self.run_game('mark core') if line.startswith('mark ')][0].split()[-1]
+        for name in ('mod.json', 'README.md'):   # written at the same moment, both have the same mark: only core ran in the good start
+            at = (self.root / 'core' / name).stat()
+            os.utime(self.root / 'pack' / name, ns=(at.st_atime_ns, at.st_mtime_ns))
+        marks = dict(line.split()[1:] for line in self.run_game('mark core;mark pack') if line.startswith('mark '))
+        self.assertEqual(marks['core'], marks['pack'])
+        good = 'core ' + marks['core']
         for version in ('1.1', '1.2'):
             self.lib_has(version)
             self.start_with(steps='start-set core,pack', XCX_TEST_GOOD=good)
@@ -708,11 +713,10 @@ class Journal(keep.Game):
     def test_canceled_while_it_goes_to_the_disk(self):
         self.have('1.0')
         self.library(*(hosted(i, '1.1', files={'mod.json': b'{"logic": {}, "version": "1.1"}', **{f'pictures/{k:02}.jpg': b'x' for k in range(20)}}) for i in NAMES))
-        out = self.run_game('start-set core,pack', XCX_TEST_BREAK='flush-stop:03.jpg')
+        out = self.run_game('start-set core,pack', XCX_TEST_BREAK='flush-stop:3')
         self.assertEqual((self.now(), self.leftovers()), (dict.fromkeys(NAMES, ('1.0', None)), []))
         tried = [int(line.split()[1]) for line in out if line.startswith('flushes ')]
-        self.assertTrue(tried, out)
-        self.assertLess(tried[0], 15)   # not all of them first
+        self.assertEqual(tried, [3], out)   # none after it
 
     def test_a_list_nobody_can_read_is_not_written(self):
         self.have('1.0')

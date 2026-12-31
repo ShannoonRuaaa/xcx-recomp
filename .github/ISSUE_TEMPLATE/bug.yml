@@ -31,6 +31,13 @@ body:
       label: What happened and how to reproduce it
     validations:
       required: true
+  - type: input
+    id: mods
+    attributes:
+      label: Mods
+      description: |
+        Does it still happen without mods? F1 > Mods > Restart without mods starts the game once with all of them off. If it
+        only happens with a mod, name the mod.
   - type: textarea
     id: report
     attributes:

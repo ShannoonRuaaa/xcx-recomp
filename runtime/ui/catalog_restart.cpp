@@ -8,9 +8,11 @@
 #include "imgui_internal.h"   // NavCursorVisible, SetFocusID, NavInitWindow
 
 #include "ui/catalog_kit.h"
+#include "ui/catalog_mods_off.h"
 #include "ui/menu_look.h"
 
 extern "C" {
+#include "mod_boot.h"
 #include "mod_catalog.h"
 #include "mod_catalog_restart.h"
 #include "mod_catalog_source.h"   // cat_load_order_waits
@@ -52,6 +54,10 @@ static bool g_cursor;      // the bar's button takes the cursor at this draw
 static ImGuiID g_button;   // the button's id at its last draw
 
 static bool bar_draw(float scale) {
+    if (catalog_mods_off_bar(scale, g_request, g_cursor)) {   // a start without mods: its line stands here, whatever waits
+        g_request = false;
+        return true;
+    }
     enum { NAMES = 4 };
     int rows[NAMES];
     const int nrows = cat_restart_pending(rows, NAMES);
@@ -61,7 +67,8 @@ static bool bar_draw(float scale) {
     if (ImGui::GetTime() >= order_look) order_waits = cat_load_order_waits() != 0, order_look = ImGui::GetTime() + 0.5;
     const int n = nrows + order_waits;
     int state = cat_restart_state();
-    if ((state == CAT_RESTART_WAIT_SAVE || state == CAT_RESTART_FAILED) && !n) {   // the changes were all put back: nothing to restart for
+    const bool off = cat_restart_into() > 0;   // it goes into a start of its own kind, whether a change waits or not
+    if ((state == CAT_RESTART_WAIT_SAVE || state == CAT_RESTART_FAILED) && !n && !off) {   // the changes were all put back: nothing to restart for
         cat_restart_cancel();
         state = cat_restart_state();
     }
@@ -109,7 +116,7 @@ static bool bar_draw(float scale) {
     char line[512];
     ImU32 col = kit::kHealthNote;
     if (state == CAT_RESTART_STARTED) snprintf(line, sizeof line, "%s", menu_text(UI_CAT_RESTART_STARTING));
-    else if (state == CAT_RESTART_WAIT_SAVE) snprintf(line, sizeof line, "%s", menu_text(UI_CAT_RESTART_WAITING));
+    else if (state == CAT_RESTART_WAIT_SAVE) snprintf(line, sizeof line, "%s", menu_text(cat_restart_into() == MOD_WISH_WITHOUT ? UI_CAT_RESCUE_WAITING : UI_CAT_RESTART_WAITING));
     else if (state == CAT_RESTART_FAILED) snprintf(line, sizeof line, "%s", menu_text(UI_MODS_RESTART_FAILED)), col = kit::kHealthBlocked;
     else if (merging) snprintf(line, sizeof line, "%s", menu_text(UI_MODS_MERGING));
     else snprintf(line, sizeof line, menu_text(ui_plural_id(menu_lang(), n, UI_CAT_RESTART_BAR_ONE, UI_CAT_RESTART_BAR)), n);

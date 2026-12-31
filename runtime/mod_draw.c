@@ -96,7 +96,7 @@ static void start(DrawMod *m) {
 
 static void let_go(DrawMod *m) {
     if (m->api) m->api->end(WASM_MOD_DRAWS);
-    plat_lib_close(m->lib), m->lib = NULL;
+    wasm_lib_close(m->lib, m->id), m->lib = NULL;
     mod_store_close(m->store), m->store = NULL;
 }
 
@@ -107,7 +107,7 @@ static int open_mod(DrawMod *m, const DrawMod *next, int count) {
             rt_log("mod draw: %s: not drawn: its module is the same file as %s's", m->id, o->id);
             return 0;
         }
-    m->lib = wasm_lib_open(m->sha, &m->api, &why);
+    m->lib = wasm_lib_open(m->sha, m->id, &m->api, &why);
     if (m->lib && !m->api->draw) why = "its module has no draw", m->api = NULL;
     if (m->lib && m->api) {
         m->store = mod_store_open(m->id);
@@ -116,7 +116,7 @@ static int open_mod(DrawMod *m, const DrawMod *next, int count) {
         return 1;
     }
     rt_log("mod draw: %s: not drawn: %s", m->id, why);
-    plat_lib_close(m->lib);
+    wasm_lib_close(m->lib, m->id);
     return 0;
 }
 

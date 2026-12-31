@@ -7,6 +7,7 @@
   ],
   "scope": "save",
   "coop": "local",
+  "saves_need": {"which": "none"},
   "applies": "live",
   "card": {
     "author": "TechnoOerba",

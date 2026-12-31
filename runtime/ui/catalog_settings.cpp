@@ -172,15 +172,20 @@ void catpage::take_cursor(void) {
     ImGui::SetNavCursorVisible(true);
 }
 
-// Under a Lua mod's settings: the line its script
-// sets with host.ui.status (its mod_status.h line is under Compatibility), a failed save's note and Retry save, its own buttons (host.settings.register
-// actions; a provider's wait for its native helper), and the settings queue's state.
+// What a mod's script says, under the settings wherever they come from: a note about it while it runs, and the line it
+// sets with host.ui.status (its mod_status.h line is under Compatibility).
+static void script_notes(const ModView &m, CatLuaState state) {
+    // a running mod's note (it missed events for the shared step budget, crowded others out, or needs a newer build:
+    // mod_runtime.c budget_cut, newer_note); a stopped one's diagnostic is under Compatibility (mod_catalog_source.c)
+    if (state == CAT_LUA_LIVE && m.diagnostic[0]) wrapped(m.diagnostic, kit::kHealthNote);
+    if (m.ui_status[0]) wrapped(m.ui_status, look::kText);
+}
+
+// Under the settings of a script that has its own: its notes, a failed save's note and Retry save, its own buttons
+// (host.settings.register actions; a provider's wait for its native helper), and the settings queue's state.
 static void lua_extras(const ModView &m, CatLuaState state, float scale) {
     const bool live = state == CAT_LUA_LIVE;
-    // a running mod's note (it missed events for the shared step budget, or crowded others out: mod_runtime.c
-    // budget_cut); a stopped one's diagnostic is the health line above the settings (mod_catalog_source.c)
-    if (live && m.diagnostic[0]) wrapped(m.diagnostic, kit::kHealthNote);
-    if (m.ui_status[0]) wrapped(m.ui_status, look::kText);
+    script_notes(m, state);
     save_note(m);
     if (m.persistence_dirty && m.field_count) {
         // a same-value action saves the whole page again without repeating the mod's change events
@@ -235,19 +240,19 @@ static void lua_extras(const ModView &m, CatLuaState state, float scale) {
 // The row's settings in the F1 menu's two panes, in a box of their own height.
 static void settings(int row, const CatRow *r, float scale) {
     static ModView page;
-    const ModView *lua = NULL, *script = NULL;   // lua: a Lua page with rows; script: the Lua mod's view, rows or not
+    const ModView *lua = NULL, *script = NULL;   // lua: a Lua page with rows, shown when mod.json has none; script: the Lua mod's view, rows or not
     CatLuaState lua_state = CAT_LUA_LIVE;
     const int st = mod_data_page(r->id, &page);
-    if (st == 0 && (r->flags & CAT_F_LUA)) {
+    if (r->flags & CAT_F_LUA) {
         // the page takes the Lua settings' input itself: the catalog may be opened without the Mods tab drawn first. The menu
         // turns it off again when it closes or shows another tab (ui/menu.cpp).
-        mod_ui_interaction(1);
+        if (st == 0) mod_ui_interaction(1);
         mod_ui_snapshot_since(&g_lua);
         script = lua_script(r->id);
-        if (script && script->field_count) lua = script;
+        if (st == 0 && script && script->field_count) lua = script;
         lua_state = cat_lua_state(r->on, script != NULL, script ? script->status : 0, r->applies == CAT_APPLIES_RESTART);
     }
-    const int lua_grey = cat_lua_grey_text(lua_state);
+    const int lua_grey = st == 0 ? cat_lua_grey_text(lua_state) : 0;   // rows from mod.json change without the script
     const char *stopped = lua_grey ? menu_text((UiTextId)lua_grey) : NULL;
     // the settings shown. The mod's own switch is the bar's above the tabs (X from anywhere on the page), not a row here;
     // the cursor starts on the first setting, which a press leaves alone while it is greyed
@@ -277,7 +282,8 @@ static void settings(int row, const CatRow *r, float scale) {
         g_focus_new = false;
         const bool ask_script = st == 0 && (r->flags & CAT_F_LUA);
         wrapped(menu_text(ask_script ? (UiTextId)cat_lua_none_text(r->on, script != NULL, script ? script->status : 0, r->applies == CAT_APPLIES_RESTART) : UI_CAT_PAGE_NO_SETTINGS), kit::kDim);
-        if (script) lua_extras(*script, lua_state, scale);
+        if (script && st == 0) lua_extras(*script, lua_state, scale);
+        else if (script) script_notes(*script, lua_state);
         return;
     }
     ImGui::BeginChild("##settings", ImVec2(0, h), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar);
@@ -306,8 +312,9 @@ static void settings(int row, const CatRow *r, float scale) {
     else copy_rows(row);
     opt_end();
     ImGui::EndChild();
+    if (script && st == 0) lua_extras(*script, lua_state, scale);
+    else if (script) script_notes(*script, lua_state);   // the page's own save note is said here, not the script's too
     if (saved) save_note(page);
-    if (script) lua_extras(*script, lua_state, scale);
 }
 
 // The owner the mod state keeps a mod's save data under: the "id" of its mod.json, which may differ from its folder's name
@@ -349,18 +356,20 @@ static void actions(const CatRow *r, float scale) {
         take_cursor();
     }
     int forget_n = -1;   // -1: no Forget button
+    bool forget_held = false;
     if (r->scope == CAT_SCOPE_SAVE || forget_count(r)) {
         if (has_tut) ImGui::SameLine(0, px(10, scale));
         const int n = forget_n = forget_count(r);
-        ImGui::BeginDisabled(!n);
+        forget_held = n && mod_state_needed(state_owner(r));   // its mark is among that data, and the save goes on needing the mod
+        ImGui::BeginDisabled(!n || forget_held);
         if (kit::slant_button(menu_text(UI_CAT_PAGE_FORGET), ImVec2(0, 0), scale, true)) g_forget_ask = true;
         take_cursor();
         ImGui::EndDisabled();
-        if (!n && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("%s", menu_text(UI_CAT_PAGE_FORGET_NONE));
+        if ((!n || forget_held) && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", menu_text(n ? UI_CAT_SN_FORGET : UI_CAT_PAGE_FORGET_NONE));
     }
     if (g_note[0] && ImGui::GetTime() < g_note_until) wrapped(g_note, kit::kHealthNote);
-    if (forget_n == 0) wrapped(menu_text(UI_CAT_PAGE_FORGET_NONE), kit::kDim);
+    if (forget_n == 0 || forget_held) wrapped(menu_text(forget_held ? UI_CAT_SN_FORGET : UI_CAT_PAGE_FORGET_NONE), kit::kDim);
 }
 
 void catalog_settings_confirm(const CatRow *r, float scale) {
@@ -390,6 +399,7 @@ void catalog_settings_confirm(const CatRow *r, float scale) {
 }
 
 void catalog_settings_body(int row, const CatRow *r, float scale) {
+    if (in_parts(r) && (r->flags & CAT_F_AVAILABLE)) return parts_body(row, r, scale);   // not here: only what there is to download
     catalog_attention_page(row, scale);   // ui/catalog_attention.cpp: the quiet note, the acknowledgement
     if (in_parts(r)) parts_body(row, r, scale);
     else settings(row, r, scale);

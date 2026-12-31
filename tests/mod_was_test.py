@@ -1,5 +1,5 @@
 """Renamed settings of a mod (runtime/mod_was.c): "was" in mod.json, the stored values read with it, forward to the new
-version and back to the old one.
+version and back to the old one, and values put into the file for a page that isn't there yet (mod_settings_put).
 
     python tests/mod_was_test.py -v      (needs clang: MSYS2 UCRT64, or XCX_CLANG=<path to clang>)
 
@@ -331,6 +331,121 @@ class ModWasTest(unittest.TestCase):
                 self.version(NEW, WAS)
                 self.assertEqual(self.load()[:2], ('speed=9 mode=calm camera=free on=0', ''))
                 self.assertLessEqual(self.ini.stat().st_size, LIMIT)
+
+    # ---- values for a page that isn't there yet
+
+    def test_a_put_value_outlives_the_running_page(self):
+        self.version(OLD)
+        self.stored('pace=i:7\nmode=e:calm\non=b:1\n')
+        # the page that runs doesn't know "speed", and has no option "fast"
+        out = self.run_check('load', 'put:speed=i:4,mode=e:fast', 'set:on=0', 'set:pace=2', 'save')
+        self.assertIn('put 0', out)
+        self.assertFalse(self.copy.exists())
+        self.version(NEW, WAS)
+        self.assertEqual(self.load()[:2], ('speed=4 mode=fast camera=fixed on=0', ''))
+
+    def test_a_put_value_the_running_page_would_have_too(self):
+        self.version(OLD)
+        self.stored('pace=i:7\non=b:1\n')
+        self.run_check('load', 'put:pace=i:3', 'set:on=0')
+        self.assertIn('pace=i:3\n', self.ini.read_text())
+        # the player's own change there comes later, and counts; what still waits stays
+        self.run_check('load', 'put:pace=i:9,mode=e:fast', 'set:pace=4', 'set:on=1')
+        self.assertIn('pace=i:4\n', self.ini.read_text())
+        self.assertIn('mode=e:fast\n', self.ini.read_text())
+
+    def test_a_second_put_after_a_save(self):
+        self.version(OLD)
+        self.stored('pace=i:7\non=b:1\n')
+        self.run_check('load', 'put:mode=e:fast', 'set:pace=2', 'put:pace=i:9', 'set:on=0')
+        text = self.ini.read_text()
+        self.assertIn('pace=i:9\n', text)
+        self.assertIn('mode=e:fast\n', text)
+
+    def test_a_put_before_there_is_a_file(self):
+        self.version(OLD)
+        self.run_check('load', 'put:mode=e:fast,speed=i:4', 'set:on=0')
+        self.version(NEW, WAS)
+        self.assertEqual(self.load()[0], 'speed=4 mode=fast camera=fixed on=0')
+
+    def test_a_page_that_took_its_value_from_an_old_name_has_not_changed_it(self):
+        self.version(NEW, WAS)
+        self.stored('pace=i:7\n')
+        self.run_check('load', 'put:speed=i:3', 'set:on=0')
+        self.assertIn('\nspeed=i:3\n', self.ini.read_text())
+
+    def test_the_page_that_read_a_put_value_saves_as_ever(self):
+        self.version(NEW, WAS)
+        self.assertIn('speed=4', self.run_check('load', 'put:speed=i:4,on=b:0', 'load', 'set:speed=6')[2])
+        self.assertIn('\nspeed=i:6\n', self.ini.read_text())
+        self.run_check('load', 'put:mode=e:gone', 'load', 'set:on=1')   # read, but no option of this page: still waits
+        self.assertIn('\nmode=e:gone\n', self.ini.read_text())
+
+    def test_put_leaves_the_other_lines(self):
+        self.version(OLD)
+        self.ini.write_bytes(b'version=1\r\nolder=i:8\r\npace=i:7\r\ngarbage\r\npace=i:8\r\non=b:0')
+        self.assertEqual(self.run_check('put:pace=i:3'), ['put 0'])
+        self.assertEqual(self.ini.read_text(), 'version=1\npace=i:3\nolder=i:8\ngarbage\non=b:0\n')
+        self.assertFalse(self.copy.exists())
+
+    def test_put_refuses_what_the_file_cannot_hold(self):
+        self.stored('pace=i:7\n')
+        self.assertEqual(self.run_check('put:pace=7,=i:1,on=e:' + 'x' * 80 + ',mode=e:calm'), ['put 3'])
+        self.assertEqual(self.ini.read_text(), 'version=1\nmode=e:calm\npace=i:7\n')
+        self.assertEqual(self.run_check('put:pace=7'), ['put 1'])
+        # a refused value takes neither the old line nor a good value before it
+        self.assertEqual(self.run_check('put:pace=e:' + 'x' * 80 + ',mode=e:calm'), ['put 1'])
+        self.assertEqual(self.run_check('put:mode=e:calm,mode=e:' + 'x' * 80), ['put 1'])
+        self.assertEqual(self.run_check('put:' + ','.join(f'key{i:03}=i:1234567' for i in range(300))), ['put -1'])
+        self.assertEqual(self.ini.read_text(), 'version=1\nmode=e:calm\npace=i:7\n')
+
+    def test_put_twice_the_last_counts(self):
+        self.assertEqual(self.run_check('put:pace=i:1,pace=i:2'), ['put 0'])
+        self.assertEqual(self.ini.read_text(), 'version=1\npace=i:2\n')
+
+    def test_put_into_a_full_file(self):
+        self.version(OLD)
+        self.full()
+        first = self.ini.read_text()
+        self.assertIn('put 0', self.run_check('load', 'put:speed=i:4,mode=e:fast', 'set:on=1', 'save'))
+        self.assertEqual(self.copy.read_text(), first)
+        self.assertLessEqual(self.ini.stat().st_size, LIMIT)
+        self.version(NEW, WAS)
+        values = self.load()[0]
+        self.assertIn('speed=4', values)
+        self.assertIn('mode=fast', values)
+
+    def test_put_into_a_file_of_another_format(self):
+        self.ini.write_text('version=2\npace=i:7\n', newline='\n')
+        self.assertEqual(self.run_check('put:pace=i:3'), ['put 0'])
+        self.assertEqual(self.copy.read_text(), 'version=2\npace=i:7\n')
+        self.assertEqual(self.ini.read_text(), 'version=1\npace=i:3\n')
+
+    def test_put_into_an_empty_file(self):
+        for data in (b'', b'\0' * 60, b'\r\n \n'):   # what a power cut leaves: it takes no copy's place
+            with self.subTest(data):
+                self.ini.write_bytes(data)
+                self.assertEqual(self.run_check('put:pace=i:3'), ['put 0'])
+                self.assertEqual(self.ini.read_text(), 'version=1\npace=i:3\n')
+                self.assertFalse(self.copy.exists())
+
+    def test_no_copy_no_put(self):
+        old = 'version=2\npace=i:7\n'
+        self.ini.write_text(old, newline='\n')
+        for name in [self.copy.name] + [f'{self.copy.name}{i}' for i in range(2, 10)]:
+            (self.copy.parent / name).mkdir()
+        self.version(OLD)
+        self.assertEqual(self.run_check('put:pace=i:3'), ['put -1'])
+        self.assertEqual(self.ini.read_text(), old)
+
+    def test_a_replaced_file_waits_for_nothing(self):
+        self.version(OLD)
+        self.run_check('load', 'put:pace=i:3', 'replace:pace=i:4', 'set:on=0')
+        self.assertIn('\npace=i:5\n', self.ini.read_text())   # the page's own value again
+
+    def test_saves_and_puts_at_the_same_time(self):
+        self.version(OLD)
+        self.assertEqual(self.run_check('load', 'race:120')[-1], 'race 0')
 
 
 if __name__ == '__main__':

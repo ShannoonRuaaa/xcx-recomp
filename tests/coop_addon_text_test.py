@@ -73,15 +73,20 @@ class CoopAddonText(unittest.TestCase):
             t = texts[lang]
             with self.subTest(lang=lang):
                 self.assertEqual(sorted(t), ['UI_COOP_COPIED', 'UI_COOP_ENDED', 'UI_COOP_KEPT_OUT',
-                                             'UI_COOP_KEPT_OUT_TOAST', 'UI_COOP_PLAYERS', 'UI_COOP_REMOVED',
-                                             'UI_COOP_RESTARTING', 'UI_COOP_SQUAD_FULL', 'UI_COOP_YOURS',
-                                             'UI_NATIVE_IN_SQUAD_LABEL'])
+                                             'UI_COOP_KEPT_OUT_TOAST', 'UI_COOP_PLAYERS', 'UI_COOP_PORT_BUSY',
+                                             'UI_COOP_REMOVED', 'UI_COOP_RESTARTING', 'UI_COOP_SQUAD_FULL',
+                                             'UI_COOP_YOURS', 'UI_NATIVE_IN_SQUAD_LABEL'])
                 for key, value in t.items():
                     value.decode('utf-8')
                     self.assertTrue(value and b'\n' not in value, (key, value))
                 # the failure window: any spare row takes it, so it fits the shortest one in that language
                 for key in ('UI_COOP_SQUAD_FULL', 'UI_COOP_KEPT_OUT'):
                     self.assertLessEqual(len(t[key]), min(rows[k][folder] for k in POOL), key)
+                # the port message: the failure window (a spare row) and the field toast, with the longest port in it
+                busy = t['UI_COOP_PORT_BUSY'].replace(b'%u', b'65535')
+                self.assertEqual(t['UI_COOP_PORT_BUSY'].count(b'%'), 1)
+                self.assertLessEqual(len(busy), min(rows[k][folder] for k in POOL))
+                self.assertLess(len(busy), FIELD_TOAST_BYTES)
                 for key in ('UI_COOP_REMOVED', 'UI_COOP_ENDED', 'UI_COOP_KEPT_OUT_TOAST'):
                     self.assertLessEqual(len(t[key]), rows[TOAST][folder], key)
                 # the toasts of a room made again are drawn on the field (mod_action_toast), with no row
@@ -104,6 +109,8 @@ class CoopAddonText(unittest.TestCase):
         for call in re.findall(r'mod_action_toast\([^;]*;', add_on):
             toasts.update(re.findall(r'UI_\w+', call))
         self.assertIn('UI_COOP_RESTARTING', toasts)
+        self.assertRegex(add_on, r'port_words\(port, words, sizeof words\);\s*mod_action_toast\(')
+        toasts.add('UI_COOP_PORT_BUSY')
         menu = (ROOT / 'runtime' / 'ui' / 'menu.cpp').read_text(encoding='utf-8')
         listed = menu[menu.index('static const UiTextId entry[] = {'):]
         listed = listed[:listed.index('};')]

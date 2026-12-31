@@ -85,10 +85,13 @@ struct PickItem {
 bool pick_list(const char *id, const char *shown, const PickItem *items, int n, int *sel, float scale);
 // True while a pick list is open (and on the frame it closed): the window leaves B and its footer to it.
 bool pick_list_open(void);
-// A flat badge at p (its text in col, 0 = kDim, on a dark plate); returns its width.
-float badge(ImDrawList *dl, ImVec2 p, const char *text, float scale, ImU32 col = 0);
+// A flat badge at p (its text in col, 0 = kDim, on a dark plate); returns its width. on: a small check mark before the text, for a
+// mod that is on in a list that also has others.
+float badge(ImDrawList *dl, ImVec2 p, const char *text, float scale, ImU32 col = 0, bool on = false);
+float badge_width(const char *text, float scale, bool on = false);
 // The mark of a mod that is on: a white check on a teal plate with a cyan rim, its top right corner at p; returns its
-// width. A mod that is off has no mark.
+// width. In a start without mods none of them runs: the check is on a dark plate then, with "Next start" beside it. A mod
+// that is off has no mark.
 float on_mark(ImDrawList *dl, ImVec2 p, float scale);
 float on_mark_height(float scale);
 // The pattern a card with no cover picture shows: a motif (CAT_MOTIF_*) in its hue over a dark field.
@@ -130,9 +133,11 @@ void fit_text(ImDrawList *dl, ImFont *f, float fs, ImVec2 p, ImU32 col, const ch
 void fit_text2(ImDrawList *dl, ImFont *f, float fs, ImVec2 p, float line, ImU32 col, const char *text, float w);
 // Megabytes as a player reads them: "14", "2.6", "0.1" for anything smaller.
 const char *megabytes(uint64_t bytes, char out[24]);
+// How long a note stays, in seconds: least, and longer for one that takes longer to read.
+double read_secs(const char *text, double least);
 // The mods of a list in a box, one after the other, and how many there are besides. parts: the one part of each that is meant
-// (CatPlan.turn_on_part), NULL for whole rows.
-void names_line(const int *rows, const int *parts, int n);
+// (CatPlan.turn_on_part), NULL for whole rows. col 0: the menu's text.
+void names_line(const int *rows, const int *parts, int n, ImU32 col = 0);
 
 // ---- over a mod's page
 // The band over a mod's page (the map screen's): the mods LB / RB (Q / E) lead to at its sides, the page's own between them with its
@@ -172,7 +177,8 @@ struct Hint {
     int spare = 0;           // without room for all: the hint with the highest goes first
 };
 // Hints that don't fit are left out: by spare, and the later one of two alike. The last, the way back, always shows.
-void footer(const Hint *hints, int n, float scale, bool pad);
+// right: room at its end that something else takes.
+void footer(const Hint *hints, int n, float scale, bool pad, float right = 0);
 
 // The device used last, for the caps: true once a pad button was pressed, false after a key or a mouse click. The menu's own
 // (menu_pad_last), which it keeps whatever is drawn: a window's caps are right in its first frame.

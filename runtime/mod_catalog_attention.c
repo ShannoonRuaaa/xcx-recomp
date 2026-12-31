@@ -287,7 +287,7 @@ int cat_attention_poll(void) {
     // outside the lock, which the menu takes each frame: these read files
     static char ids[ROMFS_MODS_MAX * 4][65];   // the row builder's thread alone
     const int s = romfs_mods_next();
-    const int n = s == ROMFS_NEXT_SAME || s == ROMFS_NEXT_MADE ? 0 : romfs_mods_priority(ids, (int)(sizeof ids / sizeof *ids));
+    const int n = s != ROMFS_NEXT_CHECKING ? 0 : romfs_mods_priority(ids, (int)(sizeof ids / sizeof *ids));
     plat_mutex_lock(&lock);
     fresh_parts();
     int differs = s != next_state;
@@ -297,7 +297,8 @@ int cat_attention_poll(void) {
         differs |= read_overlaps(from_ahead);
     } else {
         fresh();
-        differs |= drop_changed(ids, n);
+        if (s == ROMFS_NEXT_LATER) differs |= noverlaps != 0, noverlaps = 0;
+        else differs |= drop_changed(ids, n);
     }
     if (differs) serial++;   // the page's list too
     plat_mutex_unlock(&lock);
@@ -522,7 +523,8 @@ void cat_attention_row(CatRow *r) {
     plat_mutex_lock_shared(&lock);
     const int state = next_state, ahead = from_ahead;
     plat_mutex_unlock_shared(&lock);
-    if (state == ROMFS_NEXT_MADE && romfs_mods_next_unknown(r->id)) r->unsure = CAT_UNSURE_NEXT_START;
+    if (state == ROMFS_NEXT_LATER) r->unsure = r->flags & CAT_F_NO_FILES ? CAT_UNSURE_NO : CAT_UNSURE_NEXT_START;
+    else if (state == ROMFS_NEXT_MADE && romfs_mods_next_unknown(r->id)) r->unsure = CAT_UNSURE_NEXT_START;
     else if (state == ROMFS_NEXT_CHECKING && romfs_mods_in_tables(r->id)) r->unsure = CAT_UNSURE_CHECKING;
     // while the next start's merge is being made there is no report of it, and "adds nothing" may no longer be so
     int tagged = state == ROMFS_NEXT_MADE ? bdat_merge_ahead_mod_tag(r->id, why, sizeof why, &tag_flags)

@@ -21,8 +21,9 @@
 // "flush-late:<name>" not at first, "scan:<name>" another program
 // holds it for 30 ms once it is there, "late:<name>" a list of that name can't be written the first three times, "again:<name>" the
 // same after it was written once, with catalog.txt never written, "kept:<name>" a file of that name can't be deleted,
-// "stuck:<start>[,<start>]" no folder whose name starts so can be renamed, "flush-stop:<name>" the player cancels then; "flushes <n>" with a start: how many were tried.
+// "stuck:<start>[,<start>]" no folder whose name starts so can be renamed, "flush-stop:<n>" the player cancels as the n-th file is flushed; "flushes <n>" with a start: how many were tried.
 // "read-stop:<name>": the player cancels as the first block of a file of that name is read ("reads <n>": blocks of it), "unpack-stop:<name>" as it is written out of its archive.
+// "room on", "room off" and "room late" are the co-op room for the steps after them.
 // XCX_TEST_LISTED=<start>: when "stuck:" first refuses a folder, those whose names start so are gone, as XCX Setup's listing deletes them.
 //
 //   mod_library_scan.exe                      the mods folder is XCX_MOD_DIR
@@ -101,7 +102,8 @@ static void scanner(void *f) {   // another program reads a file that was just w
 }
 static int test_flush(const char *path) {
     flushes++;
-    if (broken("flush-stop:", path)) return cancel(), 1;   // canceled just after it
+    const char *b = getenv("XCX_TEST_BREAK");
+    if (b && !strncmp(b, "flush-stop:", 11) && flushes == atoi(b + 11)) return cancel(), 1;   // by number: the disk lists the files in any order
     static int scanned;
     if (broken("scan:", path) && !scanned++) plat_thread_spawn(scanner, plat_file_open(path), "scanner", 0), plat_sleep_ms(2);
     static int held;
@@ -178,18 +180,41 @@ void rt_log(const char *fmt, ...) {
     }
 }
 void rt_mods_shutdown(void) {}
+// XCX_TEST_SWITCHES: the safe start hears of a change, and whether the data mods were read again since the one before ("heard 0").
+static uint32_t read_before;
+void mod_safestart_switched(void) {
+    const uint32_t now = romfs_mods_generation();
+    if (getenv("XCX_TEST_SWITCHES")) printf("heard %d\n", now != read_before);
+    read_before = now;
+}
+// A co-op room (runtime/online_route.c stands behind mod_room_on) and what a mod's folder says of co-op, from its mod.json. The steps "room on",
+// "room off", and "room late": one that opens right after the next look at it, as while a switch is under way.
+static int room, room_looks;
+int mod_room_on(void) { return room == 1 || (room == 2 && room_looks++); }
+int mod_room_never(const char *folder) {
+    char path[4300];
+    uint64_t n = 0;
+    snprintf(path, sizeof path, "%s/%s/mod.json", getenv("XCX_MOD_DIR"), folder);
+    char *text = (char *)plat_file_read(path, &n);
+    const int never = text && strstr(text, "\"coop\": \"never\"");
+    free(text);
+    return never;
+}
 // runtime/mod_state.c's: this game has every capability but these
 int mod_capability_on(const char *name) { return strcmp(name, "globe") && strcmp(name, "from-the-future"); }
+void (*test_on_fetch)(const char *url);   // tests/mod_auto_update_check.c
 const char *mod_fetch(const char *url, const char *path, uint64_t max, void (*progress)(uint64_t, uint64_t, void *),
                       void *ctx) {
     // XCX_TEST_SERVE: a folder that stands in for the library's address; without it nothing is reached
     (void)progress; (void)ctx;
     const char *served = getenv("XCX_TEST_SERVE");
     if (!served || strncmp(url, LIBRARY, sizeof LIBRARY - 1)) return "offline";
-    ModLibStatus st;
-    modlib_status(&st);
-    printf("during %d\n", st.last_reason);
-    printf("kinds during %d %d\n", st.job_kind, st.last_kind);
+    if (!test_on_fetch) {   // it would begin the catalog's own first look
+        ModLibStatus st;
+        modlib_status(&st);
+        printf("during %d\n", st.last_reason);
+        printf("kinds during %d %d\n", st.job_kind, st.last_kind);
+    }
     char from[4200];
     snprintf(from, sizeof from, "%s/%s", served, url + sizeof LIBRARY - 1);
     printf("fetched %s\n", url + sizeof LIBRARY - 1);
@@ -211,6 +236,7 @@ static int ends(const char *s, const char *tail) {
 }
 const char *mod_fetch_ex(const char *url, const char *path, uint64_t max, FetchProgress progress, void *ctx, FetchJob *job) {
     static int missed;
+    if (test_on_fetch) test_on_fetch(url);
     if (ends(url, getenv("XCX_TEST_STOP"))) cancel();
     if (job && job->stop && *job->stop) return MOD_FETCH_STOPPED;
     if (ends(url, getenv("XCX_TEST_UNSERVED")) && !missed++) return "offline";
@@ -219,6 +245,13 @@ const char *mod_fetch_ex(const char *url, const char *path, uint64_t max, FetchP
     return err;
 }
 _Thread_local const volatile int *mod_zip_stop;
+// One entry, as large as XCX_TEST_UNPACKED says; weak, as a test may link the real mod_zip.c.
+__attribute__((weak)) const char *mod_zip_walk(const uint8_t *zip, size_t n, int (*each)(const ModZipItem *item, void *ctx), int (*put)(const uint8_t *data, size_t n, void *ctx), void *ctx) {
+    (void)zip, (void)put;
+    const char *size = getenv("XCX_TEST_UNPACKED");
+    each(&(ModZipItem){0, "a", size ? strtoull(size, NULL, 10) : n, 0}, ctx);
+    return NULL;
+}
 const char *mod_zip_unpack_romfs(const uint8_t *zip, size_t n, const char *dir) {
     // no archive: for each file a line with its size and its path, then its bytes
     for (const uint8_t *p = zip, *end = zip + n; p < end;) {
@@ -396,9 +429,29 @@ static void print_ask(void) {
     if (modlib_ask(&a)) printf("ask %s %s %s|%s %s %s\n", why[a.why], a.name, a.version, a.old_name, a.old_author, a.old_version);
 }
 
-static int good(const char *parent, const char *id) {
+// The files of start-files: "bad..." can't be read, "odd..." is no mod, "stop..." is canceled meanwhile.
+static const char *fill(void *ctx, int i, const char *staged, int *why) {
+    const char *id = ((ModLibRow *)ctx)[i].id;
+    char path[4300];
+    printf("fill %s\n", id);
+    if (!strncmp(id, "bad", 3)) return *why = MODLIB_WHY_BAD_FILE, "the archive is damaged";
+    if (!strncmp(id, "stop", 4)) {
+        ModLibSetStatus s;
+        modlib_set_status(&s);
+        modlib_stop(s.serial);
+        printf("stopping %d\n", modlib_stopping());
+    }
+    modlib_progress(1, 2);
+    snprintf(path, sizeof path, "%s/%s", staged, strncmp(id, "odd", 3) ? "romfs" : "stuff");
+    plat_file_mkdir_p(path);
+    snprintf(path + strlen(path), sizeof path - strlen(path), "/file.txt");
+    return plat_file_write(path, id, strlen(id)) ? NULL : "not written";
+}
+
+static int good(const char *parent, const char *id) {   // by the mod's id first, as mod_safestart_ran_good: two mods can have the same mark
     const char *g = getenv("XCX_TEST_GOOD");
-    return g && strtoull(g, NULL, 16) == mod_mark(parent, id);
+    const size_t n = strlen(id);
+    return g && !strncmp(g, id, n) && g[n] == ' ' && strtoull(g + n, NULL, 16) == mod_mark(parent, id);
 }
 
 static int print_folder(const char *name, int kind, uint64_t size, void *ctx) {   // what a start has in the mods folder before it reads the mods
@@ -418,8 +471,8 @@ int main(int argc, char **argv) {
         }
         return 0;
     }
-    // XCX_TEST_START: the start of the game first (mod_journal.h): "swap", or "finish" in a run that begins no change. XCX_TEST_GOOD=<mark, hex>:
-    // of the version that ran in the last good start
+    // XCX_TEST_START: the start of the game first (mod_journal.h): "swap", or "finish" in a run that begins no change. XCX_TEST_GOOD=<id> <mark, hex>:
+    // the mod, and the mark of its version, that ran in the last good start
     const char *begin = getenv("XCX_TEST_START");
     mod_journal_good(good);
     mod_journal_whole(modlib_version_whole);
@@ -494,6 +547,7 @@ int main(int argc, char **argv) {
                 printf("refusal %d\n", modlib_refusal());
                 printf("read once %d\n", modlib_refusal());
             }
+            else if (!strcmp(verb, "room")) room = !strcmp(id, "on") ? 1 : !strcmp(id, "late") ? 2 : 0, room_looks = 0;
             else if (!strcmp(verb, "about")) {
                 rescan();
                 for (int i = 0; i < view.count; i++)
@@ -529,6 +583,22 @@ int main(int argc, char **argv) {
                     }
                     printf("set started %d\n", modlib_install_set((const char (*)[65])ids, n) != 0);
                 }
+                else if (!strcmp(verb, "start-files")) {   // start-files <a>,<b>,...: mods this program has the files of
+                    static ModLibRow rows[MODLIB_SET_MAX];
+                    int n = 0;
+                    memset(rows, 0, sizeof rows);
+                    for (char *at = id, *next; at && n < MODLIB_SET_MAX; at = next, n++) {
+                        ModLibRow *r = &rows[n];
+                        if ((next = strchr(at, ','))) *next++ = 0;
+                        snprintf(r->id, sizeof r->id, "%s", at), snprintf(r->name, sizeof r->name, "The %s", at);
+                        strcpy(r->kind, "romfs"), strcpy(r->version, "3"), strcpy(r->source, "archive");
+                        if (!strchr(at, '.')) continue;   // <entry>.<part>
+                        snprintf(r->group, sizeof r->group, "%.*s", (int)strcspn(at, "."), at);
+                        snprintf(r->part, sizeof r->part, "%s", strchr(at, '.') + 1);
+                        strcpy(r->group_name, "An\nentry"), memset(r->includes, 'i', sizeof r->includes - 1);
+                    }
+                    printf("files started %d\n", modlib_install_files(rows, n, fill, rows) != 0);
+                }
                 else modlib_install(id);
                 modlib_status(&st);
                 if (st.state != MODLIB_IDLE) printf("kinds started %d %d\n", st.job_kind, st.last_kind);
@@ -550,7 +620,7 @@ int main(int argc, char **argv) {
             printf("after %s %s %d %d\n", view.rows[i].id, view.rows[i].kind, view.rows[i].installed, view.rows[i].enabled);
     }
     if (getenv("XCX_MOD_PARSE3")) {   // parse_index on that format 3 file: "parts <id>|<part names>" per entry, and
-        // "texts <id>|<name>|<author>|<version>|<description>", "\n" as "/"
+        // "texts <id>|<name>|<author>|<version>|<description>|<its files: name, file, description>...", "\n" as "/"
         uint64_t n = 0;
         char *text = (char *)plat_file_read(getenv("XCX_MOD_PARSE3"), &n);
         static Entry parsed[MODLIB_ROWS];
@@ -560,7 +630,9 @@ int main(int argc, char **argv) {
             const ModLibRow *r = &parsed[i].row;
             printf("parts %s|%s\n", r->id, r->part_names);
             char texts[4096];
-            snprintf(texts, sizeof texts, "%s|%s|%s|%s|%.500s", r->id, r->name, r->author, r->version, r->description);
+            int at = snprintf(texts, sizeof texts, "%s|%s|%s|%s|%.500s", r->id, r->name, r->author, r->version, r->description);
+            for (int k = 0; k < parsed[i].nown && at < 3000; k++)
+                at += snprintf(texts + at, sizeof texts - (size_t)at, "|%s|%s|%s", parsed[i].own[k].name, parsed[i].own[k].file, parsed[i].own[k].description);
             for (char *c = texts; *c; c++) *c = *c == '\n' ? '/' : *c;
             printf("texts %s\n", texts);
             printf("pics %s|%s|%d", r->id, r->cover.url, r->gallery_count);

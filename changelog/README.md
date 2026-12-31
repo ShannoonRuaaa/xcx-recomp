@@ -33,34 +33,85 @@ area: Graphics
 
 ## Highlights
 
-A change players should notice when they update can propose itself as a highlight. Highlights are meant for the game's
-"What's new" window after an update (in-game updates, #627): highlights first, with a button to the setting, then the
-other lines by area. Which proposals become the release's highlights is decided by whoever makes the release (below).
-To propose one, add up to three lines between `area:` and the first change line:
+What a release shows on the New features tab of the game's "What's new" window is in one file here,
+`changelog/highlights.md`. Whoever makes the release writes it by hand, for players: a theme like co-op is one card,
+however many pull requests it took. The release's new mods get into the window by themselves (below).
+
+```
+# Lines starting with # are notes for whoever edits this file.
+
+notice: Keep your install folder
+Updates use the game files in it.
+
+card: Bloom
+setting: XCX_BLOOM
+Bright lights glow: windows, lava and Skell engines.
+
+also: More save slots
+Thirty of them, ten to a page
+
+mod: Quiet Nights
+opens: mod:quiet-nights
+by: ExampleDev
+Fewer enemies on the roads after dark.
+
+hide: 412 415b
+```
+
+| Block | How many | Its text | Shown as |
+|---|---|---|---|
+| `notice: <title>` | 1 | 400 characters | a strip at the top, for something every player should know; no button |
+| `card: <title>` | 3 | 200 characters | a large card |
+| `also: <title>` | any number | 80 characters | a small item under the cards; list every feature |
+| `mod: <name>` | any number | 80 characters | a mod on the New mods tab, before those listed by themselves |
+
+- Every block is optional, and so is the file: without it the window shows the contributors and the lines by area.
+- The text goes under the title, on one line or several. A title has at most 60 characters.
+- `setting: <key>` before the text (cards and small items) gives it **Try it**, which opens the F1 menu on that setting.
+  The key must have a row in the menu (`runtime/cfg_rows/`), which the check below looks up. A row that only some systems
+  show leaves the button with nowhere to go on the others.
+- `opens: <window>` in its place gives it a button that opens a window: `catalog` for the Mod Catalog, or on a large card
+  `mod:<id>` for a mod's page in it. A game without that window shows the item with no button.
+- `opens: split-screen` gives it Try it, which opens the F1 menu on *Add a player on this PC* without pressing it. That row is a
+  button, not a setting, so `setting:` can't name it.
+- **New mods** need no writing here. `--release` lists the mods that ship with the game (`tools/data/builtin-mods/`) and that
+  no earlier release here lists, with the name, line and author from their own files; mods that are only shared code
+  (`"library": true`) stay out. A `mod:` block adds one that players get from the library; it needs `opens: mod:<id>` and
+  `by: <author>` before its text. A block for a mod that ships replaces the English words of its own files; its words in
+  other languages stay as they are (a new name doesn't reach them), and so does its picture. Mods with a block come first, in the order they have here, then the others by name:
+  to choose the order, give each its block. The run without
+  `--release` prints the names it would list.
+- `hide: <numbers>` leaves changes out of the window's **Every change** tab: `412` all lines of `412.md`, `415a` or `415b`
+  only its first or second. It is for lines a player gains nothing from, such as a fix to something that is itself new
+  in the release. They stay on the release page and in `CHANGELOG.md`, and their authors among the contributors. It can
+  be written more than once, between blocks.
+- The notes of a release that is out are never edited to keep these buttons working. When a later change removes or renames
+  a setting, the game shows the old item without its button.
+- `python tools/gather_changelog.py --check` checks the file and the texts of every mod that ships, and so does CI. `--release` writes it into
+  `release-notes.json` and deletes it with the gathered fragments, so the next release picks its own (a candidate, like
+  `0.4.0-rc1`, deletes nothing: its release gathers the same files). A notice that still matters then is written again.
+
+A pull request can propose itself: up to two lines between `area:` and the first change line.
 
 ```
 area: Graphics
 highlight: Bloom
 setting: XCX_BLOOM
-picture: bloom.png
 - A Bloom setting on the Graphics tab (#261, by TechnoOerba)
 ```
 
-- `highlight: <title>` proposes the fragment as a highlight (a short title, a few words). Its first change line is
-  the highlight's text. The change lines also stay in the notes under the area, picked or not.
-- `setting: <key>` (optional) is the settings key the window offers to open, like `XCX_BLOOM`.
-- `picture: <file>` (optional) is a plain file name: `.png`, `.jpg` or `.jpeg`, since the game has no WebP decoder.
-  It is recorded in the notes; the packages do not carry pictures yet.
-- `Documentation` and `Internal` changes cannot be highlights.
-- `python tools/gather_changelog.py --check` checks these lines too.
+A run of `tools/gather_changelog.py` lists the proposals, for whoever writes `highlights.md`; they show nowhere by
+themselves. `Documentation` and `Internal` changes cannot be highlights.
 
-At release time `--release` also writes `release-notes.json` (the version, the highlights, the lines by area without
-numbers and credits, and everyone credited with `by <name>` once). Before the release, a plain run
-(`python tools/gather_changelog.py`) lists the proposals. Name the ones to show, one to three, in their order:
-`--release 0.3.0 --highlights 261,302`. Without `--highlights` the release has none, and the window shows only the
-lines by area. Commit it with the release: the packages
-built from the release tag carry it, and Setup turns it into `whats-new.json` in the game folder
-([docs/installer.md](../docs/installer.md), "Making a release").
+Each release's notes also stay here, in `releases/<version>.json`, one file a release that nobody edits afterwards.
+`release-notes.json` takes the notes of up to eight earlier releases from them (its `earlier` list, newest first), so a
+player who skips a release can still read what it brought. They start with 0.3.0. A patch made on a release branch brings
+its file to `master` with the merge back; a release candidate leaves none.
+
+`release-notes.json` holds the version, the highlights, the new mods, the lines by area without numbers and credits, and everyone
+credited with `by <name>` once, by name. Commit it with the release or candidate: the packages built from its tag carry it,
+and Setup turns it into `whats-new.json` in the game folder ([docs/installer.md](../docs/installer.md), "Making a
+release").
 
 ## Areas
 

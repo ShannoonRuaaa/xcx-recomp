@@ -1,0 +1,21 @@
+{
+  "id": "reef",
+  "name": "Reef",
+  "version": "1.0.0",
+  "logic": {
+    "values": {
+      "n": {}
+    },
+    "rules": [
+      {
+        "on": "enemy.defeated",
+        "do": [
+          "add n 1"
+        ]
+      }
+    ]
+  },
+  "saves_need": {
+    "which": "every"
+  }
+}

@@ -15,6 +15,11 @@ const char *cfg_get(const char *key) {
 }
 static int never_mod, asked;   // a mod that is not for co-op runs
 int cat_coop_kept_out(void) { return asked++, never_mod; }
+static int ext_session, own_room;   // an add-on's session is on; the built-in add-on is in a room or about to be
+static unsigned card_wait;          // a card's wait is open
+int online_ext_on(void) { return ext_session; }
+int coop_addon_in_room(void) { return own_room; }
+unsigned online_addon_wait(void) { return card_wait; }
 void plat_mutex_lock(PlatMutex *m) { (void)m; }
 void plat_mutex_unlock(PlatMutex *m) { (void)m; }
 const char *test_key(const char *key) { return !strcmp(key, "XCX_ONLINE_OWNERS") ? owners_setting : NULL; }
@@ -84,6 +89,17 @@ int main(void) {
     }
     never_mod = 0;
     CHECK(!online_kept_out(ONLINE_COOP) && !online_kept_out(ONLINE_HYBRID));
+
+    // In a room or about to be: a session of whichever add-on, the built-in one's room, or a card that waits for its answer.
+    CHECK(!mod_room_on());
+    ext_session = 1;
+    CHECK(mod_room_on());
+    ext_session = 0, own_room = 1;
+    CHECK(mod_room_on());
+    own_room = 0, card_wait = 3;
+    CHECK(mod_room_on());
+    card_wait = 0;
+    CHECK(!mod_room_on());
 
     // Accepted: the copy holds every field, the handlers work through online_addon().
     reset("coop");

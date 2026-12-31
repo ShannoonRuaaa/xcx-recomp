@@ -2,6 +2,7 @@
 #include "mods.h"
 #include "romfs_mods.h"
 #include "mod_internal.h"
+#include "mod_boot.h"
 #include "mod_game.h"
 #include "mod_in_play.h"
 #include "mod_library.h"
@@ -49,9 +50,10 @@ static int read_again(ModRuntime *runtime,ModPlan **now,int wait,int first) {
     if(!waiting)mod_packages_free(*now),*now=NULL;
     return waiting;
 }
-// A script whose library is still being made at the start (runtime/wasm_make.c), or can't be made until an update brings another file, is
-// taken out of this plan, so that it comes in as one turned on in play does, once the library is there: also
-// one that another mod needs, which can't run before the next start either way.
+// A script whose library is still being made at the start (runtime/wasm_make.c), or could not be made, which the player's turning the mod
+// off and on tries again, is taken out of this plan, so that it comes in as one turned on in play does, once the library is there: also
+// one that another mod needs, which can't run before the next start either way. An update of it waits for the next start all the same, as
+// that of any mod that was on at this one (mod_journal_ran).
 // One that can't start in play stays, and says why it doesn't run.
 static int hold_back(ModPlan *p) {
     int held=0;
@@ -89,7 +91,8 @@ static void wake_worker(void) {plat_mutex_lock(&lock);plat_cond_broadcast(&condi
 // From the game's threads (mod_game.c): a wake that never waits. When the lock is busy the worker is awake or about to
 // look again within its idle wait.
 static void wake_worker_try(void) {if(plat_mutex_trylock(&lock)){plat_cond_broadcast(&condition);plat_mutex_unlock(&lock);}}
-// From the mod library's thread, once a change is in the lists, and from the maker's when a mod's library is made or can't be. A game
+// From the mod library's thread, once a change is in the lists, from the maker's when a mod's library is made or can't be, and from whichever
+// thread looks at the list of mods (romfs_mods.c, rebuild) when a co-op room keeps one out. A game
 // started with no script on has no worker yet; rt_mods_start makes it, or is done first.
 void rt_mods_look_again(void) {
     plat_mutex_lock(&lock);
@@ -117,6 +120,7 @@ void rt_mods_start(void) {
         if(s && (size_t)(s-settings)+14<sizeof settings)strcpy(s+1,"mod-settings");else settings[0]=0;
     }
     mod_ui_reset(settings);
+    if (mod_boot_without_mods()) return;   // the list of Lua mods that run is empty, not unknown (mod_ui_host_started); what is switched waits
     // Share the catalog's folder, but keep script settings with this installation.
     const char *root = romfs_mods_dir();
     if (!root) return;
@@ -156,6 +160,11 @@ void rt_mods_shutdown(void) {
 
 int rt_mods_ui_submit(const ModAction *action) {
     if(cancelled() || !mod_ui_submit(action))return 0;
+    plat_mutex_lock(&lock);plat_cond_broadcast(&condition);plat_mutex_unlock(&lock);return 1;
+}
+
+int rt_mods_set(const ModAction *action) {
+    if(cancelled() || !mod_ui_native_submit(action))return 0;
     plat_mutex_lock(&lock);plat_cond_broadcast(&condition);plat_mutex_unlock(&lock);return 1;
 }
 

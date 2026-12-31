@@ -55,9 +55,9 @@ class ModCardTest(unittest.TestCase):
         cls.build = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.build.cleanup)
         cls.exe = Path(cls.build.name) / ('mod_card_check' + ('.exe' if os.name == 'nt' else ''))
-        san = [] if os.name == 'nt' else ['-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
+        san = ['-static'] if os.name == 'nt' else ['-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
         files = ['card', 'category', 'paths', 'deps', 'version']
-        subprocess.run([clang(), '-O1', '-std=gnu17', '-Wall', '-Wextra', '-Werror', *san, f'-I{RT}',
+        subprocess.run([clang(), '-O1', '-std=gnu17', '-pthread', '-Wall', '-Wextra', '-Werror', *san, f'-I{RT}',
                         str(ROOT / 'tests/mod_card_check.c'), *[str(RT / f'mod_catalog_{f}.c') for f in files],
                         '-o', str(cls.exe)], check=True)
 
@@ -350,6 +350,14 @@ class ModCardTest(unittest.TestCase):
                     self.assertEqual(row['shots'], ','.join(f"{g['file']}:{g.get('text', {}).get(lang, g.get('caption', ''))}" for g in shots))
                     cats = card['category'] if isinstance(card['category'], list) else [card['category']]
                     self.assertEqual((row['cat'], set(row['cats'].split(','))), (cats[0], set(cats)))
+
+    def test_several_threads_at_once(self):
+        """The rows, the menu and the updates read cards on threads of their own: no card may get another one's values."""
+        ids = ['mod-%d' % i for i in range(4)]
+        for i, mod in enumerate(ids):
+            self.write(f'{mod}/mod.json', {**WEATHER, 'name': mod, 'version': f'{i}.0.0', 'depends': [f'need-{i}-{k}' for k in range(4 * i)],
+                                           'conflicts': [f'clash-{i}'], 'coop': 'local' if i % 2 else 'shared'})
+        self.assertEqual(self.run_check('threads', self.mods, *ids).splitlines(), [f'{mod}: 0 wrong' for mod in ids])
 
     def test_hostile_files(self):
         """Cut at every byte and with every byte changed to 19 others: read or refused, never past the end or a list's room."""

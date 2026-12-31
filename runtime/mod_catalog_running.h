@@ -8,7 +8,8 @@
 // It counts what runs, not what is switched on for the next start:
 // - a script mod while its script runs, started with the game or in play (one that stopped with an error included);
 // - a game-file mod that was on when the game read its data tables, until the game ends (the tables stay), and one
-//   switched on since when something of it works at once (its rules, a feature it turns on, files with no data table).
+//   switched on since when something of it works at once (its rules, a feature it turns on, files with no data table);
+// - a mod with no script and no game files, all of it switched in play (mod_in_play.h): while it is on.
 // A mod the loader left out (a capability this build lacks, another game version, past the limit of script mods...) is not
 // running. A mod's own settings make no difference: on with everything at the game's values still counts.
 #pragma once

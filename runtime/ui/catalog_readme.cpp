@@ -14,12 +14,14 @@
 #include "ui/catalog_covers.h"
 #include "ui/catalog_page.h"
 #include "ui/catalog_page_parts.h"
+#include "ui/catalog_mods_off.h"
 #include "ui/menu_look.h"
 
 extern "C" {
 #include "platform/platform.h"
 #include "mod_catalog_docs.h"
 #include "mod_catalog_media.h"
+#include "mod_catalog_saves.h"
 #include "mod_catalog_source.h"
 #include "mod_catalog_text.h"
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));   // host.h, which is C only
@@ -246,14 +248,15 @@ void catalog_readme_load(int row, const CatRow *r) {
 // toward b; DECO_SLANT: a stat strip's slanted divider from a to b; DECO_MONO: a why card's monogram circle at a (b.x:
 // its diameter, pic: the block that holds the signer); DECO_PARTNER: a works-with card's hue bar, tile, name and state
 // chip, from a to b (pic: its paragraph; the partner's state is read as it draws, the layout keeps none of it);
-// DECO_TEXT: a menu text (pic) at a, size b.y - a.y, wrapped at b.x
+// DECO_TEXT: a menu text (pic) at a, size b.y - a.y, wrapped at b.x; DECO_SAVES: the same with the line about pic saves
+// (cat_saves_line)
 enum { DECO_RECT, DECO_LINE, DECO_DOT, DECO_PICTURE, DECO_PILL, DECO_LABEL, DECO_KICKER, DECO_TITLE, DECO_FADE,
-       DECO_SLANT, DECO_MONO, DECO_PARTNER, DECO_TEXT };
+       DECO_SLANT, DECO_MONO, DECO_PARTNER, DECO_TEXT, DECO_SAVES };
 struct Piece { float x, y, w, size; ImU32 col; uint32_t at, len; uint8_t style; };
 struct Deco { uint8_t kind; ImVec2 a, b; ImU32 col; int pic; uint8_t fx = 50, fy = 50; };   // fx, fy: a picture's focus
 struct Layout {
     const CatMdDoc *doc = NULL;
-    int serial = -1, mark = -1, hue = -2, applies = -2, from = 0, to = 0;
+    int serial = -1, mark = -1, hue = -2, applies = -2, from = 0, to = 0, saves = 0;
     int sections = 0;                 // # and ## headings
     int pill = 0;                     // the word on mark's heading (g_pill)
     float width = 0, size = 0, view = 0;
@@ -600,12 +603,20 @@ static int lay_works(Lay &l, int i, float w, float *y, float F) {
 }
 
 // What turning the mod off means for the saves (a paragraph after "<!-- turn-off -->"): a green bar beside the sentence.
-static void lay_turn_off(Lay &l, int i, float w, float *y, float F) {
+// With saves that need the mod, that count and what it means for them takes the sentence's place, beside an amber bar:
+// the author's general words would say the opposite of what this player will see.
+static void lay_turn_off(Lay &l, int i, float w, float *y, float F, int saves) {
     const float s = l.scale, pad = px(14, s), y0 = *y;
     const size_t at = l.L.decos.size();
-    *y = lay_runs(l, i, -1, pad + px(4, s), w - pad * 2 - px(4, s), y0 + px(10, s), roundf(F * 0.92f), kBodyText) + px(10, s);
+    if (saves) {
+        const float size = roundf(F * 0.92f), x = pad + px(4, s), wrap = w - pad * 2 - px(4, s), ty = y0 + px(10, s);
+        char t[600];
+        cat_saves_line(saves, 1, t, sizeof t);
+        l.L.decos.push_back(Deco{DECO_SAVES, ImVec2(x, ty), ImVec2(x + wrap, ty + size), look::kText, saves});
+        *y = ty + look::draw_wrapped(NULL, ImVec2(0, 0), wrap, size, 0, t) + px(10, s);
+    } else *y = lay_runs(l, i, -1, pad + px(4, s), w - pad * 2 - px(4, s), y0 + px(10, s), roundf(F * 0.92f), kBodyText) + px(10, s);
     const Deco box[] = {Deco{DECO_RECT, ImVec2(0, y0), ImVec2(w, *y), kPlate2, 0},
-                        Deco{DECO_RECT, ImVec2(0, y0), ImVec2(px(4, s), *y), kit::kHealthOk, 0}};
+                        Deco{DECO_RECT, ImVec2(0, y0), ImVec2(px(4, s), *y), saves ? kit::kHealthNote : kit::kHealthOk, 0}};
     l.L.decos.insert(l.L.decos.begin() + (long)at, box, box + 2);
 }
 
@@ -623,18 +634,18 @@ static const CatRow *works_partner(const CatMdDoc *d, const CatMdBlock &b, char 
     snprintf(id, sizeof id, "%.*s", (int)b.sign_len, d->text + b.sign_at);
     const CatRow *o = cat_row(cat_find(id));
     snprintf(name, cap, "%s", o && o->name[0] ? o->name : id);
-    *state = !o ? UI_CAT_P_WORKS_MISSING : o->on ? UI_MENU_ON : UI_MENU_OFF;
+    *state = !o ? UI_CAT_P_WORKS_MISSING : o->on ? catalog_mods_off_on() : UI_MENU_OFF;
     return o;
 }
 
 // hue: the mod's (CatRow.hue): ## headings draw as B headers (a spaced title between lines that end in diamonds in the
 // hue; A, a left title with a cyan tab and a fading rule, when the lines would be short); -1 plain headings (the
 // Changelog). applies: the mod's CAT_APPLIES_*, for the line under a turn-off block; -1 none.
-// from, to: the blocks laid out.
-static void lay_doc(Layout &L, const CatMdDoc *d, int serial, float width, float view, int mark, float scale, int hue, int applies, int from, int to) {
+// from, to: the blocks laid out. saves: how many saves need the mod.
+static void lay_doc(Layout &L, const CatMdDoc *d, int serial, float width, float view, int mark, float scale, int hue, int applies, int from, int to, int saves) {
     const float F = ImGui::GetFontSize();
-    if (L.doc == d && L.serial == serial && L.width == width && L.size == F && L.view == view && L.mark == mark && L.hue == hue && L.applies == applies && L.from == from && L.to == to && L.pill == (int)g_pill) return;
-    L.doc = d, L.serial = serial, L.width = width, L.size = F, L.view = view, L.mark = mark, L.hue = hue, L.applies = applies, L.from = from, L.to = to, L.pill = g_pill;
+    if (L.doc == d && L.serial == serial && L.width == width && L.size == F && L.view == view && L.mark == mark && L.hue == hue && L.applies == applies && L.from == from && L.to == to && L.saves == saves && L.pill == (int)g_pill) return;
+    L.doc = d, L.serial = serial, L.width = width, L.size = F, L.view = view, L.mark = mark, L.hue = hue, L.applies = applies, L.from = from, L.to = to, L.saves = saves, L.pill = g_pill;
     L.pieces.clear(), L.decos.clear(), L.heads.clear();
     Lay l{L, d, scale};
     const float body = roundf(F * 0.92f), full = width;
@@ -728,7 +739,7 @@ static void lay_doc(Layout &L, const CatMdDoc *d, int serial, float width, float
                 i = next;
                 continue;
             } else if (t == CAT_MD_PARA && b.kind == CAT_MD_K_TURN_OFF) {   // what turning it off does to the saves
-                lay_turn_off(l, i, width, &y, F);
+                lay_turn_off(l, i, width, &y, F, saves);
                 const bool columns = i + 1 < d->block_count && d->blocks[i + 1].kind == CAT_MD_K_COLUMNS;
                 if (!columns && applies >= 0) lay_applies(l, applies, width, &y, F);
             } else if (t == CAT_MD_PARA) {
@@ -925,6 +936,12 @@ static void draw_doc(const Layout &L, const char (*pics)[1024], ImVec2 o, float 
             dl->AddText(f, cs, ImVec2(cx + px(7, scale), cy), word, w);
             break;
         }
+        case DECO_SAVES: {
+            char t[600];
+            cat_saves_line(e.pic, 1, t, sizeof t);
+            look::draw_wrapped(dl, ImVec2(roundf(a.x), roundf(a.y)), e.b.x - e.a.x, e.b.y - e.a.y, e.col, t);
+            break;
+        }
         case DECO_TEXT: dl->AddText(f, e.b.y - e.a.y, ImVec2(roundf(a.x), roundf(a.y)), e.col, menu_text((UiTextId)e.pic), NULL, e.b.x - e.a.x); break;
         case DECO_LABEL: {   // upper case, bold
             char t[64];
@@ -965,10 +982,10 @@ static int turn_off_only(const CatMdDoc *d) {
 // A document tab's body: the document (its blocks from .. to; to -1: the end) laid out to the column's width, drawn in
 // view. keys: false when a part above it already took UP / DOWN this frame.
 static void doc_body(Layout &L, const CatMdDoc *d, const char (*pics)[1024], int mark, float scale, int hue = -1, int applies = -1, int from = 0,
-                     int to = -1, bool keys = true) {
+                     int to = -1, bool keys = true, int saves = 0) {
     const float w = ImGui::GetContentRegionAvail().x - px(14, scale), view = ImGui::GetWindowHeight();
     L.top = ImGui::GetCursorPosY();   // where the document starts in the scrolling body
-    lay_doc(L, d, g_docs.serial, w, view, mark, scale, hue, applies, from, to < 0 ? d->block_count : to);
+    lay_doc(L, d, g_docs.serial, w, view, mark, scale, hue, applies, from, to < 0 ? d->block_count : to, saves);
     const auto opens = [&](const Deco &e) {   // a works-with card whose mod the catalog has: its page opens from it
         char name[CAT_NAME + 8];
         UiTextId st;
@@ -1005,19 +1022,26 @@ static void doc_body(Layout &L, const CatMdDoc *d, const char (*pics)[1024], int
     if (hit >= 0) catalog_page_open(hit);
 }
 
+bool catalog_readme_turn_off(void) {
+    for (int i = 0; g_docs.readme && i < g_readme.block_count; i++)
+        if (g_readme.blocks[i].kind == CAT_MD_K_TURN_OFF) return true;
+    return false;
+}
+
 bool catalog_readme_overview(const CatRow *r, float scale) {
     if (!g_docs.readme) return false;
     // A README with no sections of its own (only a why card, say) keeps the card's points and tiles under it, and
     // its turn-off section comes last.
     const int applies = r->applies >= 0 && r->applies <= CAT_APPLIES_RESTART ? r->applies : 0, off = turn_off_only(&g_readme);
-    doc_body(g_lay_readme, &g_readme, g_docs.pic, -1, scale, r->hue, applies, 0, off);
+    const int saves = cat_saves_of(cat_find(r->id));
+    doc_body(g_lay_readme, &g_readme, g_docs.pic, -1, scale, r->hue, applies, 0, off, true, saves);
     bool sections = false;
     for (const Head &h : g_lay_readme.heads) sections |= h.level <= CAT_MD_H2;
     if (!sections) ImGui::Dummy(ImVec2(0, px(10, scale))), overview_card(r, scale, false);
     if (off >= 0) {
         static Layout last;
         ImGui::Dummy(ImVec2(0, px(16, scale)));
-        doc_body(last, &g_readme, g_docs.pic, -1, scale, r->hue, applies, off, -1, false);
+        doc_body(last, &g_readme, g_docs.pic, -1, scale, r->hue, applies, off, -1, false, saves);
     }
     return true;
 }

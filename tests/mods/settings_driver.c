@@ -60,12 +60,12 @@ int main(int argc,char **argv) {
         if(!strcmp(argv[i],"--drain")){while(mod_runtime_actions(rt,NULL)){}continue;}
         if(!strcmp(argv[i],"--shutdown")){mod_ui_shutdown();mod_runtime_stop(rt);rt=NULL;continue;}
         char id[65],field[65];int value;
-        int queue=!strncmp(argv[i],"--queue=",8),stale=!strncmp(argv[i],"--stale=",8);
+        int host=!strncmp(argv[i],"--hosts=",8),queue=host||!strncmp(argv[i],"--queue=",8),stale=!strncmp(argv[i],"--stale=",8);
         const char *arg=queue||stale?argv[i]+8:!strncmp(argv[i],"--set=",6)?argv[i]+6:NULL;
         if(!arg || sscanf(arg,"%64[^:]:%64[^:]:%d",id,field,&value)!=3)return 2;
         ModSnapshot *s=malloc(sizeof *s);mod_ui_snapshot(s);ModAction a={0};a.generation=s->generation+stale;a.session=s->session;strcpy(a.mod,id);strcpy(a.field,field);a.value=value;
         for(int j=0;j<s->count;++j)if(!strcmp(id,s->mods[j].id))for(int k=0;k<s->mods[j].field_count;++k)if(!strcmp(field,s->mods[j].fields[k].id))a.type=s->mods[j].fields[k].type;
-        free(s);printf("submitted %s %s %d\n",id,field,mod_ui_submit(&a));
+        free(s);printf("submitted %s %s %d\n",id,field,(host?mod_ui_native_submit:mod_ui_submit)(&a));
         if(!queue)while(mod_runtime_actions(rt,NULL)){}
     }
     dump();mod_ui_shutdown();mod_runtime_stop(rt);mod_packages_free(plan);return 0;

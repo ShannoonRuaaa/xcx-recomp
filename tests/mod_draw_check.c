@@ -135,6 +135,9 @@ void *plat_lib_sym(void *lib, const char *name) {
     const long w = (Fake *)lib - fake;
     return w == 'a' ? (void *)api_a : w == 'b' ? (void *)api_b : w == 'l' ? (void *)api_l : (void *)api_o;
 }
+void plat_mutex_lock(PlatMutex *m) { (void)m; }
+void plat_mutex_unlock(PlatMutex *m) { (void)m; }
+int plat_module_of(uintptr_t addr, char *name, size_t cap, uintptr_t *base) { return (void)name, (void)cap, *base = addr, 1; }
 void plat_lib_close(void *lib) { if (lib) ((Fake *)lib)->open--; }
 
 static const WasmBox *b;

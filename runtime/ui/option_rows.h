@@ -63,10 +63,15 @@ bool opt_choice(const char *key, UiTextId label, const UiTextId *names, int n, U
 // unset. cur: the index in effect, -1 to find cfg_value(key) in values (no match: the value shown as it is).
 bool opt_choice_list(const char *key, UiTextId label, const char *const *values, const char *const *names, int n,
                      UiTextId desc, int cur = -1, const char *note = nullptr);
+// A short line under the next row's label, in the row itself; a grayed row shows its note there instead.
+void opt_hint_next(UiTextId hint);
 // The next opt_choice / opt_choice_list row lists the values whose bit is set in greyed (bit i = values[i]) but can't
 // pick them ("greyed, not hidden"): stepping onto one shows it greyed with why under it and writes nothing; leaving
 // the row, or stepping on, drops it. A value the setting already holds that is greyed is drawn greyed too.
 void opt_choice_disabled_next(unsigned greyed, const char *why);
+// The names the next opt_choice_list row's credit line uses for its values, where the row shows more than the name
+// ("Co-op (alpha)", credited as "Co-op by ..."): as many as the row's values, kept until the row is drawn.
+void opt_choice_credit_names_next(const char *const *names);
 // A row that runs an action: true on A or a click. id: unique on the page and not a setting ("##copy_info"); value:
 // shown on the right ("" none).
 bool opt_button(const char *id, UiTextId label, UiTextId desc, const char *value = "");

@@ -2,6 +2,7 @@
 // with a folder, and a player's choice from before is copied over at the first start with that folder. Afterward xcx.ini is
 // never read for it. The rows (mod_carry_rows.c) are to be removed some releases later.
 #pragma once
+#include <stddef.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -28,6 +29,10 @@ extern const ModCarry mod_carry_rows[];   // up to a row with mod NULL
 // How many mods it copied for.
 int mod_carry_run(void);
 
+// The old setting key (as XCX_TARGET_LINES) of mod with its old value, as the mod's settings page has it now: 1 with the field's
+// id and the option's id, 0 when it is one of the old settings but there is nothing to keep (the mod's off value, a value nobody
+// knows, a plain on), -1 when it is none of them.
+int mod_carry_setting(const char *mod, const char *key, const char *value, char *field, size_t field_cap, char *out, size_t cap);
 // Whether v is one of words ("a|b|c").
 int mod_carry_one_of(const char *words, const char *v);
 

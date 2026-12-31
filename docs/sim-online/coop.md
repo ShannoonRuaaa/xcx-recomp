@@ -52,8 +52,10 @@ A mod that isn't for co-op ([mod-catalog-cards.md](../mod-catalog-cards.md#a-mod
 `online_kept_out(mode)` (`runtime/online_route.c`) is the one place that decides it, for a mode. The row shows the two modes gray with the reason, and
 so does the question at a load. The
 native cards (Create Private Squad, Play in Private Squad, Play with Friends) aren't passed to the add-on: the game's window says "A mod that isn't for
-co-op is on. Turn it off and restart the game.", before a passcode is asked. An add-on that starts a session in any other way must ask
-`online_kept_out(ONLINE_COOP)` first, as the built-in one does where its rooms begin. The rest of the mode goes on as set.
+co-op is on. Turn it off; some need a restart too.", before a passcode is asked. An add-on that starts a session in any other way must ask
+`online_kept_out(ONLINE_COOP)` first, as the built-in one does where its rooms begin. The other way round, such a mod doesn't start while there is a
+room: `mod_room_on()` counts a card's wait and the time between `online_ext_session(1)` and `online_ext_session(0)`. A room begun without a card
+counts from `online_ext_session(1)` on, so ask `online_kept_out` once more right after that call. The rest of the mode goes on as set.
 
 At every start the log prints the mode in effect and who serves each option, for example:
 

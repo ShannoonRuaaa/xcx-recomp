@@ -18,6 +18,7 @@ extern "C" {
 #include "mod_library.h"
 #include "romfs_mods.h"
 #include "mod_whole.h"
+#include "mod_in_play.h"
 #include "bdat_merge.h"
 #include "map_overlay.h"
 #include "mod_ids.h"
@@ -31,6 +32,7 @@ void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 #include "test_hooks.h"
 #include "imgui_internal.h"   // SetFocusID, NavMoveRequestCancel
 #include "ui/option_rows.h"   // opt_section: the menu's section heading
+#include "ui/catalog_mods_off.h"   // the last rows: back to the last good setup, Restart without mods
 #include "ui/catalog_window.h" // the launch pad at the top of the page
 #include "ui/catalog_page.h"   // a Lua mod's menu entry opens its page
 #include "ui/catalog_folder.h"   // the mods folder: its path, Open, Look for new mods
@@ -66,6 +68,11 @@ static bool nav_vertical(bool down,bool repeat=true) {   // held, it repeats as 
                 ImGui::IsKeyPressed(ImGuiKey_GamepadLStickUp,repeat);
 }
 
+static bool starts_in_play(const char *id) {
+    const char *root=romfs_mods_dir();char dir[4300];
+    return root&&snprintf(dir,sizeof dir,"%s/%s",root,id)<(int)sizeof dir&&mod_in_play(dir);
+}
+
 // An enabled game-file mod left out (romfs_mods_unmet: as the file map decided), for its requirements or for a
 // number or key it gives something it adds: the line to show greyed, or NULL. Asked again when the mods change (a capability
 // switched, a mod updated or turned on) and once a second.
@@ -87,8 +94,10 @@ static const char *needs_of(const char *id,bool *red) {
     else if(unmet==ROMFS_MOD_VERSION&&why[0])snprintf(line[n],sizeof line[n],menu_text(UI_MODS_WRONG_VERSION),why,mod_whole_game_version());
     else if(unmet==ROMFS_MOD_VERSION)snprintf(line[n],sizeof line[n],"%s",menu_text(UI_MODS_VERSIONS_BAD));
     else if(unmet==ROMFS_MOD_NUMBERED)snprintf(line[n],sizeof line[n],menu_text(UI_MODS_NUMBERED),why);
+    else if(RomfsMaking make;unmet==ROMFS_MOD_BUILDING&&romfs_mods_making(id,&make)&&!make.made)snprintf(line[n],sizeof line[n],menu_text(UI_MODS_MAKING),make.done,make.total);
     else if(unmet==ROMFS_MOD_BUILDING)snprintf(line[n],sizeof line[n],"%s",menu_text(UI_MODS_BUILDING));
     else if(unmet==ROMFS_MOD_READY)snprintf(line[n],sizeof line[n],"%s",menu_text(UI_MODS_READY));
+    else if(unmet==ROMFS_MOD_ROOM)snprintf(line[n],sizeof line[n],"%s",menu_text(starts_in_play(id)?UI_MODS_ROOM:UI_MODS_READY));
     else if(unmet==ROMFS_MOD_UNBUILT)snprintf(line[n],sizeof line[n],menu_text(UI_MODS_UNBUILT),why);
     else if(unmet)snprintf(line[n],sizeof line[n],menu_text(UI_MODS_NEEDS),why);
     else line[n][0]=0;
@@ -939,6 +948,8 @@ void mods_page(float scale,float bottom,bool focus_first) {
         // Lua mod author mode (docs/lua-mods.md): said at the top, where nobody misses it
         if(rt_mods_author_on()){ImGui::PushTextWrapPos(0);ImGui::TextColored(ImVec4(1.0f,0.85f,0.4f,1),"%s",menu_text(UI_MODS_AUTHOR_MODE));ImGui::PopTextWrapPos();}
         folder_part(scale);   // the library itself is in the catalog
+        ImGui::Spacing();
+        catalog_mods_off_row(scale);
         }
     }
     ImGui::EndChild();

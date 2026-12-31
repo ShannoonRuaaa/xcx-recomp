@@ -1,6 +1,6 @@
 # Lua source mods
 
-You can enable unpacked Lua packages that use the logging/lifecycle interface below. Each package runs in its own Lua state. F1/Esc → Mods displays host-owned package status and basic script-declared settings. Networking, direct game-state access and gameplay ticks remain unavailable; with `api=2` a package hears game events and asks for actions through the host (below). Release 0.2.0 has only `api=1`: `api=2`, `mod.json` scripts and version 2 settings pages need a newer build. It also runs at most 16 Lua mods, and a 17th ID in `enabled.txt` turns them all off.
+You can enable unpacked Lua packages that use the logging/lifecycle interface below. Each package runs in its own Lua state and has a page in the Mod Catalog (F1 > **Mods**), with its host-owned status and, on the **Settings** tab, its script-declared settings. Networking, direct game-state access and gameplay ticks remain unavailable; with `api=2` a package hears game events and asks for actions through the host (below). Releases 0.2.0 and 0.2.1 have only `api=1`: `api=2`, `mod.json` scripts and version 2 settings pages need 0.3.0 or newer. They also run at most 16 Lua mods, and a 17th ID in `enabled.txt` turns them all off there.
 
 ## Package and activation
 
@@ -14,7 +14,7 @@ mods/
     main.lua
 ```
 
-`enabled.txt` contains one ID per line. Empty lines and lines starting with `#` are ignored; LF and CRLF are accepted. Whitespace is otherwise significant. Removing an ID disables that package on the next launch. Duplicate IDs are rejected. Limits: 32,768 activation-file bytes (the same for `catalog.txt`) and 64 distinct enabled IDs. Past 64, the first 64 in the file load and the rest stay off, each named in the log; the game's Mods tab and XCX Setup refuse to turn on a 65th and name the ones a hand-edited list leaves off. A `catalog.txt` entry that is off takes a row only while fewer than 64 packages are listed. Why 64: [mod-logic.md](mod-logic.md), "How many Lua mods". Invalid individual IDs do not prevent unrelated packages from loading.
+`enabled.txt` contains one ID per line. Empty lines and lines starting with `#` are ignored; LF and CRLF are accepted. Whitespace is otherwise significant. Removing an ID disables that package on the next launch. Duplicate IDs are rejected. Limits: 32,768 activation-file bytes (the same for `catalog.txt`) and 64 distinct enabled IDs. Past 64, the first 64 in the file load and the rest stay off, each named in the log; the Mod Catalog and XCX Setup refuse to turn on a 65th and name the ones a hand-edited list leaves off. A `catalog.txt` entry that is off takes a row only while fewer than 64 packages are listed. Why 64: [mod-logic.md](mod-logic.md), "How many Lua mods". Invalid individual IDs do not prevent unrelated packages from loading.
 
 IDs start with lowercase a–z and contain only lowercase a–z, digits, `.`, `_` or `-`, with at most 64 bytes. They are installation identities, not labels or paths. A package must have these files with exactly these names. Linux opens fixed components relative to directory handles, rejecting symlinks and non-regular files. The explicit installation root is trusted; do not update its contents while the process is running.
 
@@ -30,7 +30,7 @@ requires=
 
 `id` must match the enabled ID/directory. `version` is three dot-separated numeric components, at most 31 bytes. `api` is `1`, or `2` for the game events and actions below; `language` is exactly `lua55-basic-v1`. Required packages are comma-separated IDs in `requires`, without spaces or duplicates, up to 16. V1 has no dependency version ranges: release/package compatibility beyond the host API/language must be documented explicitly by package authors. Required packages are not downloaded for the player, and there is no inter-mod service bus.
 
-`main.lua` is at most 65,536 bytes and is loaded in text-only mode. Bytecode and native Lua modules are unavailable. The native host validates enabled packages and reads source into owned snapshots before executing any script. Parsing/execution use those bytes, not a later filesystem read. An update from the Mods tab starts the script again when its bytes changed, if it can switch in play (below); a script replaced by hand is read at the next start, or the next time any mod is switched in the Mods tab.
+`main.lua` is at most 65,536 bytes and is loaded in text-only mode. Bytecode and native Lua modules are unavailable. The native host validates enabled packages and reads source into owned snapshots before executing any script. Parsing/execution use those bytes, not a later filesystem read. An update from the Mod Catalog starts the script again when its bytes changed, if it can switch in play (below); a script replaced by hand is read at the next start, or the next time any mod is turned on or off in the game.
 
 ## Lifecycle API
 
@@ -58,7 +58,7 @@ All three callback fields and the `events` table shown above are required. Unkno
 `host.log(string)` accepts at most 256 bytes, with 16 printed messages per mod lifetime. The host adds identity/phase and sanitizes control characters. Oversized messages fault the caller; excess message count is suppressed. Errors are reported individually with bounded text. No arbitrary printf arguments or private engine objects cross this interface.
 
 Initialization order is topological, with lexical ID tie-breaking. Missing/disabled/rejected dependencies and cycles quarantine affected packages, preserving unrelated valid ones. Failed initialization prevents dependent startup. A later event fault prevents that mod and its dependents from further event delivery. A fault in a game event (`api=2`: an error, or a handler past its step budget)
-lasts until the next save load: the game's outcome was never changed by the mod, the Mods tab shows why it stopped, and
+lasts until the next save load: the game's outcome was never changed by the mod, the mod's page shows why it stopped, and
 from that load's `game.save.loaded` event on it hears game events again; events from before the load never reach it. What it registered at start stays off until
 the next start, or until the mod is turned off and on if it can switch in play (below). Cleanup still runs in reverse initialization order, including captured cleanup after partial initialization. No callback retry or transactional rollback is promised.
 
@@ -95,7 +95,7 @@ return {
   lifetime").
 - **`e.seq`** counts the events of that name since the game started, from 1, dropped ones included. A jump in it means
   the mod missed some: a full queue, or a time it was stopped. A handler cut short for the shared step pool did get its
-  event (no jump); its row in the Mods tab says how many it missed that way. **`e.time`** is when the event
+  event (no jump); its **Settings** tab says how many it missed that way. **`e.time`** is when the event
   happened, in milliseconds on a steady clock (not the time of day, and not the save's play time); only differences
   between two events mean anything.
 - **`game.save.loaded`** also carries `saved_version`: the package's version when that save was last written, or `nil`
@@ -138,7 +138,7 @@ These rules let the engine change how it runs handlers (more threads, batching, 
 mods. Write against them, not against what one build happens to do:
 
 - **Each mod hears its own events in the order they happened.** Nothing is promised about when (not the same frame,
-  not before the next event), nor about the order between different mods. The Mods tab's order decides only where two
+  not before the next event), nor about the order between different mods. The order on the **Load order** tab decides only where two
   mods write the same thing (a setting, a file patch, an answer).
 - **An event carries what a handler needs to judge it.** A read inside a handler (`host.flag`, a value) is the game as
   it is now, not as it was when the event happened.
@@ -154,7 +154,7 @@ mods. Write against them, not against what one build happens to do:
   wall clock and no `e.time` (each game has its own), and no randomness of its own; a later build adds a roll the
   deciding game makes.
 - **Event names, fields and host calls are only ever added.** `api` changes only for a break. An `api=2` package that
-  listens for a `game.` or `host.` event this build lacks still runs: the log and its row in the Mods tab say it needs
+  listens for a `game.` or `host.` event this build lacks still runs: the log and its **Settings** tab say it needs
   a newer build, and that handler never runs. Any other unknown event name rejects the package.
 - **Reserved names:** IDs and names starting with `game.`, `host.`, `xcx.` or `_`, and `mod.<id>.` for a mod's own
   later use, are kept for the host.
@@ -184,7 +184,7 @@ everything the rules above leave open, so a mod that leans on one build's habits
   `provider.event`) keep their usual budget.
 - **`e.seq` skips numbers** now and then, as when the game's queue was full and events were dropped.
 
-The Mods tab says when it is on, and the log says so at start (with the seed it used) and sums up what it did when
+F1 > **Mods** says when it is on, and the log says so at start (with the seed it used) and sums up what it did when
 the game closes. Leave it off for play: it is meant to be harsh.
 
 A package may also be described by the `mod.json` in its folder instead of `mod.ini`, so one folder holds the mod's
@@ -199,7 +199,7 @@ The folder has no `mod.ini`. `script` names the Lua file (lower-case letters, di
 ([wasm-mods.md](https://github.com/jmars125/xcx-recomp/blob/master/docs/wasm-mods.md)).
 `id`, when given, must be the folder's ID; `version` is three numbers, or one (`"2"` reads as `2.0.0`); `name` is
 the display label; `api` is `1` or `2` and defaults to `2`; `coop` is `"shared"` (the default), `"local"` or `"never"`. Only these
-top-level members are read; strings with escapes are refused. The package is still enabled through `enabled.txt`; the game's Mods tab and XCX Setup list it as a Lua
+top-level members are read; strings with escapes are refused. The package is still enabled through `enabled.txt`; the Mod Catalog and XCX Setup list it as a Lua
 mod (as a game-file mod when the folder also has a `romfs` folder), and turning it on or off there switches its script
 (`enabled.txt`) and its data (`romfs-enabled.txt`) together. Actions are refused, and no game event is heard, while the
 folder is left out as a data mod (its `requires`, `game_versions` or all or nothing; `docs/mod-state.md`), so a mod is
@@ -232,7 +232,7 @@ Turned off, such a mod keeps running until the next start, hearing no game event
 mod's page in the [Mod Catalog](https://github.com/jmars125/xcx-recomp/blob/master/docs/mod-catalog.md) says which of the two it is.
 
 `coop` says whether the mod changes what two games in co-op must agree on. `"shared"`: it does (flags, items, rules),
-so both players need it. `"local"`: its effects stay in this game (a toast, a log, a count only this player sees), so
+so both players need it. `"local"`: nobody else needs it (a toast, a log, a count only this player sees), so
 co-op may leave it out of what the two games compare. `"never"`: the mod isn't for co-op, and while
 it runs its game makes and joins no room ([mod-catalog-cards.md](https://github.com/jmars125/xcx-recomp/blob/master/docs/mod-catalog-cards.md#a-mod-that-isnt-for-co-op)). A `mod.ini` package says the same with
 `coop=shared`, `coop=local` or `coop=never`. Any other value rejects the package.
@@ -288,8 +288,8 @@ Experimental limits for this initial interface (current values; scripts read the
 
 - 1 MiB retained Lua payload per mod, including parser/bootstrap allocations, and 32 MiB for all mods together (an allocation past either fails the same way). Shrunk blocks remain charged. Native stacks, allocator headers, snapshots and logging buffers are outside that payload count.
 - 20,000 Lua instructions per protected call, in 100-instruction hook intervals.
-- Per event, a pool of 24,000 instructions plus 1,000 per mod that hears it, shared by those mods, including a 100-instruction reservation per callback for hook tails. The mods before a listener can't use the 1,000 kept for it and for the ones after it, so a handler that stays under 900 (the 1,000 less the 100 each call is charged) is never cut short however many mods hear it. Each event, settings action and provider call gets its own pool; a burst of game events doesn't share one. `host.started`: one pool a batch, and a mod starts only while a whole call's 20,000 are left; the rest wait for the next batch after a 1 ms sleep, so none is cut short. Game events: a recipient cut short is counted on its row in the Mods tab.
-- When what a mod may use runs out mid-callback, it is to blame only if it used more than its fair share (the pool divided by the mods that hear the event, less the 100 reservation): it faults. Within its share it is cut short without a fault, and its row in the Mods tab says how many events it missed and which mod used the most; that mod's row says others missed events because of it. Partial effects of a cut or faulted callback are not rolled back. The settings queue holds 32 actions, coalesces by mod/field, and processes at most eight per batch. Queue overflow rejects the new action visibly. Unstarted actions defer.
+- Per event, a pool of 24,000 instructions plus 1,000 per mod that hears it, shared by those mods, including a 100-instruction reservation per callback for hook tails. The mods before a listener can't use the 1,000 kept for it and for the ones after it, so a handler that stays under 900 (the 1,000 less the 100 each call is charged) is never cut short however many mods hear it. Each event, settings action and provider call gets its own pool; a burst of game events doesn't share one. `host.started`: one pool a batch, and a mod starts only while a whole call's 20,000 are left; the rest wait for the next batch after a 1 ms sleep, so none is cut short. Game events: a recipient cut short is counted on its **Settings** tab.
+- When what a mod may use runs out mid-callback, it is to blame only if it used more than its fair share (the pool divided by the mods that hear the event, less the 100 reservation): it faults. Within its share it is cut short without a fault, and its **Settings** tab says how many events it missed and which mod used the most; that mod's **Settings** tab says others missed events because of it. Partial effects of a cut or faulted callback are not rolled back. The settings queue holds 32 actions, coalesces by mod/field, and processes at most eight per batch. Queue overflow rejects the new action visibly. Unstarted actions defer.
 
 The instruction hook cannot preempt parsing, garbage collection, native library work, allocation or blocking logging. The limits are not hard wall-clock/RSS limits, a complete security sandbox or crash recovery. Pure Lua source portability also depends on the supported language/API profile; it does not make native providers portable.
 
@@ -299,7 +299,7 @@ Normal `plat_exit(0)` stops delivery, cancels unstarted delivery, wakes/joins th
 
 ## Update and platform boundaries
 
-Close the process, replace only package files and restart. Supported script-only updates require no executable relinking, generation or native compilation. New host services require a native rebuild; new verified game hooks may additionally require regeneration. Nothing watches the files for changes. The Mods tab and XCX Setup install and update packages from the mod library; unpack a Lua mod from anywhere else into `mods/` by hand. A script changed by hand applies the next time a mod is switched in the Mods tab (as above), or at the next start.
+Close the process, replace only package files and restart. Supported script-only updates require no executable relinking, generation or native compilation. New host services require a native rebuild; new verified game hooks may additionally require regeneration. Nothing watches the files for changes. The Mod Catalog and XCX Setup install and update packages from the mod library; unpack a Lua mod from anywhere else into `mods/` by hand. A script changed by hand applies the next time a mod is turned on or off in the game (as above), or at the next start.
 
 Keep profile/save/settings/log paths out of package update operations. Existing save-flow tools are unchanged. Python is used by development/build tests, not by the running mod loader.
 
@@ -321,7 +321,7 @@ Integers must be Lua integers within ±1,000,000, with valid min/max/default. Bo
 
 The optional descriptor callback `events['settings.changed']` receives a fresh copied table `{page=page_id, field=field_id, value=typed_value}`. Enum values are symbolic IDs, never display labels or positions. This runs on the existing dispatch thread under the same instruction/memory limits. The host applies and attempts to save the validated value before the callback; callback failure does not roll it back. A fault quarantines the mod and dependents, retains the page layout and diagnostic, and disables its settings.
 
-Rendering copies native snapshots and queues actions; it never enters Lua. Actions carry generation/session tokens and stable mod/field IDs. Leaving Mods, closing the overlay, entering text input, losing the renderer or shutting down cancels unstarted actions. An already executing action may finish. Wait for the save acknowledgement before leaving the page. Turning a script on or off in the Mods tab applies at once where it can (see "Turned on or off while the game runs"); a change made in XCX Setup while the game is open comes in at the next switch in the Mods tab, or at the next start.
+Rendering copies native snapshots and queues actions; it never enters Lua. Actions carry generation/session tokens and stable mod/field IDs. Leaving F1 > **Mods** for another tab of the menu, closing the overlay, entering text input, losing the renderer or shutting down cancels unstarted actions. An already executing action may finish. Wait for the save acknowledgement before leaving the page. Turning a script on or off in the Mod Catalog applies at once where it can (see "Turned on or off while the game runs"); a change made in XCX Setup while the game is open comes in when a mod is next turned on or off in the game, or at the next start.
 
 Settings live beside the executable in `mod-settings/<mod-id>.ini`, independently of an overridden package root, profiles and account IDs. The bounded version-1 format uses typed values and stable enum IDs. A stored value of the wrong type, out of range or there twice returns only its own field to the declared default, with a visible note that counts them; a file that can't be read or isn't version 1 leaves every field at its default. Startup does not overwrite the file, and every save that would lose something of it first keeps the file as a copy: `<mod-id>.ini.bak`, then `.bak2` up to `.bak9`. Missing fields use current defaults, existing valid values survive default changes, and the lines of removed fields stay in the file while they fit in its 4 KB. Renaming a field creates a new identity, unless the package's `mod.json` [names the old one](mod-settings.md#renaming-a-setting), which works for a page registered here too. Enum reordering preserves the symbolic choice.
 

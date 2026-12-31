@@ -91,6 +91,7 @@ int romfs_mods_at_title(void) { return 1; }
 uint32_t romfs_mods_world_loads(void) { return 0; }
 uint32_t romfs_mods_scene(void) { return 1; }
 void romfs_mods_load_started(void) {}
+void mod_safestart_save_loads(void) {}   // no crash to count here
 void mod_status_set(const char *id, UiTextId text, const int32_t *args, int n) { (void)id, (void)text, (void)args, (void)n; }
 void mod_status_clear(const char *id) { (void)id; }
 

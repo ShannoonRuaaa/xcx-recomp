@@ -42,6 +42,8 @@
 //   save; a load puts the bytes at the number the site has now (apply_sites), and a number whose recorded site is
 //   elsewhere now goes back to "not found": a site never gets another site's state. The game reads its site table once,
 //   at start-up, so the sites and their numbers are the ones of the start, whatever mods are switched later.
+// - Saves that need a mod ("saves_need" in mod.json): the file lists the mods its save needs, by id, with the name and
+//   version to show ("needs"). The list only grows, and stays while a mod is off or deleted.
 //
 // - For the runtime (mod_state.h, "Runtime values and features"): a mod's mod.json may name features ("features":
 //   ["example.extra-rules"]) that runtime code turns on while that mod is enabled, and runtime code keeps
@@ -49,9 +51,12 @@
 //   or under a runtime owner that is always read (mod_state_owner).
 //
 // XCX_MOD_STATE=0 turns it all off (mod ids then reach the game's storage, as without this file).
+#include "mod_boot.h"
 #include "mod_state.h"
 #include "mod_variants.h"
 #include "mod_ids.h"
+#include "mod_in_play.h"
+#include "mod_safestart.h"
 #include "mod_settings.h"
 #include "cfg.h"
 #include "dispatch.h"
@@ -86,6 +91,7 @@
 #define OWN_LAND 10400.0f
 #define FAR_LAND 10600.0f
 #define JUMP_M 200.0f         // a leader that moved farther than this between two samples jumped (a map jump, a warp)
+#define ZERO_TIME_MS 500      // how long the save time must be 0 in the world to say a New Game (it is for ~40 s)
 #define SETTLE_MS 10000       // how long after a jump or a load the current region may still be the old place's
 #define SAMPLE_MS 500         // between samples of the spot outside mod land, and checks of the enabled mods
 #define MAX_REGIONS MOD_MANIFEST_REGIONS   // regions per mod in mod.json
@@ -105,6 +111,11 @@ typedef struct {
     char folder[65];   // its folder in the mods folder: where its settings page is ("@setting:" answers)
     uint32_t regions[MAX_REGIONS];
     int nregions, nfeatures, noptions, capoptions;
+    char name[96];             // shown for it: its mod.json's "name", else its id
+    int script;                // its mod.json names a script, which must run too for the mod to run
+    int in_play;               // all of it switches while the game runs (mod_in_play.h)
+    int saves_which;           // MOD_SAVES_*: the saves that need it, and the flag that marks one
+    char saves_flag[MOD_ID_NAME];
     ModFeatureOption *options;   // malloc'd: what mod.json's "options" gives the features it names
 } Mod;
 typedef struct { char owner[64], name[96]; uint32_t value, gen; uint8_t runtime; } Value;   // runtime: a K_VALUE
@@ -114,10 +125,26 @@ typedef struct { char owner[64]; char *raw; } Raw;                              
 // (forgot: its data was forgotten, mod_state_forget, while the game held the bytes in state)
 typedef struct { char owner[64], name[96]; uint32_t number; uint8_t state[SITE_BYTES], forgot; } Site;
 
+// A Lua mod (mods/enabled.txt, with a mod.ini) whose mod.json says which saves need it. Its data, if any, is not on, so it
+// is none of the mods above.
+typedef struct { char id[65], name[96], version[32]; int saves_which; } LuaNeed;
+
 static PlatMutex lock = PLAT_MUTEX_INIT;
 static int off = -1, ready;
 static Mod *mods;
 static int nmods, capmods;
+static char start_ids[ROMFS_MODS_MAX][64];   // the mods on at the first read of the list: those the game started with
+static int nstart_ids;
+static void note_start(void);
+static uint32_t needs_serial = 1;   // mod_state_needs_serial
+static LuaNeed *lua_needs;      // every Lua mod looked at (read_lua_needs), those that need no save too
+static int nlua_needs, caplua_needs;
+static ModNeed *needs;          // the mods the save the state belongs to needs ("Saves that need a mod", below)
+static int nneeds, capneeds;
+static int needs_unsaved;       // the list is a New Game's that no save was written of yet
+static uint32_t zero_world;     // the world load a New Game was seen in (0: none), and the one whose mods were noted
+static uint32_t noted_world;
+static uint64_t zero_since;     // plat_now_ms since when the save time is 0 in the world (0: it isn't)
 static Decl *decls;
 static int ndecls, capdecls;
 static Value *vals;
@@ -142,6 +169,8 @@ static float last_outside[3];
 static int have_outside;
 static char written[8][MOD_STATE_SLOT_MAX];     // slots written since the last Commit
 static int nwritten;
+static char committing[8][MOD_STATE_SLOT_MAX];  // those a Commit writes the state files of right now
+static int ncommitting;
 static char pending[MOD_STATE_SLOT_MAX];        // a slot the game read whose state waits for the game data to hold its save time
 static int pending_known;       // its file was read: pending_want = its save time (0: no usable file)
 static uint32_t list_gen;       // romfs_mods_generation() the enabled mods were last read at
@@ -728,6 +757,77 @@ static void read_variants(J *j, ModManifest *m) {
     }
 }
 
+// A string member of saves_need into out, as written; any other value is skipped. 1 when it was a string that fits.
+static int need_string(J *j, char *out, size_t cap) {
+    const char *s;
+    int n;
+    jws(j);
+    if (j->p >= j->end || *j->p != '"') {
+        jskip(j);
+        return 0;
+    }
+    return jstr(j, &s, &n) && jcopy(out, cap, s, n);
+}
+
+// "saves_need": {"which": "every" | "new" | "marked" | "none", "flag": "<name>", "text": "..."}: which saves need this mod
+// (docs/mod-state.md, "Saves that need a mod"). One this build can't use is left out with the reason in m->saves_bad, and
+// the rest of the file is read as usual. That the flag is one of the mod's own is checked at the end of the file
+// (check_saves_need): "flags" may come after it.
+static void read_saves_need(J *j, ModManifest *m, const char *folder) {
+    const char *k;
+    char which[16] = "";
+    int kn, first = 1, flag = 0;
+    m->saves_which = MOD_SAVES_NONE;
+    m->saves_flag[0] = m->saves_text[0] = m->saves_bad[0] = 0;
+    if (!jlit(j, '{')) {
+        jskip(j);
+        snprintf(m->saves_bad, sizeof m->saves_bad, "it is not an object");
+        return;
+    }
+    while (!j->bad && jmember(j, &first, &k, &kn)) {
+        if (jeq(k, kn, "which")) {
+            if (!need_string(j, which, sizeof which)) snprintf(which, sizeof which, "?");
+        } else if (jeq(k, kn, "flag")) {
+            flag = 1;
+            if (!need_string(j, m->saves_flag, sizeof m->saves_flag)) m->saves_flag[0] = 0;
+        } else if (jeq(k, kn, "text")) {
+            if (need_string(j, m->saves_text, sizeof m->saves_text)) continue;
+            m->saves_text[0] = 0;   // only words: the saves are kept safe without them
+            if (!j->bad)
+                say(m, "mods: %s/mod.json: the text of \"saves_need\" left out: not a string of at most %d bytes", folder,
+                    MOD_SAVES_TEXT - 1);
+        } else {
+            jskip(j);
+        }
+    }
+    int w = !strcmp(which, "every") ? MOD_SAVES_EVERY : !strcmp(which, "new") ? MOD_SAVES_NEW
+            : !strcmp(which, "marked") ? MOD_SAVES_MARKED : MOD_SAVES_NONE;
+    const int none = !strcmp(which, "none");   // the mod's word that saves keep working without it: only the catalog shows it
+    if (!w && !none) snprintf(m->saves_bad, sizeof m->saves_bad, "its \"which\" is not \"every\", \"new\", \"marked\" or \"none\"");
+    else if (w == MOD_SAVES_MARKED && !m->saves_flag[0])
+        snprintf(m->saves_bad, sizeof m->saves_bad, "\"marked\" needs a \"flag\", one of the mod's own");
+    else if (w != MOD_SAVES_MARKED && flag)
+        snprintf(m->saves_bad, sizeof m->saves_bad, "a \"flag\" goes with \"marked\" only");
+    else m->saves_which = w;
+}
+
+// The end of the file: the flag that marks a save must be one of the mod's own that the mod state keeps with the save.
+static void check_saves_need(ModManifest *m, const char *folder) {
+    if (m->saves_which == MOD_SAVES_MARKED) {
+        const ModIdDecl *d = NULL;
+        for (int i = 0; i < m->n && !d; i++)
+            if (m->decls[i].kind == BDAT_ID_FLAG && !strcmp(m->decls[i].name, m->saves_flag)) d = &m->decls[i];
+        if (!d) snprintf(m->saves_bad, sizeof m->saves_bad, "the mod declares no flag \"%.95s\"", m->saves_flag);
+        else if (d->answer[0])
+            snprintf(m->saves_bad, sizeof m->saves_bad, "flag \"%.95s\" has an answer, so no save keeps it", m->saves_flag);
+        else if (!strncmp(d->name, "collect/", 8) || !strncmp(d->name, "collect-reward/", 15))
+            snprintf(m->saves_bad, sizeof m->saves_bad, "flag \"%.95s\" is not kept by its name", m->saves_flag);
+    }
+    if (!m->saves_bad[0]) return;
+    m->saves_which = MOD_SAVES_NONE;
+    say(m, "mods: %s/mod.json: \"saves_need\" left out: %s", folder, m->saves_bad);
+}
+
 static int manifest_read(const char *folder, ModManifest *m, int quiet) {
     char path[1300];
     memset(m, 0, sizeof *m);
@@ -767,6 +867,14 @@ static int manifest_read(const char *folder, ModManifest *m, int quiet) {
             read_options(&j, m, folder);
         } else if (jeq(k, kn, "variants")) {
             read_variants(&j, m);
+        } else if (jeq(k, kn, "saves_need")) {
+            read_saves_need(&j, m, folder);
+        } else if (jeq(k, kn, "name")) {   // only shown: one the state file can't hold as written is as none
+            if (!need_string(&j, m->name, sizeof m->name) || !plain(m->name, (int)strlen(m->name))) m->name[0] = 0;
+        } else if (jeq(k, kn, "script")) {   // the Lua host reads it itself; here only that there is one
+            char script[64];
+            m->script = need_string(&j, script, sizeof script) && strlen(script) > 4 &&
+                        !strcmp(script + strlen(script) - 4, ".lua");
         } else if (jeq(k, kn, "all_or_nothing")) {
             jws(&j);
             if (j.end - j.p >= 4 && !memcmp(j.p, "true", 4)) m->all_or_nothing = 1, j.p += 4;
@@ -983,6 +1091,7 @@ static int manifest_read(const char *folder, ModManifest *m, int quiet) {
         mod_manifest_free(m);
         return -1;
     }
+    check_saves_need(m, folder);
     return 1;
 }
 int mod_manifest_read(const char *folder, ModManifest *m) { return manifest_read(folder, m, 0); }
@@ -1026,6 +1135,13 @@ static void read_manifest(const char *folder) {
     snprintf(m.id, sizeof m.id, "%s", mf.id);
     snprintf(m.version, sizeof m.version, "%s", mf.version);
     snprintf(m.folder, sizeof m.folder, "%s", folder);
+    snprintf(m.name, sizeof m.name, "%s", mf.name[0] ? mf.name : mf.id);
+    snprintf(m.saves_flag, sizeof m.saves_flag, "%s", mf.saves_flag);
+    m.saves_which = mf.saves_which;
+    char path[1300];
+    if (mf.script)   // with a mod.ini too the script is a package of its own, turned on by itself (mod_package.c)
+        m.script = snprintf(path, sizeof path, "%s/%s/mod.ini", romfs_mods_dir(), folder) < (int)sizeof path && !plat_file_exists(path);
+    m.in_play = snprintf(path, sizeof path, "%s/%s", romfs_mods_dir(), folder) < (int)sizeof path && mod_in_play(path);
     if (mod_on(m.id)) {
         rt_log("mods: %s/mod.json: id %s is another enabled mod's; this one's state is left out", folder, m.id);
         mod_manifest_free(&mf);
@@ -1185,6 +1301,7 @@ static void init_once(void) {
     ready = 1;
     enabled_list = read_enabled_list();
     load_manifests(enabled_list);
+    note_start();
     sites_known = 1;   // the game's site table is merged right after, from the same list, and never read again
 }
 
@@ -1308,13 +1425,163 @@ static void clear_state(uint32_t g) {
     while (nraws) drop_raw(nraws - 1);
     nsite_recs = 0;
     for (int i = 0; i < nsites; i++) sites[i].forgot = 0;
+    nneeds = 0;
+    needs_unsaved = 0;
     have_player = 0;   // the spot outside mod land stays: it is where the player was this session, not the save's
     player_owner[0] = 0;
 }
 
 // Anything of any mod: a mod with a mod.json, a stored value, a kept section or a site (the lock held, or the present
 // thread).
-static int active(void) { return nmods || nvals || nraws || nsites || nsite_recs; }
+static int active(void) { return nmods || nvals || nraws || nsites || nsite_recs || nneeds; }
+
+// ---- saves that need a mod (docs/mod-state.md)
+// "saves_need" of a mod's mod.json says which saves need it. The list lives in the slot's state file ("needs"), so it
+// goes wherever the save goes. It is worked out as a save is written: what the save already needed, plus each running
+// mod whose "which" applies. It only grows, and it stays while a mod is off or deleted.
+static ModNeed *need_of(ModNeed *list, int n, const char *id) {
+    for (int i = 0; i < n; i++)
+        if (!strcmp(list[i].id, id)) return &list[i];
+    return NULL;
+}
+// Puts a mod in a list, or gives it the name and version it has now.
+static void need_put(ModNeed **list, int *n, int *cap, const char *id, const char *name, const char *version) {
+    ModNeed *e = need_of(*list, *n, id);
+    if (!e) {
+        *list = grow(*list, cap, *n + 1, sizeof **list);
+        e = &(*list)[(*n)++];
+        snprintf(e->id, sizeof e->id, "%s", id);
+    }
+    snprintf(e->name, sizeof e->name, "%s", name);
+    snprintf(e->version, sizeof e->version, "%s", version);
+}
+
+// The mods on now started with the game: noted from the first read of the list until the title's first file. The list can be
+// read before the boot has registered every capability (a Lua mod's script asks for a flag, say), and a mod left out then
+// but let in before the game's tables are read is one the game starts with.
+static void note_start(void) {
+    for (int i = 0; i < nmods; i++) {
+        int known = nstart_ids >= ROMFS_MODS_MAX;
+        for (int k = 0; k < nstart_ids && !known; k++) known = !strcmp(start_ids[k], mods[i].id);
+        if (!known) snprintf(start_ids[nstart_ids++], sizeof start_ids[0], "%s", mods[i].id);
+    }
+}
+
+// mods/enabled.txt, the Lua mods' own list, names the id.
+static int lua_listed(const char *id) {
+    char path[1300];
+    uint64_t size;
+    const char *dir = romfs_mods_dir();
+    if (!dir || snprintf(path, sizeof path, "%s/enabled.txt", dir) >= (int)sizeof path) return 0;
+    char *text = plat_file_exists(path) ? (char *)plat_file_read(path, &size) : NULL;
+    int found = 0;
+    for (const char *p = text; p && *p && !found; p += strspn(p, "\r\n")) {
+        size_t n = strcspn(p, "\r\n"), k = n;
+        while (k && (p[k - 1] == ' ' || p[k - 1] == '\t')) k--;
+        found = k == strlen(id) && !memcmp(p, id, k);
+        p += n;
+    }
+    free(text);
+    return found;
+}
+
+// A Lua mod's script runs in this start; one stopped by a fault counts, as its mod is on until the next start. Until the
+// Lua host has listed its mods, one that is on counts as running, so no save is said to miss it in the first seconds.
+static int lua_runs(const char *id) {
+    if (!mod_ui_host_started()) return lua_listed(id);
+    int s = mod_ui_status(id);
+    return s == MOD_LOADED || s == MOD_STARTING || s == MOD_FAULTED;
+}
+// A mod that is on (one of mods) runs: it was on when the game started, as its tables are read only then, or all of it
+// switches in play. Its script, when it is one mod with it, must run too.
+static int mod_runs(const Mod *m) {
+    int in = m->in_play;
+    for (int i = 0; i < nstart_ids && !in; i++) in = !strcmp(start_ids[i], m->id);
+    return in && (!m->script || !mod_ui_host_started() || lua_runs(m->folder));
+}
+// A Lua package that is on by itself: with a mod.ini. (One described by its mod.json is on together with its data, so it
+// is one of mods, or it is left out.) Reads the mods folder.
+static int lua_alone(const char *id) {
+    char ini[1300];
+    const char *dir = romfs_mods_dir();
+    return dir && lua_runs(id) && snprintf(ini, sizeof ini, "%s/%s/mod.ini", dir, id) < (int)sizeof ini &&
+           plat_file_exists(ini);
+}
+
+// Reads the mod.json of the Lua mods that run and are none of mods, each once per start: the scripts are the start's.
+// Without the lock held (it reads files).
+static void read_lua_needs(void) {
+    char ids[MOD_UI_MAX][65];
+    int n = mod_ui_running(ids, MOD_UI_MAX);
+    for (int i = 0; i < n; i++) {
+        int known = 0;
+        plat_mutex_lock(&lock);
+        init_once();
+        for (int k = 0; k < nmods && !known; k++) known = !strcmp(mods[k].folder, ids[i]);
+        for (int k = 0; k < nlua_needs && !known; k++) known = !strcmp(lua_needs[k].id, ids[i]);
+        plat_mutex_unlock(&lock);
+        if (known) continue;
+        LuaNeed e = {{0}, {0}, {0}, MOD_SAVES_NONE};
+        snprintf(e.id, sizeof e.id, "%s", ids[i]);
+        ModManifest mf;
+        if (lua_alone(ids[i]) && mod_id_ok(ids[i], (int)strlen(ids[i])) && mod_manifest_read(ids[i], &mf) == 1) {
+            snprintf(e.name, sizeof e.name, "%.95s", mf.name[0] ? mf.name : ids[i]);
+            snprintf(e.version, sizeof e.version, "%s", mf.version);
+            e.saves_which = mf.saves_which;
+            if (e.saves_which == MOD_SAVES_MARKED) {   // flags are kept for the mods of romfs-enabled.txt only
+                rt_log("mods: %s/mod.json: \"saves_need\" left out: the mod's flags are kept only while its data is on "
+                       "(romfs-enabled.txt)", ids[i]);
+                e.saves_which = MOD_SAVES_NONE;
+            }
+            mod_manifest_free(&mf);
+        }
+        plat_mutex_lock(&lock);
+        lua_needs = grow(lua_needs, &caplua_needs, nlua_needs + 1, sizeof *lua_needs);
+        lua_needs[nlua_needs++] = e;
+        plat_mutex_unlock(&lock);
+    }
+}
+
+// The flag that marks a save as this mod's is set now.
+static int marked_now(const Mod *m) {
+    if (m->saves_which != MOD_SAVES_MARKED) return 0;
+    const Value *v = val_of(m->id, m->saves_flag, 0);
+    return v && v->value;
+}
+
+// The running mods that need the save the game holds, into its list, the lock held (read_lua_needs before it). At a save:
+// every, and marked with the flag set. new_game: new. A mod the list has already gets its name and version of now.
+static void add_needs(int new_game) {
+    for (int i = 0; i < nmods; i++) {
+        const Mod *m = &mods[i];
+        int add = new_game ? m->saves_which == MOD_SAVES_NEW : m->saves_which == MOD_SAVES_EVERY || marked_now(m);
+        if ((add || need_of(needs, nneeds, m->id)) && mod_runs(m))
+            need_put(&needs, &nneeds, &capneeds, m->id, m->name, m->version);
+    }
+    for (int i = 0; i < nlua_needs; i++) {
+        const LuaNeed *m = &lua_needs[i];
+        int add = m->saves_which == (new_game ? MOD_SAVES_NEW : MOD_SAVES_EVERY);
+        if ((add || need_of(needs, nneeds, m->id)) && m->name[0] && !mod_on(m->id) && lua_runs(m->id))
+            need_put(&needs, &nneeds, &capneeds, m->id, m->name, m->version);
+    }
+}
+
+// A slot's data file as the list names it, "<size>-<fnv64>": the save is encrypted, so this is what ties the list to it.
+// 1 read, 0 there is no such file, -1 it can't be read (id is then ""). Without the lock when a save is written: it
+// reads the whole file (about 700 KB, 5 ms or less).
+#define SLOT_ID 40
+static int slot_id(const char *dir, const char *slot, char id[SLOT_ID]) {
+    char path[1300];
+    uint64_t size = 0;
+    id[0] = 0;
+    if (snprintf(path, sizeof path, "%s/sts/game/%s", dir, slot) >= (int)sizeof path) return -1;
+    if (!plat_file_exists(path)) return 0;
+    char *data = (char *)plat_file_read(path, &size);
+    if (!data) return -1;
+    snprintf(id, SLOT_ID, "%llu-%016llx", (unsigned long long)size, (unsigned long long)fnv64(data, (size_t)size));
+    free(data);
+    return 1;
+}
 
 // ---- answered and heard flags (mod_state.h)
 // Mod flags: hooks that may answer or take any mod flag, and the answers mod.json's "answer" names. Registered at
@@ -1886,7 +2153,95 @@ static void reapply_sites(uint64_t gd) {
     if (found) apply_sites(gd);
 }
 
-static char *state_text(uint64_t gd, uint32_t save_time, const char *slot) {
+static int cmp_need(const void *a, const void *b) { return strcmp(((const ModNeed *)a)->id, ((const ModNeed *)b)->id); }
+
+// "needs": { "mods": { "<mod id>": { "name": ..., "version": ... }, ... }, "save_time": ..., "slot_file": "" }; nothing for
+// a save that needs no mod. The save time is there a second time for a build that doesn't know this part and copies it
+// into a later save's file (needs_stale). Returns where slot_file's value goes (seal_text), 0 with no such part.
+static size_t write_needs(Out *o, uint32_t save_time) {
+    if (!nneeds) return 0;
+    qsort(needs, (size_t)nneeds, sizeof *needs, cmp_need);
+    puts_(o, "  \"needs\": {\n    \"mods\": {");
+    for (int i = 0; i < nneeds; i++) {
+        puts_(o, i ? ",\n      " : "\n      ");
+        put_str(o, needs[i].id);
+        puts_(o, ": {\"name\": ");
+        put_str(o, needs[i].name);
+        puts_(o, ", \"version\": ");
+        put_str(o, needs[i].version);
+        puts_(o, "}");
+    }
+    putf(o, "\n    },\n    \"save_time\": %u,\n    \"slot_file\": \"", save_time);
+    size_t at = o->n;
+    puts_(o, "\"\n  },\n");
+    return at;
+}
+
+// A string member into out: 1 when it is a string the file can hold as written and it fits; any other value is skipped.
+static int plain_member(J *j, char *out, size_t cap) {
+    if (need_string(j, out, cap) && (!out[0] || plain(out, (int)strlen(out)))) return 1;
+    out[0] = 0;
+    return 0;
+}
+
+// The file's "needs" part into a list of its own (malloc'd in *list), its save time (0: none) and its slot_file.
+// Members it doesn't know are skipped.
+enum { NEEDS_READ_MAX = 1024 };   // mods read of one list: a save never has more on, and each is compared with those before it
+static int read_needs(J *j, ModNeed **list, uint32_t *time, char slot_file[SLOT_ID]) {
+    const char *k, *id, *f;
+    int kn, idn, fn, first = 1, n = 0, cap = 0;
+    *list = NULL;
+    *time = 0;
+    slot_file[0] = 0;
+    if (!jlit(j, '{')) { jskip(j); return 0; }
+    while (!j->bad && jmember(j, &first, &k, &kn)) {
+        if (jeq(k, kn, "save_time")) *time = jnum(j);
+        else if (jeq(k, kn, "slot_file")) plain_member(j, slot_file, SLOT_ID);
+        else if (jeq(k, kn, "mods") && jlit(j, '{')) {
+            int first_mod = 1;
+            while (!j->bad && jmember(j, &first_mod, &id, &idn)) {
+                ModNeed e = {{0}, {0}, {0}};
+                int ok = mod_id_ok(id, idn) && jcopy(e.id, sizeof e.id, id, idn), first_field = 1;
+                if (!jlit(j, '{')) jskip(j);   // the id decides: a need without its name is still one
+                else while (!j->bad && jmember(j, &first_field, &f, &fn)) {
+                    if (jeq(f, fn, "name")) plain_member(j, e.name, sizeof e.name);
+                    else if (jeq(f, fn, "version")) plain_member(j, e.version, sizeof e.version);
+                    else jskip(j);
+                }
+                if (ok && n < NEEDS_READ_MAX) need_put(list, &n, &cap, e.id, e.name[0] ? e.name : e.id, e.version);
+            }
+        } else jskip(j);
+    }
+    return n;
+}
+
+// Whether a file's list (time, slot_file) is not that of the data in its slot: written with the file's own save (file_time)
+// but beside other data, so the slot was replaced by something else. Another save time than the file's: an older build
+// wrote the file and carried the list along, and it counts.
+static int needs_stale(const char *dir, const char *slot, uint32_t file_time, uint32_t time, const char *slot_file) {
+    char now[SLOT_ID];
+    if (time != file_time || !slot_file[0]) return 0;
+    int r = slot_id(dir, slot, now);
+    return !r || (r > 0 && strcmp(now, slot_file));   // (can't be read: nothing says it is stale)
+}
+
+// The end of a state file: slot_file's value put in at at (0: no needs), and the checksum over all of it.
+static char *seal_text(Out *o, size_t at, const char *slot_file) {
+    Out all = {0};
+    if (at) {
+        put(&all, o->b, at);
+        puts_(&all, slot_file);
+        put(&all, o->b + at, o->n - at);
+        free(o->b);
+    } else {
+        all = *o;
+    }
+    putf(&all, "  \"checksum\": \"%016llx\"\n}\n", (unsigned long long)fnv64(all.b, all.n));
+    return all.b;
+}
+
+// A slot's state file but its end (seal_text); *at: where slot_file's value goes, 0 when the save needs no mod.
+static Out state_text(uint64_t gd, uint32_t save_time, const char *slot, size_t *at) {
     Out o = {0};
     putf(&o, "{\n  \"format\": %d,\n  \"mods\": {", STATE_FORMAT);
     char **own;
@@ -1904,6 +2259,7 @@ static char *state_text(uint64_t gd, uint32_t save_time, const char *slot) {
     }
     free(own);
     puts_(&o, n ? "\n  },\n" : "},\n");
+    *at = write_needs(&o, save_time);
     puts_(&o, "  \"player\": {");
     if (have_player) {
         putf(&o, "\"region\": %u, \"owner\": ", player_region);
@@ -1926,8 +2282,7 @@ static char *state_text(uint64_t gd, uint32_t save_time, const char *slot) {
     puts_(&o, "  \"written_by\": ");
     put_str(&o, "xcx-recomp mod state");
     puts_(&o, ",\n");
-    putf(&o, "  \"checksum\": \"%016llx\"\n}\n", (unsigned long long)fnv64(o.b, o.n));
-    return o.b;
+    return o;
 }
 
 static int is_mod_region(uint32_t region, char owner[64]) {
@@ -2080,18 +2435,94 @@ void mod_state_slot_written(const char *name) {
     for (int i = 0; i < nwritten && !seen; i++) seen = !strcmp(written[i], name);
     if (!seen && nwritten < (int)(sizeof written / sizeof *written)) snprintf(written[nwritten++], sizeof written[0], "%s", name);
     plat_mutex_unlock(&lock);
+    mod_state_slots_changed();
+}
+
+uint32_t mod_state_needs_serial(void) { return __atomic_load_n(&needs_serial, __ATOMIC_ACQUIRE); }
+void mod_state_slots_changed(void) {
+    if (!__atomic_add_fetch(&needs_serial, 1, __ATOMIC_ACQ_REL)) __atomic_add_fetch(&needs_serial, 1, __ATOMIC_ACQ_REL);
+}
+// Whether slot's data is newer than its state file, or that file is being written: under lock.
+static int slot_ahead(const char *slot) {
+    for (int i = 0; i < nwritten; i++)
+        if (!strcmp(written[i], slot)) return 1;
+    for (int i = 0; i < ncommitting; i++)
+        if (!strcmp(committing[i], slot)) return 1;
+    return 0;
+}
+
+int mod_state_slot_writing(const char *slot) {
+    plat_mutex_lock(&lock);
+    int yes = slot_ahead(slot);
+    plat_mutex_unlock(&lock);
+    return yes;
+}
+int mod_state_save_dir(char *out, size_t cap) {
+    plat_mutex_lock(&lock);
+    int ok = save_dir[0] && snprintf(out, cap, "%s", save_dir) < (int)cap;
+    plat_mutex_unlock(&lock);
+    return ok;
 }
 
 static char *checked_text(const char *path, uint64_t *size, uint32_t *time, int replacing);
+static char *patient_text(const char *path, uint64_t *size, uint32_t *time);
+
+// A Commit takes the slots written so far, under lock; one written again from here on is the next Commit's. Until commit_done
+// other threads leave their state files alone (slot_ahead): on Windows a reader in the middle would make the write fail.
+static int commit_takes(char slots[8][MOD_STATE_SLOT_MAX]) {
+    const int n = nwritten;
+    memcpy(slots, written, sizeof written);
+    memcpy(committing, written, sizeof written);
+    ncommitting = n, nwritten = 0;
+    return n;
+}
+static void commit_done(void) {
+    plat_mutex_lock(&lock);
+    ncommitting = 0;
+    plat_mutex_unlock(&lock);
+    mod_state_slots_changed();
+}
+
+// A slot got a save with nothing of any mod, so no state file is written for it. A file already there describes the save
+// that was replaced. It is harmless without a list (its save time never matches again), but a list an older build carried
+// into it counts whatever the slot holds (needs_stale) and would ask for its mods before the new save loads: such a file goes.
+static void drop_old_list(const char *work_root, const char *slot) {
+    char path[1300], slot_file[SLOT_ID];
+    uint64_t size;
+    uint32_t file_time, time;
+    snprintf(path, sizeof path, "%s/mods/state-%s.json", work_root, slot);
+    char *text = plat_file_exists(path) ? checked_text(path, &size, &file_time, 0) : NULL;
+    if (!text) return;   // (one that can't be read lists nothing, and stays for the build that can read it)
+    J j = {text, text + size, 0, 0};
+    const char *k;
+    int kn, first = 1, n = 0;
+    if (!jlit(&j, '{')) j.bad = 1;
+    while (!j.bad && !n && jmember(&j, &first, &k, &kn)) {
+        ModNeed *list = NULL;
+        if (jeq(k, kn, "needs")) n = read_needs(&j, &list, &time, slot_file);
+        else jskip(&j);
+        free(list);
+    }
+    free(text);
+    if (!n) return;
+    plat_file_delete(path);
+    rt_log("mods: %s got a save that needs no mod: the state file of the one before %s", slot,
+           plat_file_exists(path) ? "could NOT be deleted" : "is deleted");
+}
 
 void mod_state_before_commit(const char *work_root) {
     if (!enabled()) return;
     uint64_t gd = LD64(GAMEDATA_PTR);
+    read_lua_needs();
     plat_mutex_lock(&lock);
     init_once();
+    if (gd && nwritten) add_needs(0), needs_unsaved = 0;
     if (!gd || !nwritten || !active()) {   // no slot written, or nothing of any mod: no file
-        nwritten = 0;
+        char plain_slots[8][MOD_STATE_SLOT_MAX];
+        const int n = commit_takes(plain_slots);
         plat_mutex_unlock(&lock);
+        for (int i = 0; i < n; i++) drop_old_list(work_root, plain_slots[i]);
+        commit_done();
         return;
     }
     uint32_t t = LD32(gd + GD_SAVE_TIME);
@@ -2115,13 +2546,11 @@ void mod_state_before_commit(const char *work_root) {
     differ_since = 0;
     // The texts under the lock, the files after it. Written plainly (no flush): this is the working copy, which the
     // Commit then copies and flushes itself (fs_host.c), and a flush here would hold up the game's save.
-    char slots[8][MOD_STATE_SLOT_MAX], *texts[8];
-    int n = nwritten, on_land = player_owner[0] != 0;
-    for (int i = 0; i < n; i++) {
-        memcpy(slots[i], written[i], sizeof slots[i]);
-        texts[i] = state_text(gd, t, written[i]);
-    }
-    nwritten = 0;
+    char slots[8][MOD_STATE_SLOT_MAX];
+    Out texts[8];
+    size_t id_at[8];
+    const int n = commit_takes(slots), on_land = player_owner[0] != 0;
+    for (int i = 0; i < n; i++) texts[i] = state_text(gd, t, slots[i], &id_at[i]);
     plat_mutex_unlock(&lock);
     char dir[1200], path[1300];
     snprintf(dir, sizeof dir, "%s/mods", work_root);
@@ -2131,11 +2560,21 @@ void mod_state_before_commit(const char *work_root) {
         uint64_t size;
         uint32_t time;
         if (plat_file_exists(path)) free(checked_text(path, &size, &time, 1));   // one it can't read is set aside
-        int ok = plat_file_write(path, texts[i], strlen(texts[i]));
-        free(texts[i]);
+        // The slot's data file is whole here: the game closed it before this Commit, writes to the working copy go
+        // straight to the file, and the Commit copies that same file right after this (fs_host.c, save_commit).
+        char id[SLOT_ID] = "";
+        if (id_at[i]) slot_id(work_root, slots[i], id);
+        char *text = seal_text(&texts[i], id_at[i], id);
+        int ok = plat_file_write(path, text, strlen(text));
+        for (int again = 0; !ok && again < 30; again++) {   // one that began to read before the slot was written is soon done
+            plat_sleep_ms(10);
+            ok = plat_file_write(path, text, strlen(text));
+        }
+        free(text);
         rt_log("mods: state of %s (save of %u) %s%s", slots[i], t, ok ? "written" : "NOT written (write failed)",
                on_land ? "; the player is on a mod's land" : "");
     }
+    commit_done();
 }
 
 // ---- reading a state file
@@ -2170,9 +2609,10 @@ static void read_section(J *j, const char *owner) {
 }
 
 // The file's text when its checksum checks, else NULL; *time = its save_time (0 when absent).
+enum { UNREAD = -1 };   // checked_text's *size when the file could not be read at all: another program may hold it for a moment
 static char *checked_text(const char *path, uint64_t *size, uint32_t *time, int replacing) {
     char *text = (char *)plat_file_read(path, size);
-    if (!text) return NULL;
+    if (!text) return *size = plat_file_size(path) ? (uint64_t)UNREAD : 0, NULL;   // (an empty file gives NULL too)
     char *t = realloc(text, *size + 1);   // NUL-terminated for sscanf (before any pointer into it is taken)
     if (!t) rt_fatal("mod state: out of memory");
     text = t;
@@ -2205,11 +2645,24 @@ static char *checked_text(const char *path, uint64_t *size, uint32_t *time, int 
     return text;
 }
 
+// The same for a save that loads: a file another program holds for a moment is waited for. Taken for none, the state would start
+// empty, and the slot's next save would write that over the file.
+static char *patient_text(const char *path, uint64_t *size, uint32_t *time) {
+    char *text = checked_text(path, size, time, 0);
+    // An empty one is waited for as well: a program that copies files makes it so before it writes what belongs in it.
+    for (int again = 0; !text && (!*size || *size == (uint64_t)UNREAD) && again < 30 && plat_file_exists(path); again++) {
+        plat_sleep_ms(10);
+        text = checked_text(path, size, time, 0);
+    }
+    if (!text && *size == (uint64_t)UNREAD) rt_log("mods: %s can't be read: another program holds it, or the disk fails", path);
+    return text;
+}
+
 // Replaces the state with the file's (values the game set since generation g stay). 1 when it was read.
-static int read_state(const char *path, uint32_t g) {
+static int read_state(const char *path, const char *slot, uint32_t g) {
     uint64_t size = 0;
     uint32_t t;
-    char *text = checked_text(path, &size, &t, 0);
+    char *text = patient_text(path, &size, &t);
     if (!text) return 0;
     clear_state(g);
     J j = {text, text + size, 0, 0};   // the checksum covers what comes before its own line
@@ -2249,6 +2702,19 @@ static int read_state(const char *path, uint32_t g) {
             }
         } else if (jeq(k, kn, "sites")) {
             read_sites(&j, t);
+        } else if (jeq(k, kn, "needs")) {
+            uint32_t need_time;
+            char slot_file[SLOT_ID];
+            free(needs);
+            nneeds = capneeds = read_needs(&j, &needs, &need_time, slot_file);
+            needs_unsaved = 0;
+            int writing = 0;   // the game writes the slot right now: its data isn't the file's any more
+            writing = slot_ahead(slot);
+            if (nneeds && !writing && needs_stale(save_dir, slot, t, need_time, slot_file)) {
+                rt_log("mods: %s holds another save than its state file was written with: the mods the file says it "
+                       "needs don't count", slot);
+                nneeds = 0;
+            }
         } else if (jeq(k, kn, "format") || jeq(k, kn, "save_time") || jeq(k, kn, "slot") ||
                    jeq(k, kn, "written_by") || jeq(k, kn, "checksum")) {
             jskip(&j);
@@ -2274,7 +2740,7 @@ static uint32_t slot_file_time(const char *slot) {   // the save time in a slot'
     snprintf(path, sizeof path, "%s/mods/state-%s.json", save_dir, slot);
     uint64_t size;
     uint32_t want = 0;
-    char *text = save_dir[0] && plat_file_exists(path) ? checked_text(path, &size, &want, 0) : NULL;
+    char *text = save_dir[0] && plat_file_exists(path) ? patient_text(path, &size, &want) : NULL;
     if (!text) want = 0;
     free(text);
     return want;
@@ -2337,7 +2803,7 @@ static void apply_pending(uint64_t gd) {
     arm_sites();
     int had_outside = have_outside;
     have_outside = 0;
-    int ok = read_state(path, load_gen);
+    int ok = read_state(path, pending, load_gen);
     outside_time = ok && have_outside ? now : 0;   // (none in the file: the session's spot stays, for the next save)
     have_outside |= had_outside;
     if (ok) apply_sites(gd);
@@ -2381,9 +2847,21 @@ static void follow_enabled_list(char *list) {
         keep_raw(mods[i].id, o.b, o.n);
     }
     free(o.b);
+    // a mod whose flag marked the save since it was last written: once it is off its flag is in the kept section only,
+    // where the next save's list would not see it
+    ModNeed *marked = NULL;
+    int nmarked = 0, capmarked = 0;
+    for (int i = 0; i < nmods; i++)
+        if (marked_now(&mods[i]) && mod_runs(&mods[i]))
+            need_put(&marked, &nmarked, &capmarked, mods[i].id, mods[i].name, mods[i].version);
     free(enabled_list);
     enabled_list = list;
     load_manifests(list);
+    if (!romfs_mods_scene()) note_start();
+    for (int i = 0; i < nmarked; i++)
+        if (!mod_on(marked[i].id))
+            need_put(&needs, &nneeds, &capneeds, marked[i].id, marked[i].name, marked[i].version);
+    free(marked);
     // One kept section per owner, the newest (the sections just written come last).
     for (int i = 0; i < nraws; i++)
         for (int k = i + 1; k < nraws; k++)
@@ -2421,6 +2899,7 @@ void mod_state_set_save_dir(const char *root) {
     plat_mutex_lock(&lock);
     snprintf(save_dir, sizeof save_dir, "%s", root);
     plat_mutex_unlock(&lock);
+    mod_state_slots_changed();
 }
 
 void mod_state_save_read(const char *name) {
@@ -2455,6 +2934,7 @@ void mod_state_menu_load(void) {
     // The world loads again, as after the title: until its files load, a moved save time is not followed, and
     // simulated online (runtime/sim_online.c, sim_online_poll) leaves its squad, with mod state off too.
     romfs_mods_load_started();
+    mod_safestart_save_loads();
     if (!enabled()) return;
     plat_mutex_lock(&lock);
     // The save loaded is the slot the Load screen read last (it reads the chosen slot again after listing them all).
@@ -2500,10 +2980,55 @@ void mod_state_menu_load(void) {
     if (cleared) rt_log("mods: %s loaded from the in-game menu without a mod state file: the mod state starts empty", slot);
 }
 
+// A New Game, told from a save loaded without a state file: the save time is 0 from the pick of New Game until about 40 s
+// later, when the game stamps a real one, and never for a loaded save. What it is at the title before anything is picked
+// is not known, so it counts only in the world. 1 when the state is this New Game's (emptied of the save before, above)
+// and its mods are not noted yet. The lock held.
+static int new_game_due(uint32_t save_time, uint64_t now_ms) {
+    uint32_t scene = romfs_mods_scene(), world = stamp_world_now();
+    if (!scene || (scene & 1)) {   // at the title, on the way out of it, or not known
+        zero_since = 0;
+        return 0;
+    }
+    if (save_time) zero_since = 0;
+    else if (!zero_since) zero_since = now_ms ? now_ms : 1;
+    else if (now_ms - zero_since >= ZERO_TIME_MS) zero_world = world;
+    if (zero_world != world || noted_world == world || pending[0]) return 0;
+    if (!held && !stamp && !save_time) {   // the first game of a profile without saves: no state before it to empty
+        held = 1;
+        stamp_world = world;
+        save_loaded();
+    }
+    return held && stamp == save_time && !differ_since && stamp_world == world;
+}
+
+// The mods that need the saves of a New Game started while they run. (Reads the Lua mods' mod.json, so without the lock.)
+static void note_new_game(void) {
+    read_lua_needs();
+    plat_mutex_lock(&lock);
+    noted_world = stamp_world;
+    add_needs(1);
+    needs_unsaved = 1;
+    int n = nneeds;
+    plat_mutex_unlock(&lock);
+    rt_log("mods: a New Game: %d mod(s) its saves will need", n);
+}
+
 static int load_screen;   // the in-game menu's Load screen is up (set on the game thread)
 void mod_state_load_screen(int up) { __atomic_store_n(&load_screen, up, __ATOMIC_RELEASE); }
 
+// A save loads: the title goes with one in the game data. (The newest one is there at the title too, and its mod state can be applied
+// there, but nobody has picked it yet. A New Game has no save time.) With the mod state off too.
+static void save_from_title(void) {
+    static int at_title;
+    const int title = romfs_mods_at_title();
+    const uint64_t gd = at_title && !title ? LD64(GAMEDATA_PTR) : 0;
+    if (gd && LD32(gd + GD_SAVE_TIME)) mod_safestart_save_loads();
+    at_title = title;
+}
+
 void mod_state_update(void) {
+    save_from_title();
     if (!enabled()) return;
     uint64_t now_ms = plat_now_ms();
     int sample = now_ms >= next_sample;
@@ -2600,7 +3125,9 @@ void mod_state_update(void) {
         } else if (!differ_since) {
             differ_since = now_ms ? now_ms : 1;
             differ_gen = now_ms < load_until ? load_gen : ++gen;
-        } else if (now_ms - differ_since >= NEW_GAME_MS && held && same_world() && !differ_title) {
+        } else if (now_ms - differ_since >= NEW_GAME_MS && held && same_world() && !differ_title && now &&
+                   (zero_world != stamp_world || noted_world == stamp_world)) {
+            // (not a New Game's: a save time of 0, or one that was 0 in this world before the state became the game's)
             // In the world, with no title screen since the state became this save's: the game moved its own save time
             // (a fast travel re-stamps it). The same play goes on: the state follows the new time and keeps its values.
             // A time that moved at the title is another save or a New Game picked there, not this.
@@ -2621,6 +3148,7 @@ void mod_state_update(void) {
             differ_since = 0;
         }
     }
+    int new_game = gd && new_game_due(LD32(gd + GD_SAVE_TIME), now_ms);
     was_title = title;
     if (__atomic_load_n(&moved, __ATOMIC_ACQUIRE) == 1 && gd && !title && sample) {
         float at[3];
@@ -2633,6 +3161,7 @@ void mod_state_update(void) {
         else if (!loading && ++moved_waits > 60000 / SAMPLE_MS) __atomic_store_n(&moved, 0, __ATOMIC_RELEASE);
     }
     plat_mutex_unlock(&lock);
+    if (new_game) note_new_game();
     leave_lost_land();
 }
 
@@ -2644,6 +3173,17 @@ void mod_state_owner(const char *id) {
     plat_mutex_lock(&lock);
     if (!runtime_owner(id) && nruntime_owners < MAX_OWNERS)
         snprintf(runtime_owners[nruntime_owners++], sizeof runtime_owners[0], "%s", id);
+    // Registered after a save was loaded: its section, kept as text until now, back to values, or the next save would
+    // write the section without them.
+    for (int i = 0; owner_on(id) && i < nraws; i++) {
+        if (strcmp(raws[i].owner, id)) continue;
+        J j = {raws[i].raw, raws[i].raw + strlen(raws[i].raw), 0, 0};
+        read_section(&j, id);
+        free(raws[i].raw);
+        memmove(&raws[i], &raws[i + 1], (size_t)(nraws - i - 1) * sizeof *raws);
+        nraws--, i--;
+        loads++;   // values came: who keeps them asks again
+    }
     plat_mutex_unlock(&lock);
 }
 
@@ -2658,6 +3198,7 @@ static int caps_published;   // mod_capabilities_publish has run: a later switch
 // read_capabilities), which can't know what a build has. Written whole through a temp file and a rename.
 static PlatMutex caps_file_lock = PLAT_MUTEX_INIT;
 static void caps_write(void) {
+    if (mod_boot_without_mods()) return;   // the mods folder stays as it is
     const char *dir = romfs_mods_dir();
     char path[1300];
     if (!dir || snprintf(path, sizeof path, "%s/capabilities.txt", dir) >= (int)sizeof path) return;
@@ -2713,6 +3254,7 @@ void mod_capabilities_builtin(void) {
     mod_capability_set("setting-variants", 1);   // variants and "@setting:" table values (docs/mod-settings.md)
     mod_capability_set("patch-names", 1);   // file patches that ask for a name's number (docs/file-patches.md)
     mod_capability_set("wasm-mods", 1);   // "script": "main.wasm" (docs/wasm-mods.md)
+    mod_capability_set("mod-builds", 1);  // "build": files the game makes for a mod (docs/mod-builds.md)
     mod_capability_set("wasm-draw", 1);   // "draw": "main.wasm" (docs/wasm-mods.md, "Drawing")
 }
 
@@ -3161,6 +3703,96 @@ int mod_state_forget(const char *owner) {
     __atomic_add_fetch(&forgets, 1, __ATOMIC_ACQ_REL);
     plat_mutex_unlock(&lock);
     rt_log("mod state: forgot %d entries of %s in this save", n, owner);
+    return n;
+}
+
+int mod_state_slot_needs(const char *slot, ModNeed *out, int cap) {
+    if (!enabled() || (slot && !mod_state_slot_file(slot))) return 0;
+    ModNeed *list = NULL;
+    char dir[sizeof save_dir], slot_file[SLOT_ID];
+    int n = 0, mine = !slot;
+    plat_mutex_lock(&lock);
+    snprintf(dir, sizeof dir, "%s", save_dir);
+    if (!mine) mine = slot_ahead(slot);
+    if (mine) {   // the save in play, also in a slot it is being written to: its file is still the one before
+        n = nneeds;
+        for (int i = 0; i < n && i < cap; i++) out[i] = needs[i];
+    }
+    plat_mutex_unlock(&lock);
+    if (mine || !dir[0]) return n;
+    char path[1300];
+    uint64_t size = 0;
+    uint32_t file_time, time = 0;
+    snprintf(path, sizeof path, "%s/mods/state-%s.json", dir, slot);
+    char *text = plat_file_exists(path) ? checked_text(path, &size, &file_time, 0) : NULL;
+    if (!text) return size == (uint64_t)UNREAD ? -1 : 0;
+    J j = {text, text + size, 0, 0};
+    const char *k;
+    int kn, first = 1, seen = 0;
+    if (!jlit(&j, '{')) j.bad = 1;
+    while (!j.bad && !seen && jmember(&j, &first, &k, &kn)) {
+        if ((seen = jeq(k, kn, "needs"))) n = read_needs(&j, &list, &time, slot_file);
+        else jskip(&j);
+    }
+    if (n && (j.bad || needs_stale(dir, slot, file_time, time, slot_file))) n = 0;
+    for (int i = 0; i < n && i < cap; i++) out[i] = list[i];
+    free(list);
+    free(text);
+    return n;
+}
+
+int mod_state_slot_time(const char *slot, uint32_t *time) {
+    char dir[sizeof save_dir], path[1300];
+    uint64_t size;
+    *time = 0;
+    if (!mod_state_slot_file(slot) || !mod_state_save_dir(dir, sizeof dir)) return 0;
+    snprintf(path, sizeof path, "%s/mods/state-%s.json", dir, slot);
+    char *text = plat_file_exists(path) ? checked_text(path, &size, time, 0) : NULL;
+    free(text);
+    return text != NULL;
+}
+
+uint32_t mod_state_loaded_time(void) {
+    const uint64_t gd = LD64(GAMEDATA_PTR);
+    return gd ? LD32(gd + GD_SAVE_TIME) : 0;
+}
+
+int mod_state_mod_running(const char *id) {
+    if (!id || !*id || !enabled()) return 0;
+    plat_mutex_lock(&lock);
+    init_once();
+    const Mod *m = mod_on(id);
+    int runs = m ? mod_runs(m) : -1;
+    plat_mutex_unlock(&lock);
+    return runs >= 0 ? runs : lua_alone(id);
+}
+
+int mod_state_needed(const char *id) {
+    if (!id || !*id || !mod_state_current()) return 0;
+    plat_mutex_lock(&lock);
+    const Mod *m = mod_on(id);
+    int yes = need_of(needs, nneeds, id) || (m && marked_now(m));
+    plat_mutex_unlock(&lock);
+    return yes;
+}
+
+int mod_state_play_needs(ModNeed *out, int cap, int *unsaved) {
+    int n = 0;
+    if (!mod_state_current()) return 0;
+    plat_mutex_lock(&lock);
+    for (int i = 0; i < nneeds; i++, n++)
+        if (n < cap) out[n] = needs[i], unsaved[n] = needs_unsaved;
+    for (int i = 0; i < nmods; i++) {
+        if (need_of(needs, nneeds, mods[i].id) || !marked_now(&mods[i])) continue;
+        if (n < cap) {
+            snprintf(out[n].id, sizeof out[n].id, "%.63s", mods[i].id);
+            snprintf(out[n].name, sizeof out[n].name, "%.95s", mods[i].name);
+            snprintf(out[n].version, sizeof out[n].version, "%.31s", mods[i].version);
+            unsaved[n] = 1;
+        }
+        n++;
+    }
+    plat_mutex_unlock(&lock);
     return n;
 }
 

@@ -28,9 +28,10 @@
 # Cutscene movies when the game resolution is not 16:9: keep (default) shrinks the picture inside black bars, stretch
 # fills the whole picture. Takes effect from the next movie.
 # movie_aspect = keep
-# Keep the interface in proportion above 16:9. Set to 0 for a stretched interface. This does not change
-# the field of view. Use picture_fit = keep to preserve the frame when the window has a different shape.
-# ui_fit = 1
+# Keep the interface in proportion up to the chosen width on wider frames: 16:9 (the default) or 21:9. full
+# stretches it. This does not change the field of view. Use picture_fit = keep to preserve the frame when the window
+# has a different shape. The 1 and 0 spellings still work.
+# ui_fit = 16:9
 # Frame rate limit: 30, 40, 45, 60, 72, 80, 90, 120, 144, any whole rate from 30 to 360, or display (the refresh rate
 # of the window's monitor; 60 when unknown or below 30, capped at 360). Changes while the game runs take effect at once.
 # fps_limit = 60
@@ -55,6 +56,10 @@
 # Picture shape when the window's differs from the game resolution's (a 16:9 game on a 16:10 screen): keep (its
 # proportions, with black bars) or stretch (over the whole window). Changes take effect at once.
 # picture_fit = keep
+# SDR picture adjustments in percent. Contrast ranges from 70 to 150 and saturation from 50 to 200.
+# At 100 for both, the game skips the adjustment pass. HDR output disables both.
+# color_contrast = 100
+# color_saturation = 100
 
 # HDR output: hdr = 1 sends the picture as HDR10 (needs HDR on in Windows, "Use HDR", or a Wayland compositor with
 # colour management; without it the picture stays SDR). The game's tonemap keeps highlights up to hdr_peak_nits (your
@@ -217,6 +222,13 @@
 # Co-op players (the Game tab, under Online mode, with the built-in co-op add-on on): how many players a room you
 # create takes, you included: 2 (default), 3 or 4. A room keeps the number until it ends.
 # coop_players = 2
+# Open to other computers, Port and Address (the Game tab, under Online mode, with the built-in co-op add-on on), for a
+# room you create (docs/coop-with-friends.md). coop_network 1: friends on other computers can join with the invite; 0
+# (default): this computer only. coop_port: the room's UDP port; unset, 24872 for a room open to other computers and any
+# free one otherwise. coop_address: your VPN or router address for the invite, a.b.c.d or a.b.c.d:port, up to three.
+# coop_network = 0
+# coop_port = 24872
+# coop_address =
 # Squad activity (the Game tab, under Online mode): how many squad mates are online, following this computer's
 # clock (quietest overnight, busiest in the evening and at weekends). quiet: a few at night, up to about 14 on weekend
 # evenings; steady (default): about 7 to 24; lively: about 12 at night and often the full 32 in the evening. Busier
@@ -225,9 +237,14 @@
 
 # Check for updates (the Game tab, group Updates): daily (default) asks GitHub once a day, at the title screen (retrying
 # after an hour on failure), whether a newer release is out; a card on the title screen and the version at the top right
-# of the F1 menu then say so. Nothing is sent but the request. off: no check. Never under RecompLauncher, which keeps
-# the game up to date itself.
+# of the F1 menu then say so. Most mods from the mod library update by themselves too: once a day, during play, the game reads
+# the library's list and downloads new versions of the ones installed, for the next start. Nothing is sent but the
+# requests. off: neither. Never under RecompLauncher, which keeps the game up to date itself.
 # update_check = daily
+# Offer test builds (the Game tab, group Updates): 1 also offers release candidates of the next version, such as
+# 0.4.0-rc1, which can have bugs. 0 (default): only releases; a game that is itself a candidate still hears of the later
+# ones of its own version and of its release.
+# update_test_builds = 0
 # What's new after an update (the Game tab, group Updates): 1 (default) shows the new version's highlights, notes and
 # contributors once, at the title screen, on the first start after an update. 0: never.
 # whats_new = 1
@@ -267,6 +284,10 @@
 # labels them; cross A on a PlayStation pad) or auto (nintendo for a pad with Nintendo labels, xbox for the others). The
 # bind_ lines below apply on top. Changes while the game runs take effect at once.
 # pad_layout = auto
+# Gamepad input while the window has no focus (Linux only; on Windows the window is not SDL's, so SDL never drops
+# gamepad events for focus): auto keeps it except when Steam started the game, 1 requests input, 0 pauses it.
+# If Steam started the game, Steam may still withhold gamepad input even with 1.
+# pad_background = auto
 # Controls tab, Key layout. The default keys and mouse buttons: xcx (made for this game), classic (the keys of 0.2 and
 # earlier) or auto (xcx, or classic when a bind_ line below names a key other than
 # key:default or leaves its keys out; bind_SCREENSHOT does not count).

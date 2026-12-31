@@ -13,6 +13,7 @@
 #include "gfx.h"
 #include "host.h"
 #include "input.h"
+#include "mod_boot.h"
 #include "mod_catalog_running.h"
 #include "pad_choice.h"
 #include "platform/platform.h"
@@ -378,6 +379,7 @@ static int copy_start(unsigned port) {
     snprintf(size, sizeof size, "OUTPUT_RES=%s", cfg_value("XCX_OUTPUT_RES"));
     SET(size);
 #undef SET
+    if (mod_boot_without_mods()) args[k++] = "--no-mods";   // both play with the same mods: none
     args[k++] = "--exefs", args[k++] = rt_config()->exefs;
     args[k++] = "--romfs", args[k++] = rt_config()->romfs;
     args[k++] = "--profile", args[k++] = save;
