@@ -56,7 +56,8 @@ def may_read(game):
     """Raise the OSError of a game that is there and cannot be read (held by another program, no right to open it):
     is_nup and find take it for no game at all."""
     if game.is_file():
-        game.open('rb').close()
+        with game.open('rb') as f:   # some locks and a failing disk stop only the read
+            f.read(4)
     for folder in (game, game / 'exefs', game / 'romfs'):
         if folder.is_dir():
             next(folder.iterdir(), None)

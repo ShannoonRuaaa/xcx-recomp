@@ -601,7 +601,7 @@ def check_bundle(out):
     env = clean_env(out / 'python')
     py = out / 'python' / 'python.exe'
     r = subprocess.run([py, '-m', 'installer', '--lang', 'en-US', '--dest', chk / 'install', '--temp', chk / 'temp'],
-                       cwd=out, env=env, capture_output=True, text=True, timeout=600)
+                       cwd=out, env=env, capture_output=True, encoding='utf-8', errors='replace', timeout=600)
     events = [json.loads(line) for line in r.stdout.splitlines() if line.startswith('{')]
     errors = [e['id'] for e in events if e['type'] == 'error']
     started = any(e['type'] == 'start' and e.get('release') == (out / 'VERSION').read_text().strip() for e in events)

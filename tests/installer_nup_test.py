@@ -513,6 +513,14 @@ class NupTest(unittest.TestCase):
                 options = SimpleNamespace(game=game)
                 game_files.resolve(options, self.dir / 'temp')
                 self.assertEqual(options.game_error.id, 'check.input_unreadable')
+        for error, id in ((PermissionError(errno.EACCES, 'locked'), 'check.input_unreadable'),
+                          (OSError(errno.EIO, 'I/O error'), 'check.input_damaged')):   # it opens, the read fails
+            held = mock.MagicMock()
+            held.__enter__.return_value.read.side_effect = error
+            with self.subTest(id), mock.patch.object(Path, 'open', return_value=held):
+                options = SimpleNamespace(game=path)
+                game_files.resolve(options, self.dir / 'temp')
+                self.assertEqual(options.game_error.id, id)
         self.assertNotIn('check.input_unreadable', events.WRONG_GAME)
 
     def test_a_full_disk_stops_only_a_run_that_needs_the_game(self):
