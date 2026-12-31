@@ -592,6 +592,8 @@ def check_folder(out):
     if bad:
         sys.exit('game-derived content in the release folder:\n' + '\n'.join(bad))
     print(f'check_content: {sum(1 for p in out.rglob("*") if p.is_file())} files, no hit')
+    from installer import whole
+    print(f'{whole.LIST}: {whole.write(out)} files')   # last: every file is in place, and the bundle check reads it
 
 
 def check_bundle(out):

@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -17,7 +18,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from installer import ini, runner, state  # noqa: E402
+from installer import ini, runner, state, steps, whole  # noqa: E402
 from installer.events import Reporter  # noqa: E402
 from installer.layout import Layout  # noqa: E402
 
@@ -1056,7 +1057,7 @@ class FirstInstallFolderTest(unittest.TestCase):
     def test_check_itself_refuses_and_lets_through(self):
         from installer.steps import Check
         ctx = SimpleNamespace(mode='install', dest=self.dest, temp=self.base / 'temp', reporter=None, runs={}, steps=[],
-                              layout=SimpleNamespace(missing=lambda: []), options=SimpleNamespace(lang=''), state={})
+                              layout=SimpleNamespace(missing=lambda: [], root=Path('no-list')), options=SimpleNamespace(lang=''), state={})
         self.fill(*self.KEPT)
         with self.assertRaises(runner.InstallError) as e:
             Check().run(ctx)
@@ -1130,6 +1131,94 @@ class PrepareTest(unittest.TestCase):
         self.assertTrue(self.run_prepare(b'same', None, b'same', None))
         self.assertFalse(self.run_prepare(b'build 1', None, b'build 2', None))
         self.assertFalse(self.run_prepare(b'build 1', 'ab' * 32, b'build 2', None))
+
+
+class WholeTest(unittest.TestCase):
+    """An unpack that stopped early, or went over an older release's folder (installer/whole.py)."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / 'XCX-Setup'
+        for d in ('installer', 'tools'):
+            shutil.copytree(ROOT / d, self.root / d, ignore=shutil.ignore_patterns('__pycache__', 'data', 'wasm_mod'))
+        (self.root / 'VERSION').write_text('9.9.9\n', encoding='utf-8')
+        self.count = whole.write(self.root)
+
+    def run_setup(self, *args):
+        r = subprocess.run([sys.executable, '-B', '-m', 'installer', '--dest', str(self.root.parent / 'game'), *args],
+                           cwd=self.root, capture_output=True, text=True, encoding='utf-8', timeout=120)
+        return r.returncode, r.stdout, r.stderr
+
+    def check(self):
+        """The error of the Check step on the folder, its tools (python, llvm) taken as there."""
+        ctx = SimpleNamespace(layout=SimpleNamespace(root=self.root, missing=lambda: []), reporter=None, dest=self.root / 'VERSION')
+        with mock.patch.object(steps.Check, 'game_closed'), self.assertRaises(runner.InstallError) as e:
+            steps.Check().run(ctx)
+        return e.exception.id, e.exception.params
+
+    def test_a_whole_folder_has_no_problem(self):
+        self.assertGreater(self.count, 50)
+        self.assertEqual(whole.problems(self.root), [])
+        (self.root / 'tools' / 'from_an_older_release.py').write_text('x')   # and __pycache__ comes and goes
+        (self.root / 'tools' / '__pycache__').mkdir()
+        self.assertEqual(whole.problems(self.root), [])
+        self.assertEqual(self.check()[0], 'check.dest_not_folder')   # what Check asks next
+
+    def test_a_folder_without_a_list_is_not_judged(self):
+        (self.root / whole.LIST).unlink()
+        (self.root / 'tools' / 'gen_enum.py').unlink(missing_ok=True)
+        self.assertEqual(whole.problems(self.root), [])
+
+    def test_missing_tools_end_in_the_message_not_a_traceback(self):
+        shutil.rmtree(self.root / 'tools')
+        code, out, err = self.run_setup()
+        self.assertEqual((code, err), (1, ''))
+        event = json.loads(out)
+        self.assertEqual((event['type'], event['id']), ('error', 'check.release_incomplete'))
+        self.assertIn('tools/', event['params']['paths'])
+        code, out, err = self.run_setup('--progress-lines')
+        self.assertEqual((code, err), (1, ''))
+        self.assertRegex(out, r'^error: .*tools/.*new, empty folder')
+
+    def test_a_module_that_was_cut_short(self):
+        p = self.root / 'installer' / 'steps.py'
+        for size in (0, 9000):
+            p.write_bytes((ROOT / 'installer' / 'steps.py').read_bytes()[:size])
+            code, out, err = self.run_setup()
+            self.assertEqual((code, err), (1, ''))
+            self.assertEqual(json.loads(out)['params']['paths'], 'installer/steps.py')
+
+    def test_another_error_keeps_its_traceback(self):
+        shutil.rmtree(self.root / 'tools')
+        whole.write(self.root)   # the list agrees: not the unpack's fault
+        code, _, err = self.run_setup()
+        self.assertEqual(code, 1)
+        self.assertIn('ModuleNotFoundError', err)
+
+    def test_check_stops_at_an_older_file_among_the_new_ones(self):
+        p = self.root / 'tools' / 'game_check.py'
+        p.write_bytes(p.read_bytes() + b'# older')
+        self.assertEqual(self.check(), ('check.release_incomplete', {'paths': 'tools/game_check.py'}))
+        (self.root / 'VERSION').unlink()
+        self.assertEqual(whole.problems(self.root), ['VERSION', 'tools/game_check.py'])
+
+    def test_a_list_that_was_cut_short(self):
+        p = self.root / whole.LIST
+        p.write_bytes(p.read_bytes()[:-20])
+        self.assertTrue(whole.problems(self.root))
+
+    def test_the_message_names_a_few_files(self):
+        self.assertEqual(whole.named(['a', 'b', 'c']), 'a, b, c')
+        self.assertEqual(whole.named(['a', 'b', 'c', 'd', 'e']), 'a, b, c (+2)')
+
+    def test_the_window_shows_it(self):
+        from installer import guilogic
+        shutil.rmtree(self.root / 'tools')
+        model = guilogic.Model()
+        model.apply(json.loads(self.run_setup()[1]))
+        model.finish(1)
+        self.assertEqual(model.error[0], 'check.release_incomplete')
 
 
 class CliTest(unittest.TestCase):

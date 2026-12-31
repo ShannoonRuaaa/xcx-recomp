@@ -576,7 +576,7 @@ The unpacked release; `tools/make_release.py` assembles it and `--zip` packs it:
 
 ```
 XCX-Setup.exe        starts python/pythonw.exe -m installer.gui (installer/launcher/launcher.c, no console)
-installer/            the installer: steps, CLI, window, text catalog
+installer/            the installer: steps, CLI, window, text catalog; release-files.txt lists the package's files
 python/               Python 3.14.9 embeddable + numpy, lz4 (+ tkinter for the window)
 recomp/, tools/       the lifter and the build, check and shader scripts the steps run (copied from the repo)
 llvm/                 llvm-mingw, x86_64-only subset (Apache-2.0 with LLVM exception; mingw-w64 parts permissive)
@@ -591,6 +591,9 @@ xcx.ini.example, VERSION  the default ini; the release string (the repository's 
 release-notes.json   the "What's new" data, only in a package built from the version's own tag: v<VERSION>, or a candidate's test-<VERSION> ("Making a release")
 ```
 
+- `installer/release-files.txt` holds the size of every file the steps use (`installer/whole.py`). Check stops when one is
+  missing or has another size: an unpack that ended early or went over an older release's folder. To try a changed file
+  in an unpacked release, delete the list.
 - SDL3 comes from the upstream release, not MSYS2: MSYS2's DLL imports the LGPL libiconv.
 - Every bundled third-party piece gets a row in `THIRD_PARTY_NOTICES.md`.
 - The release contains nothing game-derived but the execution profile `tools/data/pgo/pgo-upd.profdata.xz` (run counts
