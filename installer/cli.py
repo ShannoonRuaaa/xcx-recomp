@@ -99,7 +99,8 @@ def main(argv=None):
     ap.add_argument('--dlss-file', type=Path, help="an nvngx_dlss.dll to copy next to the game instead of downloading "
                                                     "NVIDIA's (a launcher passes the one it fetched)")
     ap.add_argument('--progress-lines', action='store_true',
-                    help='print "progress <0 to 1> <text>" lines instead of JSON events')
+                    help='print "progress <0 to 1> <text>" lines instead of JSON events, and "wrong-input base '
+                         '<reason>" when the game given is the wrong one')
     ap.add_argument('--play', action='store_true', help='start the game when the folder holds a finished build of '
                                                       'this release (after running the steps when it does not); '
                                                       'other arguments go to the game')

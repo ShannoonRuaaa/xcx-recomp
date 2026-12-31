@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / 'tools')]
 from installer import cli, extracted, game_files, nup, steps  # noqa: E402
 from installer.guilogic import Form  # noqa: E402
+from installer.layout import Layout  # noqa: E402
 from installer.runner import InstallError  # noqa: E402
 from installer.steps import aoc_index  # noqa: E402
 from romfs_files import path_key  # noqa: E402
@@ -162,8 +163,13 @@ class NupTest(unittest.TestCase):
 
     def test_another_game_is_refused(self):
         path = self.write(pack([(0x0100000000010000, nup.BASE, 0, {'exefs': {'main': b'm'}})]))
-        with self.assertRaisesRegex(nup.NupError, 'no program'):
+        with self.assertRaisesRegex(nup.OtherGame, 'no program') as caught:
             nup.game(path, APP)
+        self.assertFalse(caught.exception.parts)
+        for content in ((APP + 0x1001, nup.ADDON, 0, {'romfs': DLC_ROMFS}), (APP, nup.BASE, 0, {'romfs': BASE_ROMFS})):
+            with self.assertRaisesRegex(nup.OtherGame, 'no program') as caught:   # this game's, but nothing to run
+                nup.game(self.write(pack([content])), APP)
+            self.assertTrue(caught.exception.parts)
 
     def test_damage_is_found(self):
         data = bytearray(full_game())
@@ -445,6 +451,43 @@ class NupTest(unittest.TestCase):
         game_files.resolve(options, self.dir / 'temp')
         self.assertIsNone(options.extracted)
         self.assertEqual(options.game_error.id, 'check.input_damaged')
+
+    def launcher_lines(self, game, *more):
+        """Setup's exit code and what RecompLauncher reads of it, from the arguments recomplauncher.json gives. Only the
+        steps that read the game, without the look at the computer (compiler, graphics card, disk)."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(steps.Check, 'host'), \
+                mock.patch.object(cli, 'all_steps', lambda: [steps.Check(), steps.Extract()]), \
+                mock.patch.object(steps.Check, 'space'), mock.patch.object(Layout, 'missing', return_value=[]):
+            code = cli.main([f'--base={game}', '--lang', 'en-US', '--dest', str(self.dir / 'out'), *more])
+        return code, [line for line in out.getvalue().splitlines() if not line.startswith('progress ')]
+
+    def test_a_wrong_game_is_not_called_damaged(self):
+        main = {'exefs': {'main': b'm', 'main.npdm': b'npdm'}, 'romfs': BASE_ROMFS}
+        folder = self.dir / 'folder'
+        for name in ('exefs/main', 'romfs/a.bin'):
+            (folder / name).parent.mkdir(parents=True)
+            (folder / name).write_bytes(b'another game')
+        cases = {'check.nup_other_game': self.write(pack([(0x0100000000010000, nup.BASE, 0, main)]), 'other.nup'),
+                 'check.nup_no_program': self.write(pack([(APP + 0x1001, nup.ADDON, 0, {'romfs': DLC_ROMFS})]), 'dlc.nup'),
+                 'check.nup_wrong_version': self.write(full_game(), 'version.nup'),   # this game's, with another main
+                 'check.exefs_wrong_version': folder,
+                 'check.game_not_supported': self.write(b'x' * 100, 'game.xci'),
+                 'check.input_damaged': self.write(full_game()[:-1], 'short.nup')}
+        texts = json.loads((ROOT / 'installer' / 'text' / 'en.json').read_text(encoding='utf-8'))
+        for id, game in cases.items():
+            with self.subTest(id):
+                code, lines = self.launcher_lines(game, '--progress-lines')
+                self.assertEqual((code, len(lines)), (1, 2), lines)   # RecompLauncher reads the second only when it fails
+                start = texts[id].split('{')[0]
+                self.assertTrue(lines[0].startswith('error: ' + start), lines)
+                self.assertEqual(lines[1], 'wrong-input base ' + lines[0].removeprefix('error: '))
+                self.assertIn(str(game), lines[1])
+                self.assertEqual('damaged' in lines[0], id == 'check.input_damaged')
+                # the window and scripts read JSON events, and nothing else
+                code, lines = self.launcher_lines(game)
+                events = [json.loads(line) for line in lines]
+                self.assertEqual((code, [e['id'] for e in events if e['type'] == 'error']), (1, [id]))
 
     def test_a_full_disk_stops_only_a_run_that_needs_the_game(self):
         path = self.write(full_game())

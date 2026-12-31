@@ -23,6 +23,10 @@ def from_nup(path, temp):
         if exefs.exists():
             shutil.rmtree(exefs)
         nup.write_tree(found['exefs'], exefs)
+    except nup.OtherGame as e:   # nothing is wrong with the file: copying it again would not help
+        if e.parts:
+            raise InstallError('check.nup_no_program', path=str(path)) from None
+        raise InstallError('check.nup_other_game', path=str(path)) from None
     except nup.NupError as e:
         raise InstallError('check.input_damaged', input='game', path=str(path), detail=str(e)) from None
     files = sorted(found['romfs'].items(), key=lambda e: e[0].encode())
