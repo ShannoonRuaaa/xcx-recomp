@@ -1302,9 +1302,8 @@ class WholeTest(unittest.TestCase):
         with mock.patch.object(whole.os, 'stat', side_effect=PermissionError(13, 'locked')):
             self.assertEqual(whole.problems(self.root), [])
 
-    @unittest.skipUnless(os.name == 'nt', 'a limit of Windows')
     def test_a_folder_past_260_characters(self):
-        long = '\\\\?\\' + str(self.root)
+        long = ('\\\\?\\' if os.name == 'nt' else '') + str(self.root)   # Windows makes such a folder only this way
         rel = 'llvm/' + '/'.join(['d' * 60] * 5) + '/f.txt'
         path = os.path.join(long, *rel.split('/'))
         os.makedirs(os.path.dirname(path))
