@@ -462,8 +462,8 @@ class ModsPage:
                 parts = parts_dialog(self, e)
                 if not parts:
                     return
-        size = sum(int(p['size'] or 0) for p in mods.parts_of(entry) if parts is None or p['id'] in parts)
-        if e['kind'] == 'romfs' and not e.get('files') and not self.ask(
+        size = mods.game_zip(entry) and mods.game_zip(entry)['size'] + sum(f['size'] for f in entry['files']) or sum(int(p['size'] or 0) for p in mods.parts_of(entry) if parts is None or p['id'] in parts)
+        if (mods.game_zip(entry) or e['kind'] == 'romfs' and not e.get('files')) and not self.ask(
                 'mods.download', name=e['name'], url=e['homepage'], size=size_text(self.cat, size)):
             return
         self.run_install(self.cat('mods.installing', name=e['name']),
@@ -572,8 +572,11 @@ class ModsPage:
             elif after:
                 after()
             return True
-        self.run(self.cat('mods.checking', name=Path(path).name), lambda: mods.preview(self.dest, path, top), then,
-                 failed)
+
+        def work():
+            mods.refuse_listed(self.entries, path)
+            return mods.preview(self.dest, path, top)
+        self.run(self.cat('mods.checking', name=Path(path).name), work, then, failed)
 
     def confirm_layout(self, plan):
         lines = '\n'.join(mod_layout.describe(plan, self.cat))

@@ -83,7 +83,8 @@ const char *cfg_value(const char *) { return "en"; }
 unsigned cfg_version(void) { return 1; }
 const char *ov_language(void) { return "en-US"; }
 const char *plat_ui_language(void) { return "en"; }
-int plat_font_path(const char *, char *, size_t) { return 0; }
+uint8_t *plat_file_read(const char *, uint64_t *) { return nullptr; }
+int plat_font_path(const char *, char *, size_t, int, int *) { return 0; }
 int64_t plat_file_size(const char *) { return -1; }
 }
 namespace kit {

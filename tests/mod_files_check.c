@@ -13,12 +13,15 @@
 #include "../runtime/mod_zip.h"
 #define main scan_main
 #define mod_zip_unpack_romfs scan_unpack_romfs   // its stand-in: the zip reader itself is here too
+#define mod_zip_unpack_game_files scan_unpack_game_files
 #define mod_zip_stop scan_zip_stop
 extern _Thread_local const volatile int *scan_zip_stop;
 const char *scan_unpack_romfs(const uint8_t *zip, size_t n, const char *dir);
+const char *scan_unpack_game_files(const uint8_t *zip, size_t n, const char *dir);
 #include "mod_library_scan.c"
 #undef main
 #undef mod_zip_unpack_romfs
+#undef mod_zip_unpack_game_files
 #undef mod_zip_stop
 #include "../runtime/mod_files.h"
 #include "../runtime/mod_name.h"
@@ -99,6 +102,7 @@ static void step(char **arg, int n) {
             plat_file_write(arg[1], b, size + (getenv("XCX_TEST_SPOIL")[0] == 's' ? 0 : -1));
             free(b);
         }
+        for (int i = 0; getenv("XCX_TEST_FORGET") && i < n - 1; i++) files[i].game_files = 0;   // as runtime/ui/catalog_file.cpp makes one from the list
         const int serial = mod_files_install(files, n - 1);
         printf("started %d\n", serial != 0);
         if (getenv("XCX_TEST_STOP") && (watching = 1)) plat_thread_spawn(watch, (void *)(intptr_t)serial, "watch", 0);

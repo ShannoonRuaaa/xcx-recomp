@@ -1,6 +1,8 @@
 // Text the host shows the player (runtime/ui_text.c): one catalog, keyed by stable ids. The software keyboard reads it
 // in the game's language (ui_text); the menu and the performance overlay read it in the menu language (menu_text).
 #pragma once
+#include <stddef.h>
+#include <stdint.h>
 
 typedef enum {
     // Software keyboard
@@ -1148,6 +1150,7 @@ typedef enum {
     UI_CAT_FILE_WHY_NO_FILES,
     UI_CAT_FILE_WHY_NO_GAME,
     UI_CAT_FILE_WHY_SCRIPT,
+    UI_CAT_FILE_WHY_LISTED,
     UI_CAT_FILE_FROM_FILE,   // the button in the catalog's footer line, and its box
     UI_CAT_FILE_LIST_HINT,   // under the list
     UI_CAT_FILE_LOOKING,   // before the first look is done
@@ -1219,6 +1222,16 @@ const char *ui_text_in(const char *lang, UiTextId id);
 int ui_text_defined(const char *lang, UiTextId id);
 // The catalog language for a Switch language code ("en-GB" -> "en", "zh-CN" -> "zh-Hans", ...).
 const char *ui_text_lang(const char *switch_code);
+
+// Resolve the same system font for language detection, the menu and the spoils panel.
+// The caller owns the bytes. NULL means there is no usable face.
+#ifdef __cplusplus
+extern "C" {
+#endif
+uint8_t *menu_font_read(const char *lang, char *path, size_t cap, uint64_t *size, int *face);
+#ifdef __cplusplus
+}
+#endif
 
 // Menu text follows XCX_MENU_LANG live, or the system UI locale when unset.
 const char *menu_text(UiTextId id);

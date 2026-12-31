@@ -490,8 +490,8 @@ void plat_identity(PlatIdentity *out);
 // when it has none.
 uint32_t plat_char_lower(uint32_t cp);
 // A system font file with the glyphs of a catalog language ("ja", "ko", "zh-Hans", "zh-Hant"): the menu shows each
-// language's name in its own script. Copies the UTF-8 path into out; 0 when the system has none.
-int plat_font_path(const char *lang, char *out, size_t cap);
+// language's name in its own script. Copies the UTF-8 path into out and the fallback face index into face. Returns 0 when absent.
+int plat_font_path(const char *lang, char *out, size_t cap, int use_fontconfig, int *face);
 // The operating system and its build ("Windows 10.0.28000") into out; 0 when unknown.
 int plat_os_version(char *out, size_t cap);
 // The file the process's stderr (the log) goes to, as a UTF-8 path; 0 when stderr is not a file (a console, a pipe).

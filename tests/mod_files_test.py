@@ -19,6 +19,7 @@ import time
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / 'tests'), str(ROOT / 'tools')]
@@ -166,6 +167,25 @@ class ModFilesTest(unittest.TestCase):
             self.assertEqual(self.here(), ['bell'])
             self.assertEqual((self.ini('bell')['name'], self.ini('bell')['version'], self.ini('bell')['source']), ('Zinc Bell', version, 'library'))
             self.assertEqual(tree(self.root / 'bell'), {'romfs/bdat/common/T1.json': b'{"bell": %d}' % (1 if data is old else 2222)})
+
+    def test_the_game_files_of_a_mod_in_the_library(self):
+        """The zip of a mod whose script is in the library is no mod by itself: the player is sent to the list."""
+        data = make_zip({'romfs/bdat/common/T1.json': b'{}'})
+        pin = {'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data)}
+        self.entries = [{'id': 'mix', 'kind': 'lua', 'name': 'Mixed', 'version': '1', 'homepage': PAGE, 'path': 'mods/mix', 'install': 3, 'zip': dict(pin, url='https://example.com/a.zip'),
+                         'files': [dict(pin, name=n) for n in ('mod.json', 'main.lua')]}]
+        path = self.file('mixed.zip', data)
+        out = self.run_steps(('look', path), ('install', path))
+        self.assertIn('is mix|Mixed|||1', out)
+        self.assertEqual([line.split('|')[0] for line in out if line.startswith('why ')], ['why 0 0 5'] * 2, out)
+        self.assertTrue(any(line.startswith('set failed 11 ') for line in out), out)
+        self.assertEqual(self.here(), [])
+        for kind in ('lua', 'romfs'):   # and so it is when whoever installs it didn't keep that it is only the game files
+            self.entries[0].update(kind=kind, files=[dict(pin, name=n) for n in ('mod.json', 'main.lua')[:1 + (kind == 'lua')]])
+            with mock.patch.dict(os.environ, XCX_TEST_FORGET='1', XCX_TEST_UNREAD='1'):
+                out = self.run_steps(('install', path))
+            self.assertTrue(any(re.match(r'why 0 0 5\|.*Mixed', line) for line in out), out)
+            self.assertEqual(self.here(), [])
 
     def test_an_update_asks_nobody_and_one_changed_by_hand_does(self):
         path = self.file('p.zip', PARTS['probe'])

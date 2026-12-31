@@ -426,15 +426,15 @@ static int game_path(const Parts *s, char *out, size_t cap) {
 // The game's paths and mod folders are named in ASCII.
 //
 // The path in the mod's own folder of a file whose first root_n parts are the zip's mod folder, into out, when the
-// game reads it there (MOD_ROOT; installer/mod_layout.py, mod_root_path), in the game's spelling: "Cheats/a.txt" ->
+// game reads it there (list: MOD_ROOT; installer/mod_layout.py, mod_root_path), in the game's spelling: "Cheats/a.txt" ->
 // "cheats/a.txt". 0 when it is not one.
-static int root_path(const Parts *s, int root_n, char *out, size_t cap) {
+static int root_path(const Parts *s, int root_n, const char *const *list, size_t nlist, char *out, size_t cap) {
     if (s->n <= root_n) return 0;
-    for (size_t i = 0; i < sizeof MOD_ROOT / sizeof *MOD_ROOT; i++) {
-        size_t len = strlen(MOD_ROOT[i]);
-        int dir = MOD_ROOT[i][len - 1] == '/';   // a folder, with everything below it
+    for (size_t i = 0; i < nlist; i++) {
+        size_t len = strlen(list[i]);
+        int dir = list[i][len - 1] == '/';   // a folder, with everything below it
         char name[MOD_ROOT_NAME];
-        if ((dir ? s->n < root_n + 2 : s->n != root_n + 1) || !mod_root_name(MOD_ROOT[i], s->part[root_n], name)) continue;
+        if ((dir ? s->n < root_n + 2 : s->n != root_n + 1) || !mod_root_name(list[i], s->part[root_n], name)) continue;
         snprintf(out, cap, dir ? "%s/" : "%s", name);
         return !dir || join_parts(s, root_n + 1, s->n, out + len, cap - len);
     }
@@ -653,11 +653,23 @@ static void scripts_free(Scripts *k) {
     }
 }
 
-const char *mod_zip_unpack_romfs(const uint8_t *zip, size_t size, const char *folder) {
+static int ascii(const char *s) {
+    while (*s && !(*s & 0x80)) s++;
+    return !*s;
+}
+
+// game_only: mod_zip_unpack_game_files
+static const char *unpack(const uint8_t *zip, size_t size, const char *folder, int game_only) {
+    const char *const *list = game_only ? MOD_ZIP_BESIDE : MOD_ROOT;
+    const size_t nlist = game_only ? sizeof MOD_ZIP_BESIDE / sizeof *MOD_ZIP_BESIDE : sizeof MOD_ROOT / sizeof *MOD_ROOT;
     size_t eocd = 0, cd_off = 0;
     uint32_t entries = 0;
     const char *err = zip_open(zip, size, &eocd, &entries, &cd_off);
     if (err) return err;
+    // Of a zip in the library's list only a plain one, so that every reader sees the same files in it and a review does too: the
+    // directory ends at the end record, which ends the zip, and has as many entries as that says; names beyond ASCII are marked as UTF-8
+    // (installer/mods.py, plain_zip, is the same)
+    if (game_only && (cd_off + rd32(zip + eocd + 12) != eocd || eocd + 22 + rd16(zip + eocd + 20) != size)) return "the zip is damaged";
     // pass 0: find the mod's folder, the parent of the romfs folder (installer/mod_layout.py, from_romfs: one folder
     // in any case; with several, two versions in one zip, there is none); pass 1: check every entry and collect the
     // game paths and the mod-folder paths; pass 2: write
@@ -675,7 +687,7 @@ const char *mod_zip_unpack_romfs(const uint8_t *zip, size_t size, const char *fo
     if (!s || !e) { free(paths); free(roots); free(s); free(e); return MOD_ZIP_NO_MEMORY; }
     for (int pass = 0; pass < 3 && !err; pass++) {
         size_t p = cd_off;
-        if (pass == 1 && root_n < 0 && manifests == 1) {
+        if (pass == 1 && root_n < 0 && manifests == 1 && !game_only) {
             only_data = 1, root_n = data_n;
             memcpy(root, data, sizeof root);
         }
@@ -683,9 +695,10 @@ const char *mod_zip_unpack_romfs(const uint8_t *zip, size_t size, const char *fo
         for (uint32_t i = 0; i < entries && !err; i++) {
             int kind = 0;
             if ((err = zip_entry(zip, eocd, &p, e, s, &kind))) break;
+            if (game_only && !pass && !(e->flags & 0x800) && !ascii(e->name)) { err = MOD_ZIP_UNSAFE; break; }
             if (!kind) continue;
             if (pass == 0) {
-                if (!scripts_see(&scripts, zip, eocd, e, s)) { err = MOD_ZIP_NO_MEMORY; break; }
+                if (!game_only && !scripts_see(&scripts, zip, eocd, e, s)) { err = MOD_ZIP_NO_MEMORY; break; }
                 if (s->romfs < 0) {
                     if (!strcasecmp(s->part[s->n - 1], "mod.json") && !manifests++) {
                         data_n = s->n - 1;
@@ -716,7 +729,7 @@ const char *mod_zip_unpack_romfs(const uint8_t *zip, size_t size, const char *fo
             char gp[1024], at[1024];
             int in_root = 0;
             if (root_n >= 0 && s->n > root_n && join_parts(s, 0, root_n, at, sizeof at) && !strcasecmp(at, root))
-                in_root = root_path(s, root_n, gp, sizeof gp);
+                in_root = root_path(s, root_n, list, nlist, gp, sizeof gp);
             if (!in_root) {
                 int g = game_path(s, gp, sizeof gp);
                 if (g < 0) { err = MOD_ZIP_LONG; break; }
@@ -735,6 +748,7 @@ const char *mod_zip_unpack_romfs(const uint8_t *zip, size_t size, const char *fo
             snprintf(host, sizeof host, in_root ? "%s/%s" : "%s/romfs/%s", folder, gp);
             err = zip_extract(zip, eocd, e, host, MOD_ZIP_NOT_WRITTEN);
         }
+        if (!err && !pass && game_only && p != eocd) err = "the zip is damaged";
         if (!err && pass == 1) {
             // as installer/mod_layout.py, finish: the mod's own files are a mod alone only with its mod.json
             if (scripts_run(&scripts)) err = MOD_ZIP_SCRIPT;
@@ -752,6 +766,9 @@ const char *mod_zip_unpack_romfs(const uint8_t *zip, size_t size, const char *fo
     scripts_free(&scripts);
     return err;
 }
+
+const char *mod_zip_unpack_romfs(const uint8_t *zip, size_t size, const char *folder) { return unpack(zip, size, folder, 0); }
+const char *mod_zip_unpack_game_files(const uint8_t *zip, size_t size, const char *folder) { return unpack(zip, size, folder, 1); }
 
 // ---- a whole zip into a folder (the in-game update's Setup package, runtime/update_get.c)
 

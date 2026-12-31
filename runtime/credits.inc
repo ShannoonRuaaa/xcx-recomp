@@ -64,6 +64,7 @@ CREDIT_CONTRIBUTOR("tuwary", "An alpha-to-coverage fix for older AMD GPUs")
 CREDIT_CONTRIBUTOR("Quirkynoodle", "The fix for burnt-out daylight: found why the game's exposure was stuck at its "
                    "brightest, and wrote the change that corrects it")
 CREDIT_CONTRIBUTOR("h-a-forster", "A large CPU saving on Linux: each thread asks for its id once, not on every lock")
+CREDIT_CONTRIBUTOR("Eaise", "The cheat to ignore level requirements for ground gear")
 
 CREDIT_PROJECT("TotK Recomp", "Valiantsin Dzerakh")
 CREDIT_PROJECT("Ryujinx", "the Ryujinx team")

@@ -1614,8 +1614,140 @@ const char *plat_user_locale(void) {
     return tag;
 }
 
-// Noto CJK as the common distributions and SteamOS install it; one collection covers every CJK language.
-int plat_font_path(const char *lang, char *out, size_t cap) {
+// A CJK font for the menu: the file that draws this language on this system.
+//
+// The languages the catalog has (ja, ko, zh-Hans, zh-Hant) are not covered by the font built into the menu, so their
+// glyphs are merged in from a system file. Distributions disagree on where Noto CJK lives, and a sandboxed build
+// (Flatpak, Snap, an AppImage on a host whose fonts are mounted at /run/host/fonts) may have no Noto CJK where the
+// fixed paths expect it while the host still has CJK fonts that would do. So ask fontconfig first: it is the database
+// every other Linux toolkit reads, it knows /app/share/fonts, the XDG data dirs, /run/host/fonts and the per-user
+// dirs, and adding a font there is enough -- the menu does not need to learn about it. The fixed distribution paths
+// stay as the fallback for a system without fontconfig, and XCX_MENU_FONT overrides both.
+//
+// fontconfig is loaded with dlopen rather than linked, so a host without libfontconfig (a bare container) still
+// builds and runs and just takes the fallback. The runtime already links -ldl for the NVIDIA libraries.
+
+static int cjk_lang(const char *lang) {
+    return !strcmp(lang, "ja") || !strcmp(lang, "ko") || !strcmp(lang, "zh-Hans") || !strcmp(lang, "zh-Hant");
+}
+
+// The fontconfig language tag of a catalog language. The catalog says zh-Hans/zh-Hant, but fontconfig and OpenType
+// name the faces zh-cn/zh-tw (Noto Sans CJK SC is lang=zh-cn), and a pattern naming only zh-hans does not reach it.
+static const char *cjk_lang_tag(const char *lang) {
+    if (!strcmp(lang, "ja")) return "ja";
+    if (!strcmp(lang, "ko")) return "ko";
+    if (!strcmp(lang, "zh-Hans")) return "zh-cn";
+    return "zh-tw";
+}
+
+// The handful of fontconfig calls used here (2.0 ABI, unchanged since). Loaded once, kept for the process: the menu
+// rebuilds its atlas when the window height changes and must not dlopen on every rebuild.
+typedef struct _FcPattern FcPattern;
+typedef struct _FcCharSet FcCharSet;
+typedef struct _FcConfig FcConfig;
+
+typedef struct {
+    int state;   // 0 untried, 1 usable, -1 no fontconfig on this system
+    FcPattern *(*NameParse)(const unsigned char *);
+    void (*PatternDestroy)(FcPattern *);
+    int (*PatternAddCharSet)(FcPattern *, const char *, const FcCharSet *);
+    int (*PatternGetString)(const FcPattern *, const char *, int, unsigned char **);
+    int (*PatternGetInteger)(const FcPattern *, const char *, int, int *);
+    FcCharSet *(*CharSetCreate)(void);
+    int (*CharSetAddChar)(FcCharSet *, unsigned int);
+    void (*CharSetDestroy)(FcCharSet *);
+    FcPattern *(*FontMatch)(FcConfig *, FcPattern *, int *);   // 3 args: (config, pattern, FcResult *)
+    int (*PatternGetCharSet)(const FcPattern *, const char *, int, FcCharSet **);
+    int (*CharSetHasChar)(const FcCharSet *, unsigned int);
+    FcConfig *(*InitLoadConfigAndFonts)(void);
+    void (*ConfigDestroy)(FcConfig *);
+} Fc;
+
+static Fc fc;
+
+static void fc_load(void) {
+    void *lib = plat_lib_open("libfontconfig.so.1");
+    if (!lib) lib = plat_lib_open("libfontconfig.so");
+    if (!lib) { fc.state = -1; return; }
+    fc.NameParse = (FcPattern *(*)(const unsigned char *))plat_lib_sym(lib, "FcNameParse");
+    fc.PatternDestroy = (void (*)(FcPattern *))plat_lib_sym(lib, "FcPatternDestroy");
+    fc.PatternAddCharSet = (int (*)(FcPattern *, const char *, const FcCharSet *))plat_lib_sym(lib, "FcPatternAddCharSet");
+    fc.PatternGetString = (int (*)(const FcPattern *, const char *, int, unsigned char **))plat_lib_sym(lib, "FcPatternGetString");
+    fc.PatternGetInteger = (int (*)(const FcPattern *, const char *, int, int *))plat_lib_sym(lib, "FcPatternGetInteger");
+    fc.CharSetCreate = (FcCharSet *(*)(void))plat_lib_sym(lib, "FcCharSetCreate");
+    fc.CharSetAddChar = (int (*)(FcCharSet *, unsigned int))plat_lib_sym(lib, "FcCharSetAddChar");
+    fc.CharSetDestroy = (void (*)(FcCharSet *))plat_lib_sym(lib, "FcCharSetDestroy");
+    fc.FontMatch = (FcPattern *(*)(FcConfig *, FcPattern *, int *))plat_lib_sym(lib, "FcFontMatch");
+    fc.PatternGetCharSet = (int (*)(const FcPattern *, const char *, int, FcCharSet **))plat_lib_sym(lib, "FcPatternGetCharSet");
+    fc.CharSetHasChar = (int (*)(const FcCharSet *, unsigned int))plat_lib_sym(lib, "FcCharSetHasChar");
+    fc.InitLoadConfigAndFonts = (FcConfig *(*)(void))plat_lib_sym(lib, "FcInitLoadConfigAndFonts");
+    fc.ConfigDestroy = (void (*)(FcConfig *))plat_lib_sym(lib, "FcConfigDestroy");
+    if (!fc.NameParse || !fc.PatternDestroy || !fc.PatternAddCharSet || !fc.PatternGetString || !fc.CharSetCreate ||
+        !fc.CharSetAddChar || !fc.CharSetDestroy || !fc.FontMatch || !fc.InitLoadConfigAndFonts || !fc.ConfigDestroy ||
+        !fc.PatternGetCharSet || !fc.CharSetHasChar || !fc.PatternGetInteger) {
+        fc.state = -1;
+        return;
+    }
+    fc.state = 1;
+}
+
+// The file fontconfig picks for this language, or 0. Asks for the generic CJK-capable family with the language set and
+// one representative character of that language in the charset, so a Latin-only or Japanese face cannot win by default.
+static int fc_match(FcConfig *config, const char *lang, unsigned int cp, char *out, size_t cap, int *face) {
+    char query[64];
+    // Without a weight a bold face can tie with regular and win by filename.
+    snprintf(query, sizeof query, "sans-serif:weight=regular:scalable=true:lang=%s", cjk_lang_tag(lang));
+    FcPattern *pat = fc.NameParse((const unsigned char *)query);
+    if (!pat) return 0;
+    FcCharSet *cs = fc.CharSetCreate();
+    int ok = 0;
+    if (cs) {
+        fc.CharSetAddChar(cs, cp);
+        if (fc.PatternAddCharSet(pat, "charset", cs)) {
+            int result = 0;   // FcResult; FcFontMatch asserts when this pointer is NULL
+            FcPattern *m = fc.FontMatch(config, pat, &result);
+            unsigned char *file = NULL;
+            if (m) {
+                // fontconfig returns the closest pattern even when nothing covers the character, so check the charset
+                // before trusting it: without this a Latin-only system hands back DejaVu Sans and the menu merges no
+                // glyphs while believing it did.
+                FcCharSet *got = NULL;
+                if (result == 0 /* FcResultMatch */ &&
+                    fc.PatternGetCharSet(m, "charset", 0, &got) == 0 && got && fc.CharSetHasChar(got, cp) &&
+                    fc.PatternGetString(m, "file", 0, &file) == 0 && file) {
+                    int index;
+                    // FC_INDEX stores the variable font instance above the face number.
+                    if (fc.PatternGetInteger(m, "index", 0, &index) == 0) *face = index & 0xffff;
+                    ok = snprintf(out, cap, "%s", (const char *)file) < (int)cap;
+                }
+                fc.PatternDestroy(m);
+            }
+        }
+        fc.CharSetDestroy(cs);
+    }
+    fc.PatternDestroy(pat);
+    return ok;
+}
+
+static struct { const char *lang; unsigned int cp; char path[PATH_MAX]; int face; } fonts[] = {
+    {"ja", 0x65E5, "", 0}, {"ko", 0xD55C, "", 0}, {"zh-Hans", 0x8BBE, "", 0}, {"zh-Hant", 0x8A2D, "", 0},
+};
+
+// Cache only paths and face indices. A private configuration can be released without touching the one other libraries use.
+static void fc_paths(void) {
+    fc_load();
+    if (fc.state != 1) return;
+    FcConfig *config = fc.InitLoadConfigAndFonts();
+    if (!config) return;
+    for (size_t i = 0; i < sizeof fonts / sizeof *fonts; i++)
+        if (!fc_match(config, fonts[i].lang, fonts[i].cp, fonts[i].path, sizeof fonts[i].path, &fonts[i].face))
+            fonts[i].path[0] = 0;
+    fc.ConfigDestroy(config);
+}
+
+// See platform.h. XCX_MENU_FONT names a file to use for every CJK language; then fontconfig; then the fixed paths,
+// which are the normal layout on SteamOS and the distributions that predate fontconfig's own lookup.
+int plat_font_path(const char *lang, char *out, size_t cap, int use_fontconfig, int *face) {
     static const char *files[] = {
         "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
@@ -1623,7 +1755,20 @@ int plat_font_path(const char *lang, char *out, size_t cap) {
         "/usr/share/fonts/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
     };
-    if (strcmp(lang, "ja") && strcmp(lang, "ko") && strcmp(lang, "zh-Hans") && strcmp(lang, "zh-Hant")) return 0;
+    *face = 0;
+    if (!cjk_lang(lang)) return 0;
+    char override[PATH_MAX];
+    if (plat_getenv("XCX_MENU_FONT", override, sizeof override) && plat_file_exists(override))
+        return snprintf(out, cap, "%s", override) < (int)cap;
+    if (use_fontconfig) {
+        static pthread_once_t once = PTHREAD_ONCE_INIT;
+        pthread_once(&once, fc_paths);
+        for (size_t i = 0; i < sizeof fonts / sizeof *fonts; i++)
+            if (!strcmp(lang, fonts[i].lang) && fonts[i].path[0] && plat_file_exists(fonts[i].path)) {
+                *face = fonts[i].face;
+                return snprintf(out, cap, "%s", fonts[i].path) < (int)cap;
+            }
+    }
     for (size_t i = 0; i < sizeof files / sizeof *files; i++)
         if (plat_file_exists(files[i])) return snprintf(out, cap, "%s", files[i]) < (int)cap;
     return 0;

@@ -68,6 +68,9 @@ MOD_ROOT = ('mod.json',    # its names for regions, flags, rewards, rows (runtim
             'README.md', 'README.*.md', 'CHANGELOG.md', 'CHANGELOG.*.md', 'pictures/',
             # docs/mod-folders.md: a feature's texts (runtime/folder_text.c), tutorial pictures (runtime/tutorials_mod.c), artwork
             'text/', 'tutorial/', 'art/')
+# What a library entry of way 3 takes from its zip beside romfs/ (game_files_plan). Fixed, whatever MOD_ROOT gets: an entry
+# installs the same with every version. runtime/mod_zip.h, MOD_ZIP_BESIDE, is the same.
+ZIP_BESIDE = ('minimap/', 'mapscreen/', 'collectopedia/', 'variants/', 'art/')
 
 # A language code: two or three letters, then maybe '-' and a region of two letters or a script of four
 LANG = re.compile(r'([a-z]{2,3})(?:-(?:([a-z]{2})|([a-z]{4})))?', re.I | re.A)
@@ -243,11 +246,11 @@ def root_name(entry, name):
     return head + lang.lower() + (f'-{region.upper()}' if region else f'-{script.capitalize()}' if script else '') + tail
 
 
-def mod_root_path(rel):
+def mod_root_path(rel, entries=MOD_ROOT):
     """The path in a mod's folder for rel, a path below the archive's mod folder, when the game reads it there
-    (MOD_ROOT), else None: 'Mod.JSON' -> 'mod.json', 'Cheats/a.txt' -> 'cheats/a.txt'."""
+    (entries), else None: 'Mod.JSON' -> 'mod.json', 'Cheats/a.txt' -> 'cheats/a.txt'."""
     first, slash, rest = rel.partition('/')
-    for entry in MOD_ROOT:
+    for entry in entries:
         if entry.endswith('/') != bool(slash and rest):
             continue
         name = root_name(entry, first)
@@ -256,8 +259,8 @@ def mod_root_path(rel):
     return None
 
 
-def take_root(p, files):
-    """Moves the files of p's mod folder that the game reads there (MOD_ROOT) from p's game files and left-out files
+def take_root(p, files, entries=MOD_ROOT):
+    """Moves the files of p's mod folder that the game reads there (entries) from p's game files and left-out files
     to p.root_files. Returns p."""
     if p.root is None:
         return p
@@ -265,7 +268,7 @@ def take_root(p, files):
     folder = (p.root + '/').lower() if p.root else ''   # the same folder in any case, as on Windows
     for name in files:
         if name[:cut].lower() == folder:
-            rel = mod_root_path(name[cut:])
+            rel = mod_root_path(name[cut:], entries)
             if rel is not None:
                 p.root_files[name] = rel
     if p.root_files:
@@ -506,10 +509,21 @@ def plan(members, game=None, top=None, scripted=None):
                        root=top), files)
 
 
-def finish(p, files):
+def game_files_plan(members):
+    """The Plan for the zip of a mod whose own files are in the library: its romfs folder, which it must have, and
+    ZIP_BESIDE. What else the mod's folder holds is left out, a script too. runtime/mod_zip.c,
+    mod_zip_unpack_game_files, is the same."""
+    files = check_members(members)
+    p = from_romfs(files)
+    if not p:
+        raise LayoutError('mods.zip_no_romfs')
+    return finish(p, files, ZIP_BESIDE)
+
+
+def finish(p, files, entries=MOD_ROOT):
     """p with the files of the mod's own folder taken out (take_root), checked for duplicates. Raises
     'mods.zip_no_romfs' when that leaves no game files."""
-    take_root(p, files)
+    take_root(p, files, entries)
     if not p.files:
         raise LayoutError('mods.zip_no_romfs')
     return check_duplicates(p)

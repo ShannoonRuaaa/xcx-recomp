@@ -165,7 +165,7 @@ class GameTest(Folders):
     def test_a_path_that_cannot_be_read_matters_only_when_the_game_is_needed(self):
         with mock.patch.object(game_files.extracted, 'find', side_effect=PermissionError('denied')):
             ctx = self.context(self.dir / 'install', self.game('locked'))
-        self.refused('check.input_damaged', steps.Check().inputs, ctx)
+        self.refused('check.input_unreadable', steps.Check().inputs, ctx)
         full = OSError(errno.ENOSPC, 'No space left on device')   # the temp disk's fault, not the game's
         self.assertIs(game_files.unreadable(full, self.dir), full)
 
@@ -252,7 +252,9 @@ class GameTest(Folders):
                 return real(path)
 
             with self.subTest(name), mock.patch.object(steps.game_check, 'sha256', denied):
-                self.refused('check.input_damaged', steps.Check().versions, ctx)
+                self.refused('check.input_unreadable', steps.Check().versions, ctx)
+        broken = OSError(errno.EIO, 'I/O error', str(source / 'exefs' / 'main'))
+        self.assertEqual(game_files.unreadable(broken, source).id, 'check.input_damaged')
         temp = PermissionError(errno.EACCES, 'Permission denied', str(self.dir / 'temp' / 'nup'))
         self.assertIs(game_files.unreadable(temp, source), temp)
 

@@ -10,18 +10,22 @@ installer/mod_layout.py's plan of the same names. No game files.
     python tests/mod_zip_test.py -v       (needs clang: MSYS2 UCRT64, or XCX_CLANG=<path to clang>; it skips without
                                            one, unless XCX_REQUIRE_CLANG=1 makes that a failure)
 """
+import io
 import os
+import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
 import zipfile
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from installer import archive, mod_layout  # noqa: E402
+from installer import archive, mod_layout, mods  # noqa: E402
 from installer.archive import Member  # noqa: E402
 
 
@@ -59,7 +63,7 @@ class ModZip(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
 
-    def unpack(self, entries):
+    def unpack(self, entries, **env):
         """entries: names (a file holding its own name; a name ending in '/' a folder entry) or (name, data, how)
         with how 'deflate', 'stored', 'link' or 'raw' (the name kept as given, backslashes too). Returns (output of
         the unpacker, {path below the mod folder: bytes})."""
@@ -81,7 +85,7 @@ class ModZip(unittest.TestCase):
         if out.exists():
             shutil.rmtree(out)
         out.mkdir()
-        r = subprocess.run([str(self.exe), str(z), str(out)], capture_output=True, text=True, env=self.env)
+        r = subprocess.run([str(self.exe), str(z), str(out)], capture_output=True, text=True, env=dict(self.env, **env))
         self.assertEqual(r.returncode, 0, r.stderr)
         got = {p.relative_to(out).as_posix(): p.read_bytes() for p in out.rglob('*') if p.is_file()}
         return r.stdout.strip(), got
@@ -162,6 +166,104 @@ class ModZip(unittest.TestCase):
         self.assertEqual(self.unpack([game, long(b'"script": "main.lua"'), 'main.lua'])[0], 'ok')
         # so many that looking in each would take long
         self.assertEqual(self.unpack([game, *[(f'n{i}/mod.json', b'{}', 'deflate') for i in range(400)]])[0], 'ok')
+
+    def test_the_game_files_of_a_hosted_mod(self):
+        """mod_zip_unpack_game_files, for a mod whose own files are in the library: what it takes from a whole mod's zip, as Setup does."""
+        own = [('M/mod.json', b'{"script": "main.lua", "draw": "a.wasm"}', 'deflate'), 'M/main.lua', 'M/a.wasm', 'M/mod.ini', 'M/README.md', 'M/CHANGELOG.md',
+               'M/cheats/a.txt', 'M/card/a.png', 'M/pictures/a.jpg', 'M/collections/a.json', 'M/text/en.json', 'M/tutorial/1.jpg', 'M/x.dll', 'read me.txt']
+        taken = ['M/romfs/bdat/a.bdat', 'M/minimap/a.json', 'M/Mapscreen/b.json', 'M/collectopedia/c.png', 'M/variants/v/bdat/a.json', 'M/art/d.png']
+        said, got = self.unpack([*own, *taken], XCX_TEST_GAME_FILES='1')
+        self.assertEqual((said, got), ('ok', {n[2:].replace('Mapscreen', 'mapscreen'): n.encode() for n in taken}))
+        cases = [([*own, *taken], None), (['romfs/a'], None), (['v1/romfs/a', 'v2/romfs/b', 'minimap/c', 'mod.json', 'main.lua'], None),
+                 (own, 'mods.zip_no_romfs'), (['minimap/a.json', 'mod.json'], 'mods.zip_no_romfs'), (['mod.json'], 'mods.zip_no_romfs'), (['romfs/'], 'mods.zip_no_romfs'),
+                 (['romfs/a', 'romfs/A'], 'mods.zip_duplicate'), (['romfs/a', 'art/x', 'Art/X'], 'mods.zip_duplicate'),
+                 (['romfs/a', '../b'], 'mods.zip_unsafe'), (['0100000000010000/romfs/a'], 'mods.zip_other_game')]
+        for entries, why in cases:
+            with self.subTest(entries):
+                said, got = self.unpack(entries, XCX_TEST_GAME_FILES='1')
+                try:
+                    p = mod_layout.game_files_plan([Member(n.rstrip('/'), 'dir' if n.endswith('/') else 'file', 1, archive.safe_name(n.rstrip('/')))
+                                                    for n in (e if isinstance(e, str) else e[0] for e in entries)])
+                    setup = sorted(['romfs/' + g for g in p.files.values()] + list(p.root_files.values()))
+                except mod_layout.LayoutError as e:
+                    setup = e.id
+                self.assertEqual((said == 'ok', setup if why else None), (not why, why), said)
+                if not why:
+                    self.assertEqual(sorted(got), setup)
+
+    def test_game_files_only_from_a_plain_zip(self):
+        """The game and Setup take the same files from a listed zip or both refuse it: none that readers of zips see differently."""
+        def zipped(*names, comment=b''):
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, 'w') as z:
+                for n in names:
+                    z.writestr(n, n)
+                z.comment = comment
+            return out.getvalue()
+        def end(data, **change):
+            at = data.rindex(b'PK\5\6')
+            count, size, off, note = struct.unpack('<HIIH', data[at + 10:at + 22])
+            v = dict(count=count, size=size, off=off, note=note)
+            v.update(change)
+            return data[:at + 8] + struct.pack('<HHIIH', v['count'], v['count'], v['size'], v['off'], v['note']) + data[at + 22:]
+        def setup_reads(data):   # stricter than the game, which has the same files in it or fails
+            try:
+                return bool(mods.plain_zip(io.BytesIO(data), len(data)))
+            except ValueError:
+                return False
+        one, two = zipped('romfs/a'), zipped('romfs/a', 'art/b')
+        at = two.rindex(b'PK\5\6')
+        first = struct.unpack('<I', two[at + 16:at + 20])[0]
+        latin = zipped('romfs/a', 'L\xe9eme.txt')
+        unmarked = bytearray(latin.replace('L\xe9eme'.encode(), b'L\x82xeme'))
+        utf8 = bytearray(latin)
+        for z in (unmarked, utf8):
+            for sig, off in ((b'PK\3\4', 6), (b'PK\1\2', 8)):
+                for m in re.finditer(re.escape(sig), bytes(z)):
+                    z[m.start() + off + 1] = 0
+        # a second directory between the one the end record points at and the end
+        hidden = two[:at] + two[first:at][:46 + 7] + two[at:]
+        hidden = end(hidden, count=1, size=53)
+        good = {'plain': one, 'comment': zipped('romfs/a', comment=b'made by hand'), 'utf-8': latin}
+        bad = {'two directories': hidden, 'a count too low': end(two, count=1), 'a count too high': end(one, count=2), 'data before it': b'PK\3\4 and more' + one,
+               'data after it': one + b'more', 'cp437': bytes(unmarked), 'utf-8 without its mark': bytes(utf8), 'zip64': end(one, off=0xffffffff)}
+        self.assertEqual({n: why for n, why in ((n, setup_reads(zipped(*n))) for n in (('romfs/x', 'romfs/x/'), ('\xc4/romfs/a', '\xe4/art/b'), ('romfs/a', 'romfs/')))},
+                         {('romfs/x', 'romfs/x/'): False, ('\xc4/romfs/a', '\xe4/art/b'): False, ('romfs/a', 'romfs/'): True})
+        def resized(method, size):   # romfs/a of 5000 letters that says it has size, with the checksum of as many
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, 'w', method) as z:
+                z.writestr('romfs/a', b'x' * 5000)
+            data = bytearray(out.getvalue())
+            at = data.index(b'PK\1\2')
+            for crc, whole in ((14, 22), (at + 16, at + 24)):
+                struct.pack_into('<I', data, crc, zlib.crc32(b'x' * min(size, 5000)))
+                struct.pack_into('<I', data, whole, size)
+            return bytes(data)
+        far = bytearray(two)   # where the second file is, in a Zip64 field that Python follows
+        at = far.rindex(b'PK\1\2')
+        true = struct.unpack_from('<I', far, at + 42)[0]
+        struct.pack_into('<H', far, at + 30, 12)
+        struct.pack_into('<I', far, at + 42, 0xffffffff)
+        name = at + 46 + struct.unpack_from('<H', far, at + 28)[0]
+        far[name:name] = struct.pack('<HHQ', 1, 8, true)
+        bad['a Zip64 place'] = end(bytes(far), size=struct.unpack('<I', two[two.rindex(b'PK\5\6') + 12:][:4])[0] + 12)
+        beyond = bytearray(two)
+        struct.pack_into('<I', beyond, at + 42, len(two) - 3)
+        bad['a place at the end'] = bytes(beyond)
+        good['its own size'] = resized(zipfile.ZIP_DEFLATED, 5000)
+        bad.update({f'a size of {n}, {m}': resized(m, n) for n in (4999, 5001) for m in (zipfile.ZIP_DEFLATED, zipfile.ZIP_STORED)})
+        for name, data in {**good, **bad}.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / 'a.zip'
+                path.write_bytes(data)
+                r = subprocess.run([str(self.exe), str(path), str(Path(tmp) / 'game')], capture_output=True, text=True, env=dict(self.env, XCX_TEST_GAME_FILES='1'))
+                (Path(tmp) / 'setup').mkdir()
+                try:
+                    mods.unpack_game_files(path, Path(tmp) / 'setup')
+                    setup = True
+                except mods.ModError:
+                    setup = False
+                self.assertEqual((r.stdout.strip() == 'ok', setup), (name in good,) * 2, r.stdout)
 
     def test_variants_beside_romfs(self):
         """a mod's variants (docs/mod-settings.md, "Variants"): the folder variants/ and all below it, as Setup places it"""

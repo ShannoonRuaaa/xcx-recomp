@@ -134,6 +134,7 @@ Loading can take longer and some scenes may stutter. Total memory still depends 
 - [tuwary](https://github.com/tuwary): An alpha-to-coverage fix for older AMD GPUs
 - [Quirkynoodle](https://github.com/Quirkynoodle): The fix for burnt-out daylight: found why the game's exposure was stuck at its brightest, and wrote the change that corrects it
 - [h-a-forster](https://github.com/h-a-forster): A large CPU saving on Linux: each thread asks for its id once, not on every lock
+- [Eaise](https://github.com/Eaise): The cheat to ignore level requirements for ground gear
 
 Each setting in the F1 menu names who added it under its description; the Credits tab lists the people above, the authors whose mods the mod library lists, the projects below and the community cheat list's authors.
 
