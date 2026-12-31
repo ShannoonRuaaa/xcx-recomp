@@ -15,7 +15,7 @@ typedef struct {
 } ToolRun;
 
 enum { TOOL_TOO_LONG = -1, TOOL_STOPPED = -2, TOOL_NOT_STARTED = -3 };
-// Its exit code (0 to 255), or one of the above. What it printed (both streams) is in out, cut to cap and ended with a 0. No
+// Its exit code (0 to 255; 128 and the signal for one ended by it, on Windows 130 when the user's session ends), or one of the above. What it printed (both streams) is in out, cut to cap and ended with a 0. No
 // process of it is left when this returns. Should the game end first, Windows ends it too; on Linux the time limit and 5 s, counted
 // in processor time, do.
 int tool_run(const ToolRun *t, char *out, size_t cap);

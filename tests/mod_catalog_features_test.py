@@ -92,6 +92,13 @@ class ModCatalogFeaturesTest(unittest.TestCase):
         out = self.run_check('en', 'nohooks', 'rows', folders={'target-lines': self.FOLDER}, lib=theirs)
         self.assertEqual(self.rows(out)['target-lines']['health'], '0:')   # what our code needs says nothing of it
 
+    def test_core_is_ours_to_say(self):
+        """The mark that puts a mod in the Core collection (builtin_mods_core): on our own folder, not on somebody's with its id."""
+        for lib, want in ((self.LIB, 'C'), (self.LIB.replace('romfs\t1\t1\t0', 'romfs\t1\t0\t0'), '')):
+            out = self.run_check('en', 'facts', folders={'target-lines': self.FOLDER}, lib=lib, env={'CORE': 'target-lines'})
+            self.assertIn(f'facts target-lines|||{want}\n', out)
+        self.assertIn('facts target-lines|||\n', self.moved('en', 'facts'))   # one of ours that isn't core
+
     def test_a_moved_feature_whose_folder_is_gone(self):
         out = self.run_check('en', 'rows', lib='another\tromfs\t0\t0\t0\t\tM\n')
         self.assertEqual(sorted(self.rows(out)), ['another'])   # its code alone makes no row

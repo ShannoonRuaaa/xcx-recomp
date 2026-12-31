@@ -10,8 +10,8 @@
 
 enum { SET_SCENE, SET_SCENEFULL, SET_UIFIT, SET_RESBUF, SET_VIEWSIZE, SET_RTPOOL, SET_RTGUARD, SET_N };
 
-static const char *size = "1920x1080", *resbuf_cfg, *rtpool_cfg, *rtguard_cfg;
-static int fit, patch_state[SET_N], have_page, table_ok, protect_ok;
+static const char *size = "1920x1080", *resbuf_cfg, *rtpool_cfg, *rtguard_cfg, *fit_cfg = "16:9";
+static int patch_state[SET_N], have_page, table_ok, protect_ok;
 static uint8_t fake_page[0x1000];
 static uint32_t fake_handle = 0x1234u;
 static uint64_t fake_handle_ptr = 0xdeadbeef00000000ull;
@@ -22,8 +22,12 @@ static int saw_clamp_log;
 
 static void (*reg_oom_fn)(Cpu *);
 
-const char *cfg_value(const char *name) { return !strcmp(name, "XCX_OUTPUT_RES") ? size : "game"; }
-int cfg_bool(const char *name) { assert(!strcmp(name, "XCX_UI_FIT")); return fit; }
+const char *cfg_value(const char *name) {
+    if (!strcmp(name, "XCX_OUTPUT_RES")) return size;
+    if (!strcmp(name, "XCX_UI_FIT")) return fit_cfg;
+    return "game";
+}
+int cfg_bool(const char *name) { (void)name; return 0; }
 const char *cfg_get(const char *name) {
     if (!strcmp(name, "XCX_RES_BUFFER")) return resbuf_cfg;
     if (!strcmp(name, "XCX_RT_POOL")) return rtpool_cfg;
@@ -92,7 +96,7 @@ static void reset(const char *out_res) {
     memset(fake_page, 0, sizeof fake_page);
     size = out_res;
     resbuf_cfg = rtpool_cfg = rtguard_cfg = NULL;
-    fit = 0;
+    fit_cfg = "16:9";
     have_page = 1;
     table_ok = 1;
     protect_ok = 1;
@@ -118,9 +122,9 @@ static void call_oom_match(void) {
     reg_oom_fn(&c);
 }
 
-static void check_size(const char *value, int enabled, float want) {
+static void check_size(const char *value, const char *fit, float want) {
     reset(value);
-    fit = enabled;
+    fit_cfg = fit;
     decide();
     assert(res_ui_fit() == 1.0f);
     R.on = 1;   // simulate a successful resolution table write
@@ -164,12 +168,17 @@ static int map_fake_table(void) {
 
 int main(void) {
     assert(map_fake_table());
-    check_size("1920x1080", 1, 1);
-    check_size("1280x800", 1, 1);
-    check_size("3440x1440", 1, 2560.0f / 3440);
-    check_size("5120x1440", 1, 0.5f);
-    check_size("7680x2160", 0, 1);
-    check_size("9000x1080", 1, 1);
+    check_size("1920x1080", "16:9", 1);
+    check_size("1280x800", "16:9", 1);
+    check_size("3440x1440", "16:9", 2560.0f / 3440);
+    check_size("5120x1440", "16:9", 0.5f);
+    check_size("5120x1440", "unknown", 0.5f);
+    check_size("7680x2160", "full", 1);
+    check_size("9000x1080", "16:9", 1);
+    check_size("3440x1440", "21:9", (21.0f * 1440) / (9.0f * 3440));
+    check_size("5120x1440", "21:9", (21.0f * 1440) / (9.0f * 5120));
+    check_size("3440x1440", "1", 2560.0f / 3440);   // the old spellings
+    check_size("3440x1440", "0", 1);
     check_golden();
 
     // XCX_RES_BUFFER decouples scratch dimensions from docked display dimensions.
@@ -186,7 +195,6 @@ int main(void) {
 
     // Oversized XCX_OUTPUT_RES without XCX_RES_BUFFER falls back cleanly to the largest fitting same-aspect size.
     reset("7680x4320");
-    fit = 1;
     uint64_t extra_8k = res_heap_extra_bytes();
     assert(R.clamped && R.ow < 7680 && R.oh < 4320 && !(R.ow & 1u) && !(R.oh & 1u) && R.ui_fit == 1.0f);
     assert(extra_8k > 0 && GPU_ROOT_BASE + extra_8k < GPU_ROOT_LIMIT);
@@ -196,7 +204,6 @@ int main(void) {
     memcpy(written, (const void *)(uintptr_t)TABLE, sizeof written);
     assert(written[0] == R.ow && written[1] == R.oh && saw_clamp_log);
     reset("7680x2160");
-    fit = 1;
     uint64_t extra_dw = res_heap_extra_bytes();
     assert(R.clamped && R.ow < 7680 && R.oh < 2160 && !(R.ow & 1u) && !(R.oh & 1u) && R.ui_fit == 0.5f);
     assert(extra_dw > 0 && GPU_ROOT_BASE + extra_dw < GPU_ROOT_LIMIT);

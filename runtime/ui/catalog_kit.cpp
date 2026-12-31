@@ -10,6 +10,7 @@
 #include "imgui_internal.h"   // NavCursorVisible
 
 #include "ui/catalog_kit.h"
+#include "ui/catalog_mods_off.h"   // the word for a mod that is on
 #include "ui/menu_look.h"
 
 extern "C" {
@@ -21,7 +22,7 @@ int menu_pad_last(void);   // ui/menu.h, which needs Vulkan's headers
 namespace kit {
 
 ImU32 health_dot(const CatRow &r) {
-    return r.health == CAT_HEALTH_BLOCKED ? kHealthBlocked : r.health == CAT_HEALTH_NOTE ? kHealthNote : r.unsure ? kDim : kHealthOk;
+    return r.health == CAT_HEALTH_BLOCKED ? kHealthBlocked : r.health == CAT_HEALTH_NOTE ? kHealthNote : r.unsure || r.making ? kDim : kHealthOk;
 }
 
 static float px(float v, float scale) { return roundf(v * scale); }
@@ -267,7 +268,7 @@ bool slant_button(const char *label, ImVec2 size, float scale, bool caution) {
     if (foc) look::slant_rim(dl, a, b, s, off ? IM_COL32(45, 247, 251, 120) : look::kRim, 2.0f * scale);
     dl->AddText(ImVec2(roundf(a.x + (size.x - ts.x) * 0.5f), roundf(a.y + (size.y - ts.y) * 0.5f)),
                 off ? look::kDisabled : caution ? kCaution : look::kText, label, end);
-    return pressed;
+    return pressed && !off;   // Dear ImGui lets the pad press a disabled button its cursor is on
 }
 
 // ---- the pick list
@@ -375,10 +376,17 @@ static void check_mark(ImDrawList *dl, ImVec2 p, float s, ImU32 col, float th) {
     dl->PathStroke(col, 0, th);
 }
 
-float badge(ImDrawList *dl, ImVec2 p, const char *text, float scale, ImU32 col) {
-    const float fs = ImGui::GetFontSize() * 0.72f, w = ImGui::GetFont()->CalcTextSizeA(fs, FLT_MAX, 0, text).x + px(6, scale) * 2;
+float badge_width(const char *text, float scale, bool on) {
+    const float fs = ImGui::GetFontSize() * 0.72f;
+    return ImGui::GetFont()->CalcTextSizeA(fs, FLT_MAX, 0, text).x + px(6, scale) * 2 + (on ? fs + px(3, scale) : 0);
+}
+
+float badge(ImDrawList *dl, ImVec2 p, const char *text, float scale, ImU32 col, bool on) {
+    const float fs = ImGui::GetFontSize() * 0.72f, w = badge_width(text, scale, on);
+    float x = p.x + px(6, scale);
     dl->AddRectFilled(p, ImVec2(p.x + w, p.y + fs + px(6, scale)), kBadge);
-    dl->AddText(ImGui::GetFont(), fs, ImVec2(p.x + px(6, scale), p.y + px(3, scale)), col ? col : kDim, text);
+    if (on) check_mark(dl, ImVec2(x, p.y + px(3, scale)), fs, look::kLabel, fmaxf(1.5f, 2.0f * scale)), x += fs + px(3, scale);
+    dl->AddText(ImGui::GetFont(), fs, ImVec2(x, p.y + px(3, scale)), col ? col : kDim, text);
     return w;
 }
 
@@ -405,14 +413,19 @@ bool link_row(const char *id, const char *text, ImU32 col, float scale) {
 float on_mark_height(float scale) { return roundf(ImGui::GetFontSize()) + px(4, scale); }
 
 float on_mark(ImDrawList *dl, ImVec2 p, float scale) {
-    const float h = on_mark_height(scale);
-    const ImVec2 a(roundf(p.x - h), p.y), b(a.x + h, p.y + h);
+    const UiTextId word = catalog_mods_off_on();
+    const bool runs = word == UI_MENU_ON;
+    ImFont *f = ImGui::GetFont();
+    const float h = on_mark_height(scale), fs = ImGui::GetFontSize() * 0.72f;
+    const float tw = runs ? 0 : f->CalcTextSizeA(fs, FLT_MAX, 0, menu_text(word)).x + px(8, scale);
+    const ImVec2 a(roundf(p.x - h - tw), p.y), b(a.x + h + tw, p.y + h);
     dl->AddRectFilled(ImVec2(a.x - px(2, scale), a.y - px(2, scale)), ImVec2(b.x + px(2, scale), b.y + px(2, scale)), IM_COL32(8, 12, 18, 210));   // on a bright cover too
-    dl->AddRectFilled(a, b, kOnFill);
+    dl->AddRectFilled(a, b, runs ? kOnFill : IM_COL32(8, 12, 18, 255));
     dl->AddRect(a, b, look::kLabel, 0, 0, 1.0f);
     const float in = roundf(h * 0.16f);
-    check_mark(dl, ImVec2(a.x + in, a.y + in), h - in * 2, look::kText, fmaxf(2.0f, 3.2f * scale));
-    return h;
+    check_mark(dl, ImVec2(a.x + in, a.y + in), h - in * 2, runs ? look::kText : look::kLabel, fmaxf(2.0f, 3.2f * scale));
+    if (!runs) dl->AddText(f, fs, ImVec2(a.x + h, roundf(a.y + (h - fs) * 0.5f)), look::kLabel, menu_text(word));
+    return b.x - a.x;
 }
 
 // HSL (degrees, 0-1, 0-1) to a color.
@@ -520,7 +533,7 @@ float card_height(float w, float scale) {
     return roundf(w * 9.0f / 16.0f) + px(10, scale) + F + px(4, scale) + F * 0.82f * 2 + px(2, scale) + px(10, scale) + F * 0.72f + px(6, scale) + px(12, scale);
 }
 
-void names_line(const int *rows, const int *parts, int n) {
+void names_line(const int *rows, const int *parts, int n, ImU32 col) {
     char line[640] = "", more[64];
     size_t k = 0;
     for (int i = 0; i < n; i++) {
@@ -533,7 +546,13 @@ void names_line(const int *rows, const int *parts, int n) {
         }
         if (name[0]) k += (size_t)snprintf(line + k, sizeof line - k, "%s%s", k ? ", " : "", name);
     }
-    centered(line, look::kText);
+    centered(line, col ? col : look::kText);
+}
+
+double read_secs(const char *text, double least) {
+    int letters = 0;
+    for (const char *c = text; *c; c++) letters += (*c & 0xc0) != 0x80;
+    return fmax(least, letters / 15.0);
 }
 
 const char *megabytes(uint64_t bytes, char out[24]) {
@@ -700,7 +719,7 @@ void card_draw(ImDrawList *dl, const CatRow *r, ImVec2 a, float w, float scale, 
     const float tw = w - pad * 2;
     fit_text(dl, f, F, ImVec2(a.x + pad, y), look::kText, r->name, tw);
     y += F + px(4, scale);
-    fit_text2(dl, f, F * 0.82f, ImVec2(a.x + pad, y), F * 0.82f + px(2, scale), st.line[0] ? st.line_col : kDim, st.line[0] ? st.line : r->tagline, tw);
+    fit_text2(dl, f, F * 0.82f, ImVec2(a.x + pad, y), F * 0.82f + px(2, scale), st.line[0] ? st.line_col : kDim, st.line[0] ? st.line : r->making ? menu_text(UI_CAT_P_MAKING) : r->tagline, tw);
     y += F * 0.82f * 2 + px(2, scale) + px(10, scale);
     // badges, while they fit beside the health dot: what players filter and sort by (up to two categories, then the author),
     // then what the card needs of the player now
@@ -841,14 +860,14 @@ GridEvent grid(const char *id, const int *rows, int n, int *focus, float min_w, 
 // A face button's cap is a disc, a shoulder's or a key's a box.
 static bool round_cap(const char *c, bool pad) { return pad && c[0] && !c[1]; }
 
-void footer(const Hint *hints, int n, float scale, bool pad) {
+void footer(const Hint *hints, int n, float scale, bool pad, float right) {
     ImDrawList *dl = ImGui::GetWindowDrawList();
     const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
     const ImGuiStyle &st = ImGui::GetStyle();
     const float fh = ImGui::GetFrameHeight(), y = wp.y + ws.y - st.WindowPadding.y - fh, cy = y + fh * 0.5f;
     dl->AddLine(ImVec2(wp.x + st.WindowPadding.x * 0.7f, y - px(6, scale)), ImVec2(wp.x + ws.x - st.WindowPadding.x * 0.7f, y - px(6, scale)),
                 IM_COL32(126, 219, 229, 64), 1.0f);
-    const float gap = px(22, scale), room = ws.x - st.WindowPadding.x * 2;
+    const float gap = px(22, scale), room = ws.x - st.WindowPadding.x * 2 - right;
     float used = -gap;
     uint32_t out = 0;   // the hints left out, a bit each
     auto width = [&](int i) {

@@ -22,6 +22,9 @@ uint32_t mod_data_pages_version(void);
 // Saves every change not saved yet: the menu calls it when the Mods tab is not shown (a slider held while the tab
 // changed or the menu closed is never let go).
 void mod_data_pages_flush(void);
+// The files of the values were written by somebody else (the safe start puts settings back): every page takes them from there, or its
+// next save would write the old values over them. A next-start field still keeps the value it started with.
+void mod_data_pages_reread(void);
 // A field's value as the mod reads it: a next-start field keeps the value it had when the page was first read in this
 // run. type is MOD_BOOL, MOD_INTEGER or MOD_ENUM; option (cap bytes) gets an enum's option id. 1 found, 0 no such
 // page or field. Reads mod.json only the first time (then the Mods tab keeps it current).

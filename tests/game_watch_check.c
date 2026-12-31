@@ -41,6 +41,7 @@ static void set_stats(uint32_t fast_travels, uint32_t wiped) {
     memcpy(wipe + 0x10, &wiped, 4);
 }
 // A present: time moves on by a frame
+static void present_after(uint32_t ms) { now_ns += ms * 1000000ull, game_watch_update(); }
 static void present(void) { now_ns += 16666667ull, game_watch_update(); }
 static void map_jump(void) { Cpu c = {0}; rt_watch_jump(&c); }
 
@@ -82,6 +83,34 @@ int main(void) {
     map_jump(), present(), zone = 0, here = 0, present(), zone = 1601, here = 1, present();
     for (int i = 0; i < 70; i++) present();    // settled
     zone = 1701, present();
+    TOLD("");
+    // behind a door the zone id can follow 30 frames late: told however long those frames take, slow ones or one hitch
+    map_jump(), present(), here = 0, present(), here = 1, present();
+    for (int i = 0; i < 29; i++) present_after(50);
+    TOLD("");
+    zone = 1601, present();
+    TOLD("M6:1601,1701 ");
+    map_jump(), present(), here = 0, present(), here = 1, present();
+    for (int i = 0; i < 29; i++) present_after(i == 15 ? 1500 : 16);
+    zone = 1701, present();
+    TOLD("M6:1701,1601 ");
+    // at a high rate many frames are little time: 400 ms is not settled yet
+    map_jump(), present(), here = 0, present(), here = 1, present();
+    for (int i = 0; i < 100; i++) present_after(4);
+    zone = 1601, present();
+    TOLD("M6:1601,1701 ");
+    // away again after the landing: the second landing gets its whole wait
+    map_jump(), present(), here = 0, present(), here = 1, present();
+    for (int i = 0; i < 40; i++) present();
+    here = 0, present(), here = 1, present();
+    for (int i = 0; i < 29; i++) present_after(50);
+    zone = 1701, present();
+    TOLD("M6:1701,1601 ");
+    // at a low rate too a jump that stayed in its zone ends, and a border walked later is no move
+    map_jump(), present(), here = 0, present(), here = 1, present();
+    for (int i = 0; i < 70; i++) present_after(50);
+    WANT(!game_watch_jumping(), "the jump never ends at a low rate");
+    zone = 1601, present();
     TOLD("");
     // one from before a save load is dropped
     map_jump(), present(), loads++, zone = 0, here = 0, present(), zone = 1501, here = 1, present();

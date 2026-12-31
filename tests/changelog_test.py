@@ -29,11 +29,12 @@ class Folder:
         for name, text in files.items():
             (self.dir / name).write_text(text, encoding='utf-8')
         self.changelog = Path(self.tmp.name) / 'CHANGELOG.md'
+        self.mods = Path(self.tmp.name) / 'mods'   # none: the shipped ones have their own test below
 
     def run(self, *args):
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
-            code = gc.main(['--dir', str(self.dir), '--changelog', str(self.changelog),
+            code = gc.main(['--dir', str(self.dir), '--changelog', str(self.changelog), '--mods', str(self.mods),
                             '--notes', str(self.changelog.with_name('release-notes.json')), *args])
         return code, out.getvalue(), err.getvalue()
 
@@ -220,7 +221,7 @@ class GatherTest(unittest.TestCase):
             self.assertIn('**Graphics**', out)
             self.assertIn('<details>', out)
             self.assertIn('deleted 6 changelog files', err)
-            self.assertEqual([p.name for p in f.dir.iterdir()], ['README.md'])
+            self.assertEqual(sorted(p.name for p in f.dir.iterdir()), ['README.md', 'releases'])
             text = f.changelog.read_text(encoding='utf-8')
         self.assertTrue(text.startswith(gc.CHANGELOG_HEADER))
         self.assertLess(text.index('## 0.1.23 (2026-12-01)'), text.index('## 0.1.22 (2026-11-20)'))
@@ -314,6 +315,14 @@ class SinceTest(unittest.TestCase):
 class RepositoryFilesTest(unittest.TestCase):
     def test_repository_changelog_files_parse(self):
         gc.gather(gc.entry_files(gc.CHANGELOG_DIR))
+
+    def test_repository_highlights_parse(self):
+        self.assertGreater(len(gc.menu_settings()), 100)
+        gc.parse_highlights(gc.CHANGELOG_DIR / gc.HIGHLIGHTS_NAME)   # its settings must be rows of the menu too
+
+    def test_shipped_mods_can_be_shown(self):
+        # What's new lists a new one with its name, tagline and author (docs/builtin-mods.md, "Making one")
+        self.assertTrue(gc.shipped_mods(gc.MODS_DIR))
 
     def test_readme_lists_the_areas(self):
         readme = (gc.CHANGELOG_DIR / 'README.md').read_text(encoding='utf-8')

@@ -253,28 +253,29 @@ static const Line lines[] = {
         [TW] = "在線上模式下，特遣隊及其成員在本機上模擬運作。\n不會上傳或公開任何資料。",
     }, 0, ALL},
     // The load's online prompt: its message (written over the Messages line on the same row, 1549847829, while the
-    // prompt is on), then its choices
+    // prompt is on; at most 255 bytes of UTF-8, as a Japanese one of 266 crashed the game when the box opened:
+    // tests/sim_online_hooks_test.py checks it), then its choices
     // (the last is the game's Play in Offline Mode). The Co-op (0x140a) and Hybrid (0x140b) rows are ones the DE
     // leaves blank and no code shows.
     {SCREENS, 1549847829u, {
         [US] = "How would you like to play?\nSimulated Online gives you a squad on this system.\n"
-               "Co-op plays with your friends.\n(You can change this later in F1 > Game > Online mode.)",
+               "Co-op (alpha) plays with your friends.\n(You can change this later in F1 > Game > Online mode.)",
         [JP] = "どのように遊びますか？\nシミュレーション：この本体の中のスコードに参加します\n"
-               "協力プレイ：フレンドと一緒に遊びます\n（F1＞ゲーム＞オンラインモードで後から変更できます）",
+               "協力プレイ（α版）：フレンドと遊びます\n（F1＞ゲーム＞オンラインモードで後から変更できます）",
         [FR] = "Comment voulez-vous jouer ?\nEn ligne simulé : une escouade sur ce système.\n"
-               "Coopérative : jouez avec vos amis.\n(Modifiable ensuite : F1 > Jeu > Mode en ligne.)",
+               "Coopérative (alpha) : jouez avec vos amis.\n(Modifiable ensuite : F1 > Jeu > Mode en ligne.)",
         [GE] = "Wie möchtest du spielen?\nOnline simuliert: ein Trupp auf diesem System.\n"
-               "Co-op: Spiele mit deinen Freunden.\n(Später änderbar unter F1 > Spiel > Online-Modus.)",
+               "Co-op (Alpha): Spiele mit deinen Freunden.\n(Später änderbar unter F1 > Spiel > Online-Modus.)",
         [IT] = "Come vuoi giocare?\nOnline simulato: un gruppo su questo sistema.\n"
-               "Coop: gioca con i tuoi amici.\n(Puoi cambiare da F1 > Gioco > Modalità online.)",
+               "Coop (alfa): gioca con i tuoi amici.\n(Puoi cambiare da F1 > Gioco > Modalità online.)",
         [SP] = "¿Cómo quieres jugar?\nEn línea simulado: una patrulla en este sistema.\n"
-               "Co-op: juega con tus amigos.\n(Puedes cambiarlo en F1 > Juego > Modo en línea.)",
+               "Co-op (alfa): juega con tus amigos.\n(Puedes cambiarlo en F1 > Juego > Modo en línea.)",
         [KR] = "어떻게 플레이하시겠습니까?\n시뮬레이션: 이 기기 안의 스쿼드에 참가합니다\n"
-               "협동 플레이: 친구와 함께 플레이합니다\n(F1 > 게임 > 온라인 모드에서 변경할 수 있습니다)",
+               "협동 플레이(알파): 친구와 함께 플레이합니다\n(F1 > 게임 > 온라인 모드에서 변경할 수 있습니다)",
         [CN] = "想以哪种方式游玩？\n模拟在线：加入在本机上模拟的特遣队。\n"
-               "联机：与好友一起游玩。\n（之后可在F1＞游戏＞在线模式中更改。）",
+               "联机（Alpha）：与好友一起游玩。\n（之后可在F1＞游戏＞在线模式中更改。）",
         [TW] = "想以哪種方式遊玩？\n模擬線上：加入在本機上模擬的特遣隊。\n"
-               "聯機：與好友一起遊玩。\n（之後可在F1＞遊戲＞線上模式中更改。）",
+               "聯機（Alpha）：與好友一起遊玩。\n（之後可在F1＞遊戲＞線上模式中更改。）",
     }, 0, PROMPT_COOP},
     {SCREENS, 1549847829u, {
         [US] = "How would you like to play?\nSimulated Online gives you a squad on this system.\n"

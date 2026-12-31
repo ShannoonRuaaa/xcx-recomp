@@ -53,7 +53,7 @@ region byte per cell, row by row. The game finds a point's cell by rounding towa
 When the game reads the map and any enabled mod has a paint file for it (or two or more mods have a whole copy), the
 map is put together from the game's own copy:
 
-1. Mods go lowest priority first (the bottom of the Mods tab's list first), so a higher mod's cell wins.
+1. Mods go lowest priority first (the bottom of the Load order tab first), so a higher mod's cell wins.
 2. Per mod, the cells its whole copy changes (if it has one and it has the game's size), then its paint files in name
    order (letter case ignored), so a later file paints over an earlier one of the same mod.
 3. The result is kept in `<profile>/bdat-merge/` and used again while its inputs stay the same, as the data tables are
@@ -69,8 +69,8 @@ log says so. Paint files are the way to change some cells, and the only way for 
 ## The report
 
 The map's report (`<profile>/bdat-merge/<32 hex digits>-zone_zone0001.atr.txt`) lists, per mod, the lines below. On the
-**Load order** tab of F1 > Mods a mod that painted cells has a tag after its name ("6400 cells painted", with any
-left-out count); selecting the tag shows its lines.
+**Load order** tab of the Mod Catalog a mod that painted cells has a note beside its name ("map cells: 6400",
+after "not used: 1" when something of it was left out); selecting the note shows its lines.
 
 - `raster: <mod>: N cell(s) painted`: cells the mod painted that no higher mod painted again.
 - `left out: <mod>: N of its raster cells: a mod higher in priority paints them`: cells a higher mod painted with
@@ -80,7 +80,7 @@ left-out count); selecting the tag shows its lines.
 - `left out: <mod>: its raster is not the game's size or layout; not combined`: a whole copy that doesn't fit. It is
   served as it is only when nothing at all can be used (below), as a lone whole copy always is.
 
-When nothing at all can be used, no report is written: the game's log and the Mods tab say why each was left out,
+When nothing at all can be used, no report is written: the game's log and the Load order tab say why each was left out,
 and the whole copy of the highest mod that has one is served, else the game's own map.
 
 ## Making a paint file
@@ -150,7 +150,7 @@ places farther out gets its regions from a chart: a second map of its own placem
   while the mods list is the one the game started with. Its regions are those the game started with, so with the list
   changed since start-up there is no chart until the next start, with a line. A 2080 x 2080 chart with 1.4 M cells
   painted from one file took about 8 ms.
-- Lines start `far zone:` in `xcx.log` (the chart's lines are not in the Mods tab): the chart in use, what each mod
+- Lines start `far zone:` in `xcx.log` (the chart's lines are not on the Load order tab): the chart in use, what each mod
   painted and what was left out, the build's time, and each region a lookup finds (once as answered, and once more
   if a lookup before the world load found it not set up yet).
 - `far_zone` in `xcx.ini`, or `XCX_FAR_ZONE`: `1` (default) on, `0` off. Read once a boot.

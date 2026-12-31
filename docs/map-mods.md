@@ -13,7 +13,8 @@ header, and the higher mod's whole collision file leaves the lower mod's ground 
 With map pieces a mod ships only what it changed, keyed by table and entry, and the game puts the map together from
 its own files and every enabled mod's pieces **while it runs**. Nothing is built on disk, and map mods combine by
 mod priority. Unlike other game-file mods, turning one on or off, or changing the order, applies at the next start
-(the map is put together once per start; the Mods tab says when a restart is due).
+(the map is put together once per start; the bar at the top of F1 > **Mods** and of the Mod Catalog says when a restart
+is due).
 
 ![The example mod's island seen in the game.](images/map-mods-island.webp)
 *The example mod's island*
@@ -114,7 +115,7 @@ a cell two mods set belongs to the higher one.
 
 Grid 0's size, tile, corners and cell table belong to one mod, as an entry does: the top used mod that grows the grid
 or sets those fields (with `set` or `chunk` lines) has them, and the lower mods' lines over them are left out, line by
-line, with one line for each such mod in the log and the Mods tab; the rest of those mods stays. Under a mod that grows the grid,
+line, with one line for each such mod in the log and on the Load order tab; the rest of those mods stays. Under a mod that grows the grid,
 the lines that set those fields are left out (a mod that does both keeps its grow). Under a mod that sets them, a
 lower mod that grows the grid loses its grow line together with its `cells0` lines, which are numbered for a grid that isn't built;
 its tiles, ground and other files stay. A mod left out for another reason never decides it. A cell's number is never a value: a value or `fix` line naming a
@@ -126,8 +127,8 @@ with the rest of the map.
 
 `make --nav` writes the `grow` line when the edited header's grid 0 is bigger than the game's. It accepts the edit only
 when grid 0's size, far corner and long-range tables are exactly the game's grown that way.
-A build that doesn't know the `grow` line leaves such a mod's pieces out (`unknown line "grow"` in the log and the
-Mods tab); its other files, a whole navmesh pair among them, load as before.
+A build that doesn't know the `grow` line leaves such a mod's pieces out (`unknown line "grow"` in the log and
+in its list of mods); its other files, a whole navmesh pair among them, load as before.
 
 ## Game models by reference
 
@@ -167,15 +168,15 @@ the game streams in while the camera is inside it; each copy's box names only wh
 condition entry each instance names; a copy takes the source group's entry with the fewest conditions, the likeliest
 to hold where the group's other props show, and carries no script id of its own.
 
-The log and the Mods tab name each site: `<mods>: <n> models placed from group <g> at (<x>, <z>) as group <n>`, and
+The log and the Load order tab name each site: `<mods>: <n> models placed from group <g> at (<x>, <z>) as group <n>`, and
 the chunk built for it (size and xxh64, the same as `tools/map_pieces.py combine` builds). A place line that can't be
 made is left out on its own (`<mod>: pieces.txt line <n> left out: <why> (group <g>)`). A site none of whose lines
 can be made, whose source group's chunk isn't a prop group chunk this build reads, or that would pass the size limits
 below is left out with a line ending `group <n> draws nothing`: its entry points at a group with no instances, built
 once from a source group that reads and shared by every such site.
 
-A build that doesn't know the `place` line leaves such a mod's pieces out (`unknown line "place"` in the log and the
-Mods tab); its other files load as before.
+A build that doesn't know the `place` line leaves such a mod's pieces out (`unknown line "place"` in the log and
+in its list of mods); its other files load as before.
 
 ### Collision for placed models
 
@@ -213,7 +214,7 @@ The log names what each mod got:
 file, and `combine` builds the same bytes and prints the same lines.
 
 A build that knows the `place` line but not `coli` leaves such a mod's pieces out, with the place line's usage in the
-log and the Mods tab.
+log and in its list of mods.
 
 ## Drawn ground
 
@@ -288,14 +289,14 @@ with one prop and instance per tile, and one model and LOD per tile and level, i
 entries with the tiles' vertices and triangles laid out as the material's own meshes are. Those are cut into chunks of
 at most about 2.5 MB (the game's biggest is 2.8 MB), each with a stream box that reaches the draw distance past its
 tiles, so the game loads and drops them one by one. The group entry's own distance, 500 to 1,500 m for most of the
-game's groups, is raised to the draw distance. The log and the Mods tab name each ground: `<mod>: ground <file> (<n>
+game's groups, is raised to the draw distance. The log and the Load order tab name each ground: `<mod>: ground <file> (<n>
 tiles) drawn at (<x>, <z>) with material <m> of group <g> as group <n>`. A ground that can't be built (a material the
 group hasn't or whose vertices don't fit, a group chunk this build doesn't read, sites past 512 MB together) is left out
 on its own with a line that ends `group <n> draws nothing`. A ground file that is missing, broken or too big, a group
 the game doesn't have or more than 16 sites leave the mod's pieces out, like any bad piece.
 
-A build that doesn't know the `ground` line leaves such a mod's pieces out (`unknown line "ground"` in the log and the
-Mods tab), collision and navmesh included; its other files load as before.
+A build that doesn't know the `ground` line leaves such a mod's pieces out (`unknown line "ground"` in the log and
+in its list of mods), collision and navmesh included; its other files load as before.
 
 ## Sea
 
@@ -327,15 +328,15 @@ land.
 What the game builds at the start, when an enabled mod has a sea line: the map has one environment model (entry 0 of
 `t12`: the sky's bodies and the sea), and its chunk is taken from the player's own map data, or from the piece of the
 mod whose change to that entry is used. The sheet's vertices and triangles are copied with the rectangles' grids (cells
-of at most 2 km) after the game's own, which stay as they are, and the new chunk is served in place of the old. The Mods
-tab names each:
+of at most 2 km) after the game's own, which stay as they are, and the new chunk is served in place of the old. The Load
+order tab names each:
 `<mod>: sea drawn from (<x0>, <z0>) to (<x1>, <z1>)`.
 
 A rectangle over the game's sea or over a line before it (the higher mod's, or the same mod's earlier line), or one past
 the 65,535 vertices the sheet can have with every mod's rectangles, is left out on its own with a line that says why, as
 are all of them when the environment model isn't one this build reads; the mod's other pieces stay. A line with a number
 out of range, or a 17th line, leaves the mod's pieces out, like any bad line. A build that doesn't know the `sea` line
-leaves such a mod's pieces out (`unknown line "sea"` in the log and the Mods tab), collision and navmesh included; its
+leaves such a mod's pieces out (`unknown line "sea"` in the log and in its list of mods), collision and navmesh included; its
 other files load as before.
 
 ## Collision
@@ -357,7 +358,7 @@ The game builds the collision file with the map, at the first read of any map or
 every used mod's bodies, top mod first, the game's data after it moves along (its objects and pointer fields follow),
 each mod's shapes go to the end, and each changed game body takes the record of the highest mod that changes it. Added
 bodies never clash, so two island mods on one collision file both keep their ground; a game body two mods change is the
-higher mod's, and the lower mod's change to it is left out (the log and the Mods tab say so).
+higher mod's, and the lower mod's change to it is left out (the log and the Load order tab say so).
 
 A bodies file: `XCXB`, then little-endian u32s: the version (2 or 3), the body array's item, its element size, the
 number of added bodies, of new items, of pointer fields, the shapes' size, and the number of changed game bodies
@@ -503,7 +504,7 @@ out there makes that box bigger with six `set` lines.
 `ground_builder.py` writes them itself for land past 10 km, with the other lines of its `draw/lines.txt`; `GAME` then
 needs `ma9990.wismhd` too. The box is always the same, 65 km each way (in x and z all the land a grown navmesh grid can
 hold lies inside it), so however many mods with land from the builder are on, and in whatever order, each one's land is
-inside. With two or more of them the Mods tab still says that the lower one's change to `t10 0` is left out: harmless,
+inside. With two or more of them the Load order tab still says that the lower one's change to `t10 0` is left out: harmless,
 as it asked for the same box.
 Land made another way takes the same six lines, in the text file given to `make --place`:
 
@@ -536,9 +537,9 @@ gives its land regions of its own with a chart ([region-paint.md](region-paint.m
 
 ## Combining
 
-- The mods are taken in priority order (the Load order tab of F1 > Mods, `romfs-enabled.txt`, top line first).
+- The mods are taken in priority order (the Mod Catalog's **Load order** tab, `romfs-enabled.txt`, top line first).
 - An entry of the game's that two mods change belongs to the higher mod; the lower mod's lines for that entry are left
-  out. Both the log and the Mods tab say so.
+  out. Both the log and the Load order tab say so.
 - Added entries never clash: each table's added entries are numbered after the game's, the top mod's first. When a
   mod's numbers move because a higher mod added entries too, its chunks that hold them are served with the numbers
   fixed (the chunk is unpacked, patched and stored again).
@@ -552,19 +553,19 @@ gives its land regions of its own with a chart ([region-paint.md](region-paint.m
   or one for another game version, a file that is missing or doesn't match its line, an entry this game's header
   doesn't have, an entry number too big for its field, bodies that don't fit the game's collision file, or pieces that
   would pass a size limit (a 64 MB header, a 4 GB data file, a 256 MB collision file as built, 8 collision files in
-  all) leave that mod's pieces out, with a line in the log and the Mods tab, and the map is put together from the
+  all) leave that mod's pieces out, with a line in the log and on the Load order tab, and the map is put together from the
   others. The mod's other files (its data tables, a whole collision file) still load. Out of memory while the map or
   a collision file is put together turns map pieces off for the run, so no mod is half in.
 - While a file is served from pieces, a mod's whole copy of it (`romfs/map/ma9990.wismhd`,
   `romfs/map/mapcoli/<name>.wihkar` and so on) is not used, even from a mod higher in the priority list than every
-  mod with pieces: a whole header can't be combined with pieces. The Mods tab names it. A collision file no used mod adds
+  mod with pieces: a whole header can't be combined with pieces. The Load order tab names it. A collision file no used mod adds
   bodies to or changes (or places models with collision in: `ma00a_grd`) is not served from pieces, so a whole copy of
   it loads as before; likewise the map pair
   (`wismhd` and `wismda`) or the navmesh pair (`winvhe` and `winvda`) while no used mod changes it. Make whole files pieces with `tools/map_pieces.py make`. A mod can ship both its pieces
   and whole files: a build without map pieces ignores the `ma9990.pieces` folder and uses the whole files, and this
-  build uses the pieces (the Mods tab says so, as a note, not a warning).
+  build uses the pieces (the Load order tab says so, as a note, not a warning).
 - A file patch (`<path>.xpatch`, [file-patches.md](file-patches.md)) of a file served from pieces is not used either:
-  it is made against the game's copy, and the served file is built from that copy and every mod's pieces. The Mods tab
+  it is made against the game's copy, and the served file is built from that copy and every mod's pieces. The Load order tab
   names it: as a note when the mod also ships its own pieces of that file (the patch is for builds without map pieces),
   else as a warning; make the change pieces instead.
 - The region map (`zone/zone0001.atr`) is not a piece: mods paint their cells of it with paint files, and two or more
@@ -589,7 +590,7 @@ updated or removed meanwhile (the run goes on reading the files it opened). With
 the game reads its own files (log line `map pieces: off`).
 
 The map is put together once per start: the game keeps header offsets, so pieces that change while it runs apply at
-the next start, and the Mods tab says so.
+the next start, and the Load order tab says so.
 
 ## Cost
 
@@ -609,7 +610,7 @@ the next start, and the Mods tab says so.
   and close takes the overlay's handle lock, and each read takes it shared, then reads the game's bytes from the
   archive as before, or a piece (a binary search over the pieces, then a read of the mod's file): well under a
   microsecond beside the copy itself. Without map pieces, every other file's open pays one prefix compare.
-- The Mods tab, while it is open, once a second: the enabled-mods list, a look for each enabled mod's pieces folder
+- The Load order tab, while it is open, once a second: the enabled-mods list, a look for each enabled mod's pieces folder
   (a folder listing when its name isn't found as written), and one listing of each pieces folder for its pieces' sizes
   and dates (about 3 ms for 1,686 pieces).
 - Collision: the game's copy of each collision file a mod adds bodies to or changes, read once and built with the
@@ -673,7 +674,7 @@ the next start, and the Mods tab says so.
   prop the group draws only through placement chunks is left out.
 - A site's chunk holds the source group's whole model and shader data, so each site costs its source group's chunk in
   memory, however few models it places. At most 16 sites, all mods together: a mod whose placements and grounds would
-  make more is left out whole, its other pieces too (the log and the Mods tab say so). A site that would take the sites'
+  make more is left out whole, its other pieces too (the log and the Load order tab say so). A site that would take the sites'
   chunks past 512 MB draws nothing (a ground's vertex data counts at 32 bytes a vertex there too).
 - Drawn ground: each ground line is a site, counted in the 16; a ground file is at most 192 MB, as is the vertex data
   built from it (at 32 bytes a vertex). One material per ground line, and the texture's repeat shows from high
@@ -710,8 +711,8 @@ the next start, and the Mods tab says so.
   not match the header it was placed by). At another size it reads as zeros until the next start. One that can't be
   opened (removed, or held by another program) reads as zeros and is tried again at a read a second or more later,
   three tries in all, then reads as zeros until the next start. Zeros are a tile with no navmesh: a map jump to a spot only that tile covers may not finish loading.
-  Each case logs a line naming the file, the game is not stopped, and the Mods tab asks for a restart.
-- The Mods tab notices a piece changed through its own folder. On Windows, a piece that is a hard link changed
+  Each case logs a line naming the file, the game is not stopped, and the Load order tab asks for a restart.
+- The Load order tab notices a piece changed through its own folder. On Windows, a piece that is a hard link changed
   through another of its names shows no change in its folder's listing: the change applies at the next start
   without the tab asking for it.
 - Each piece the game reads from stays open for the run once opened (bodies files, patched chunks and pieces lost to

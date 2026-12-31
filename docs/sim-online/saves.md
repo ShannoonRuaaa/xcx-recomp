@@ -18,6 +18,10 @@ simulated online writes nothing of its own into the game's save data. Paths are 
    run can show our wording). `XCX_ONLINE_PROMPT=0` keeps the game's own box. The squad screen's first card has its
    patch on too (`coop_card`, [hooks.md](hooks.md)): outside Co-op it stores the game's own 0.
 
+In co-op your save stays your own: your quests, level and funds are not replaced by your friend's.
+It does keep the place where you stand. The room's creator can take you far ahead of your own story, and a save made there, an
+autosave too, starts there the next time. Fast travel to a landmark you have found brings you back.
+
 ## Per player: the profile
 
 `<profile>\sim-online\`:

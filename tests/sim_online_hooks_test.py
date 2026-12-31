@@ -80,6 +80,29 @@ def text_lines():
     return out
 
 
+PROMPT_MESSAGE, PROMPT_BYTES = 1549847829, 255   # the load's online prompt: a longer message crashes the game
+
+
+def prompt_check():
+    """The prompt's message fits the game's buffer in every language: (what doesn't, how many texts were read)."""
+    src = (ROOT / 'runtime' / 'sim_text.c').read_text(encoding='utf-8')
+    bad, n = [], 0
+    blocks = src.split('{SCREENS, %du, {' % PROMPT_MESSAGE)[1:]
+    for block in blocks:
+        # only plain literals up to the comma: a macro or comment between them would hide part of the length
+        texts = re.findall(r'\[(\w\w)\] = ((?:"(?:[^"\\]|\\.)*"\s*)+),', block.split('}, 0, ', 1)[0])
+        if len(texts) != 9:
+            bad.append(f'runtime/sim_text.c: {len(texts)} of 9 languages read in one of the online prompt\'s messages')
+        for lang, text in texts:
+            size = len(''.join(re.findall(r'"((?:[^"\\]|\\.)*)"', text)).replace('\\n', '\n').encode('utf-8'))
+            n += 1
+            if size > PROMPT_BYTES:
+                bad.append(f'runtime/sim_text.c: the online prompt\'s {lang} message is {size} bytes, over {PROMPT_BYTES}')
+    if not blocks:
+        bad.append('runtime/sim_text.c: the online prompt\'s message not found: update prompt_check')
+    return bad, n
+
+
 def hooks():
     """The hook entries and checked words: the list above, plus recomp/native_ui.py's own when it is in the tree."""
     path = ROOT / 'recomp' / 'native_ui.py'
@@ -175,6 +198,10 @@ def main():
     bad += text_bad
     slot_bad, n_loads = slot_check()
     bad += slot_bad + kept_check()
+    prompt_bad, n_prompt = prompt_check()
+    bad += prompt_bad
+    if not prompt_bad:
+        print(f'ok: {n_prompt} texts of the online prompt\'s message fit in {PROMPT_BYTES} bytes')
     if not slot_bad:
         print(f'ok: {n_loads} page slot loads of those sets each reach a host function of sim_online.c')
     if not text_bad:

@@ -220,6 +220,17 @@ void mod_data_pages_flush(void) {
     plat_mutex_unlock(&lock);
 }
 
+void mod_data_pages_reread(void) {
+    plat_mutex_lock(&lock);
+    for (int i = 0; i < count; i++) {
+        Entry *e = entries[i];
+        if (e->state != 1 || e->set_ms) continue;   // set_ms: the player's own change since, saved in a moment
+        e->size = -1, e->hash = 2;   // as if its mod.json had changed (a real hash is odd, and 0 is no file)
+        load(e);
+    }
+    plat_mutex_unlock(&lock);
+}
+
 int mod_data_page_declared(const char *folder) {
     plat_mutex_lock(&lock);
     Entry *e = entry(folder);

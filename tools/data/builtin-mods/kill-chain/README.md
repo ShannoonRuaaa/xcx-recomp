@@ -58,6 +58,8 @@ The bonus is added straight on. If an enemy leaves a gold chest 5% of the time, 
 <!-- works-with: feats -->
 Feats keeps two records of your chains for each save: **Longest kill chain** and **Gold at the top of a chain**.
 
+![The Kill Chain section on the Feats screen.](pictures/feats.jpg)
+
 ## If you turn it off
 
 <!-- turn-off -->

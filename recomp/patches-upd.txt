@@ -68,6 +68,12 @@ site xcx60 main 1e28e0 1e204100 @page:x9 bd404d20 1e200900
 site xcx60 main 289734 2d0002c0 @page:x8 bd404d01 1e210801 2d0002c1
 site xcx60 main 280134 bd447500 bd447100
 site xcx60 main 289abc 1e200920 bd4006c1 1e200820
+# Emitters with the byte +0xce set, such as the rings of an answered Soul Voice, ignore that step: the emitter update
+# (main+0x286920) steps their clock by a constant 1.0 a frame (s10, picked at main+0x286d7c), so above 30 fps they were
+# over too soon, 4 times at 120 fps. s10 is scaled by the page's +0x4c (30 / frame rate). A spawn pre-warm (x20, its
+# emitter group, is set; the per-frame calls pass 0) runs a count of whole steps in one go and keeps the 1.0. x8 and s0
+# are rewritten before their next use on every path.
+site xcx60 main 286974 b4000860 b5000014@4 @page:x8 bd404d00 1e20094a b4000860
 
 # Cutscene choices (issue #233): the event clock's frame (+0x14 of the object at [main+0x26d4d48]) advances by the
 # event step, 30 fps frames (30 * the frame time, main+0x2dcb14), so unless that step is exact in binary (1, 1/2, 1/4:
@@ -120,6 +126,23 @@ site xcx60 main 2b46c8 540000e5 540000e8
 # main+0x2b7448: companion motion weight timer (+0x14, dispatches actor vtable+0x1a0)
 site xcx60 main 2b746c 1e202008 1e3e1010 1e302000
 site xcx60 main 2b7474 54000125 54000128
+# Scripted fades of event characters and items (evt_chara / evt_item fade_play: in or out over a number of frames): the
+# update (main+0x2b1cbc) adds a fixed 1.0 to the time at +0x14 each frame, so above 30 fps a fade ran fast, 4 times at
+# 120 fps. It adds the patch page's +0x4c (30 / frame rate) instead. Not the event clock's delta its sibling
+# main+0x2b7448 takes from x1: that is 0 while a line holds the clock, and the original fades on through a hold. x9 is
+# free here and s1 is loaded after the call that follows.
+site xcx60 main 2b1cec 1e282800 @page:x9 bd404d21 1e212800
+# The communicator an event character takes out for a call (main+0x2fcb94, once a frame from the call motion's
+# main+0x2b6a6c): a wait (+0x2cc) loses max(motion speed, 1.0) a frame, then the prop fades in or out (+0x2c4) by its
+# rate (+0x2c8) times the motion speed a frame. The motion itself keeps real time (the render scene's step above), so
+# above 30 fps the prop came and went ahead of the hand. Both per-frame amounts are scaled by the page's +0x4c; the
+# speed handed on to the prop's own motion (main+0x2fc6a8) stays as it is, the scene's step scales that one. The rate
+# is scaled before the fused multiply-add, so a factor of 1.0 changes no bit. x9 is rewritten before its next use and
+# s2 is not used here.
+site xcx60 main 2fcbc4 1e206900 1e206900 @page:x9 bd404d22 1e220800
+site xcx60 main 2fcbec 1e206900 1e206900 @page:x9 bd404d22 1e220800
+site xcx60 main 2fcc24 1f080400 @page:x9 bd404d22 1e220800 1f080400
+site xcx60 main 2fcc60 1f088400 @page:x9 bd404d22 1e220800 1f088400
 
 # The Soul Challenge ring (the timing prompt in battle): its update (around main+0x5c626c) takes a fixed amount per
 # frame, +0x120 of the prompt, off the time left at +0x11c, so above 30 fps the ring shrank fast. The amount is

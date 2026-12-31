@@ -11,6 +11,7 @@ void catalog_readme_load(int row, const CatRow *r);
 // The Overview from the README, with the card's points under one that has no sections of its own. false: there is no README.
 bool catalog_readme_overview(const CatRow *r, float scale);
 // The changelog, which then counts as read. false: there is none.
+bool catalog_readme_turn_off(void);   // the README has a paragraph on what turning the mod off means for the saves
 bool catalog_readme_changelog(float scale);
 // The changelog changed since the player last read it. One seen for the first time counts as read: a new mod is no news.
 bool catalog_readme_dot(void);

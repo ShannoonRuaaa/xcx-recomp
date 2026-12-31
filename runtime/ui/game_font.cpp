@@ -450,7 +450,7 @@ struct GlyphTex {
     int art = -1;
     Sheet s;   // a one-cell sheet: its uv is the whole tile
 };
-static GlyphTex glyph_tex[16];
+static GlyphTex glyph_tex[GAME_GLYPH_TILES];
 
 static int glyph_tex_up(GlyphTex &G, int art) {
     uint32_t px[64 * 64];
@@ -574,7 +574,7 @@ int game_glyph_draw(ImDrawList *dl, int art, ImVec2 p0, ImVec2 p1, ImU32 col) {
         if (!glyph_tex_up(*G, art)) rt_log("glyph tile %d: texture not made", art);
     }
     if (!G->s.set) return 0;
-    dl->AddImage((ImTextureID)G->s.set, p0, p1, ImVec2(0, 0), ImVec2(1, 1), col);
+    if (dl) dl->AddImage((ImTextureID)G->s.set, p0, p1, ImVec2(0, 0), ImVec2(1, 1), col);
     return 1;
 }
 
@@ -590,6 +590,6 @@ int game_icon_draw(ImDrawList *dl, int sheet, int id, ImVec2 p0, ImVec2 p1, ImU3
     if (sheet < 0 || sheet >= GAME_SHEETS) return 0;
     const Sheet &I = sheets[sheet];
     if (!I.set || id < 0 || id >= I.count) return 0;
-    dl->AddImage((ImTextureID)I.set, p0, p1, ImVec2(I.uv[id][0], I.uv[id][1]), ImVec2(I.uv[id][2], I.uv[id][3]), col);
+    if (dl) dl->AddImage((ImTextureID)I.set, p0, p1, ImVec2(I.uv[id][0], I.uv[id][1]), ImVec2(I.uv[id][2], I.uv[id][3]), col);
     return 1;
 }

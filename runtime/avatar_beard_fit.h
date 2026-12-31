@@ -7,6 +7,8 @@
 // The game's thread, from the facial-hair loop of a model (runtime/avatar_beard.c): the model of controller ctl, with the head
 // of the male base face, draws Mustache style[0] and Beard style[1] of the head mod (0 none) from now on.
 void avatar_beard_fit_dressed(uint64_t ctl, uint32_t face, const uint32_t style[2]);
+// Same thread: the model of controller ctl is not the player's (any more), so it takes none of the player's values.
+void avatar_beard_fit_undressed(uint64_t ctl);
 // Each present (runtime/boot.c rt_frame_presented): looks up the head skins of those models while a style on them has values,
 // and works the values out again after a change. A few loads while none has.
 void avatar_beard_fit_present(void);

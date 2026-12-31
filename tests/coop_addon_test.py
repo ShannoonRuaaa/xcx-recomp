@@ -9,6 +9,7 @@ nothing; coop_start makes a room with no card; the game's end tells the members,
                                             one, unless XCX_REQUIRE_CLANG=1, as on CI, makes that a failure)
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -76,6 +77,13 @@ class CoopAddon(unittest.TestCase):
         main = (rt / 'main.c').read_text(encoding='utf-8')
         self.assertIn('plat_exit_hook(exit_hook);', main)
         self.assertRegex(main, r'static void exit_hook\(void\) \{\s*coop_addon_exit\(\);\s*run_marker_clear\(\);')
+
+    def test_port_default(self):
+        # The F1 menu shows the settings table's default: it is the port an open room takes.
+        add_on = (ROOT / 'runtime' / 'coop_addon.c').read_text(encoding='utf-8')
+        port = re.search(r'enum \{ DEFAULT_PORT = (\d+) \};', add_on).group(1)
+        rows = (ROOT / 'runtime' / 'cfg_rows' / 'coop.inc').read_text(encoding='utf-8')
+        self.assertIn(f'CFG_ROW("COOP_PORT", "game", "{port}", ', rows)
 
 
 if __name__ == '__main__':

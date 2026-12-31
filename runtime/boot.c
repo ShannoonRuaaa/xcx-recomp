@@ -20,6 +20,7 @@
 #include "dev_state.h"
 #include "state_log.h"
 #include "dev_warp.h"
+#include "freeze_count.h"
 #include "fs.h"
 #include "romfs_mods.h"
 #include "builtin_mods.h"
@@ -33,6 +34,7 @@
 #include "tutorials.h"
 #include "game_watch.h"
 #include "mod_archive.h"
+#include "mod_boot.h"
 #include "mod_events.h"
 #include "mod_rules.h"
 #include "mod_menu.h"
@@ -342,7 +344,7 @@ static void hang_watch(void *arg) {
 // XCX_FREEZE_REPORT=<seconds> (default 15, 0 off): when no frame has been presented for that long while the window is
 // visible and in focus, main.c rt_freeze_report writes crash.txt of kind freeze (every guest thread's wait and place,
 // the host threads' stacks, the log's last lines) and leaves the game running; when frames come back it adds how long
-// the freeze lasted. Once per run. A player who waits that long before opening Task Manager (which takes the focus)
+// the freeze lasted. Once per run; a later freeze only gets a line there and in the run marker (rt_freeze_again). A player who waits that long before opening Task Manager (which takes the focus)
 // then still has a report. Out of focus or minimized the count starts over: a game in the background may well not
 // present. Costs nothing per frame: it reads the present time hang_note_present keeps anyway.
 // A wait for the player is not a freeze either: while the host's text entry (swkbd_sdl.c, swkbd_win.c text_entry_run)
@@ -358,35 +360,50 @@ void rt_freeze_watch_hold(int on) {
 }
 
 static void freeze_watch(void *arg) {
-    int64_t limit = (int64_t)(uintptr_t)arg * 1000, seen = plat_cas64(&g_last_present_ms, 0, 0), stalled = 0,
-            frozen_at = 0, prev = (int64_t)plat_now_ms();
-    int reported = 0;
-    for (;;) {
+    const int64_t limit = (int64_t)(uintptr_t)arg * 1000;
+    FreezeCount c = {.seen = plat_cas64(&g_last_present_ms, 0, 0)};
+    int64_t prev = (int64_t)plat_now_ms();
+    for (int times = 0;;) {
         plat_sleep_ms(1000);
-        int64_t last = plat_cas64(&g_last_present_ms, 0, 0), now = (int64_t)plat_now_ms(), step = now - prev;
+        const int64_t last = plat_cas64(&g_last_present_ms, 0, 0), now = (int64_t)plat_now_ms(), step = now - prev;
         prev = now;
-        if (last != seen) {   // frames again
-            seen = last;
-            stalled = 0;
-            if (reported == 1) {
-                rt_freeze_recovered((unsigned)((last - frozen_at) / 1000));
-                return;   // once per run: nothing left to watch
-            }
-            continue;
-        }
-        if (reported) continue;
-        if (!g_freeze_test && (!gfx_window_focused() || gfx_window_minimized() || g_freeze_hold > 0)) {
-            stalled = 0;
-            continue;
-        }
-        // a step far past the sleep is the PC waking from sleep or hibernation (the clock ran on): count one second,
-        // not the time asleep. A watch thread that was starved instead counts on from there: a freeze still shows.
-        stalled += step < 2000 ? step : 1000;
-        if (stalled < limit) continue;
-        reported = 1;
-        frozen_at = last;
-        rt_freeze_report((unsigned)(stalled / 1000));   // the time counted: visible and in focus
+        const int waits = !g_freeze_test && (!gfx_window_focused() || gfx_window_minimized() || g_freeze_hold > 0);
+        const int is = freeze_look(&c, last, step, waits, limit);
+        const unsigned secs = (unsigned)(c.stalled / 1000);   // the time counted: visible and in focus
+        if (is == FREEZE_ENDED) rt_freeze_recovered((unsigned)((last - c.frozen_at) / 1000));
+        else if (is == FREEZE_BEGAN && !times++) rt_freeze_report(secs);
+        else if (is == FREEZE_BEGAN) rt_freeze_again(secs);
     }
+}
+
+// ---- a start that hangs before its first frame, where the watch above doesn't run yet: the run marker says so, and when the run is ended
+// like that, the next start asks whether to run without mods (mod_boot.h). Each part of the start has a time of its own: starting the mods is
+// a matter of milliseconds, the rest of seconds (under a minute on a busy PC with nothing in the disk cache).
+#define START_MODS_MS 15000
+#define START_PART_MS 60000
+static volatile int32_t g_start_at;
+
+void rt_start_at(int phase) { plat_xchg32(&g_start_at, phase); }
+
+static void start_watch(void *arg) {
+    (void)arg;
+    FreezeCount c = {.seen = START_MODS};
+    int64_t prev = (int64_t)plat_now_ms();
+    while (!plat_cas64(&g_last_present_ms, 0, 0)) {
+        plat_sleep_ms(500);
+        const int64_t now = (int64_t)plat_now_ms(), at = plat_cas32(&g_start_at, 0, 0);
+        const int is = freeze_look(&c, at, now - prev, at == START_SHADERS || gfx_window_minimized(), at == START_MODS ? START_MODS_MS : START_PART_MS);
+        prev = now;
+        if (is == FREEZE_NOTHING) continue;
+        if (is == FREEZE_BEGAN) rt_log("start: no frame yet, and nothing moved for %d s (part %d of the start)", (int)(c.stalled / 1000), (int)at);
+        rt_start_stopped(is == FREEZE_BEGAN);
+    }
+    if (c.frozen) rt_start_stopped(0);
+}
+
+void rt_start_watch(void) {
+    rt_start_at(START_MODS);
+    if (!plat_thread_spawn(start_watch, NULL, "start watch", PLAT_STACK_MIN)) rt_log("start: its watch could not start");
 }
 
 static void hang_note_present(void) {
@@ -410,7 +427,7 @@ static void hang_note_present(void) {
 // runtime library reads address 8: a fault in another module, as in a driver), abort, fatal (rt_fatal), freeze (no
 // present for 25 s: the freeze report, counted out of focus too, then its "recovered" line), failfast (the process ends
 // the way Windows ends a corrupted one, plat_fail_fast: no report now, the "ended without a report" one at the next
-// start), kill (the process ends as when another program ends it, plat_kill_self: no report now or at the next start,
+// start), hang (no present ever again: a freeze that lasts, counted out of focus too), kill (the process ends as when another program ends it, plat_kill_self: no report now or at the next start,
 // only a log line there).
 static size_t (*volatile crash_test_strlen)(const char *) = strlen;
 static void (*volatile crash_test_null)(void);
@@ -433,6 +450,10 @@ static void crash_test(uint64_t n) {
         plat_xchg32(&g_freeze_test, 1);
         rt_log("crash test: no present for 25 s");
         plat_sleep_ms(25000);
+    } else if (!strcmp(kind, "hang")) {
+        plat_xchg32(&g_freeze_test, 1);
+        rt_log("crash test: no present any more");
+        for (;;) plat_sleep_ms(1000);
     } else if (!strcmp(kind, "failfast")) {
         rt_log("crash test: fail-fast at present %llu", (unsigned long long)n);
         plat_fail_fast();
@@ -498,6 +519,7 @@ void rt_frame_presented(const tex_t *t, uint64_t n) {
     if (TEST_HOOKS_ON()) save_meta_flush();   // XCX_SAVE_META: the dumps still being written
     vk_pipeline_save();   // no-op without the Vulkan back end
     prof_write();
+    playtime_save();
     fflush(stderr);
     plat_exit(0);
 }
@@ -538,8 +560,8 @@ void rt_boot(void) {
     ldr_load(rt_config()->exefs);
     rt_patches_init();
     rt_dawn_dusk_init();
-    builtin_mods_install();   // the mods that come with the build into the mods folder, before any game-file mod is read
-    mod_carry_run();   // features that became mods: their old xcx.ini settings, once, before any mod is read (runtime/mod_carry.c)
+    if (!mod_boot_without_mods()) builtin_mods_install();   // the mods that come with the build into the mods folder, before any game-file mod is read
+    if (!mod_boot_without_mods()) mod_carry_run();   // features that became mods: their old xcx.ini settings, once, before any mod is read (runtime/mod_carry.c)
     sim_online_init();   // host functions on the patch page before the seal below; the Online mode applied (sim_online.c)
     rt_aniso_init();
     frame_step_init();
@@ -595,9 +617,11 @@ void rt_boot(void) {
     cb_addr[2] = hostfn_register("<rtld module_finis>", cb_module_finis);
     hostfn_seal();
     uint64_t held = plat_now_ms();
+    rt_start_at(START_SHADERS);
     if (warm) plat_thread_join(warm);
     else vk_pipeline_prewarm();
     held = plat_now_ms() - held;
+    rt_start_at(START_GAME);
     rt_log("boot: guest starts %llu ms after process start (%llu ms of it waiting for the prewarm)",
            (unsigned long long)(plat_process_uptime_ns() / 1000000), (unsigned long long)held);
     rt_guest_start_ns = kern_now_ns();

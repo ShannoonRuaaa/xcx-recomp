@@ -10,7 +10,7 @@
 
 enum {
     COOP_BOSS_REQUESTS = 8,     // a joined game's bosses that wait for the owner's at once, one per spawner
-    COOP_BOSS_BYTES = 20,       // per request on the wire
+    COOP_BOSS_BYTES = 22,       // per request on the wire
     COOP_BOSS_BOUND = 16,       // copies a joined game's spawners hold at once
     COOP_BOSS_FOLLOWED = 8,     // spawners the owner asked for the other games at once
     // how far from the spawner's point the owner's copy of its enemy may stand (the mod's played value: a boss the
@@ -26,10 +26,12 @@ enum {
 };
 
 // A joined game's request: the owner's spawner of that bank and row is asked for the enemy it waits for. serial is
-// never 0 and changes for a new request.
+// never 0 and changes for a new request. story is that game's story number when a script asked for the boss, 0 when none
+// did (a quest's condition enabled the spawner).
 typedef struct {
     uint16_t serial, bank, row, data;
     float place[3];
+    uint16_t story;
 } CoopBossRequest;
 
 static inline void coop_boss_encode(const CoopBossRequest *r, uint8_t out[COOP_BOSS_BYTES]) {
@@ -37,12 +39,14 @@ static inline void coop_boss_encode(const CoopBossRequest *r, uint8_t out[COOP_B
     out[3] = (uint8_t)(r->bank >> 8), out[4] = (uint8_t)r->row, out[5] = (uint8_t)(r->row >> 8);
     out[6] = (uint8_t)r->data, out[7] = (uint8_t)(r->data >> 8);
     memcpy(out + 8, r->place, 12);
+    out[20] = (uint8_t)r->story, out[21] = (uint8_t)(r->story >> 8);
 }
 // 1 for a request a game can act on: a serial, an enemy and a finite place.
 static inline int coop_boss_decode(const uint8_t in[COOP_BOSS_BYTES], CoopBossRequest *r) {
     r->serial = (uint16_t)(in[0] | in[1] << 8), r->bank = (uint16_t)(in[2] | in[3] << 8);
     r->row = (uint16_t)(in[4] | in[5] << 8), r->data = (uint16_t)(in[6] | in[7] << 8);
     memcpy(r->place, in + 8, 12);
+    r->story = (uint16_t)(in[20] | in[21] << 8);
     if (!r->serial || !r->data) return 0;
     for (unsigned i = 0; i < 3; i++)
         if (!(r->place[i] == r->place[i]) || r->place[i] > 1.0e7f || r->place[i] < -1.0e7f) return 0;
@@ -64,6 +68,21 @@ static inline int coop_boss_verdict(int found, int own_condition, uint32_t live,
     if (own_condition) return COOP_BOSS_OWN;                    // the owner's own game places it at its own time
     if ((state & 0xfe) == 4) return COOP_BOSS_BUSY;             // being removed: the request does nothing then
     return COOP_BOSS_ASK;
+}
+// The owner's story is past a boss a joined game's script waits for: the owner's script asks for it no more, while the
+// spawner's condition still passes, so "at its own time" would be never. Both games must have a script's boss there (the
+// joined game's story number is sent for one only; the owner's spawner is asked for by its bit 0, or its boss is beaten,
+// bit 5), and the owner's story number must be the higher one: with the same or a lower one its own script may still be
+// about to ask, and a boss placed and beaten before that would be missing from the owner's quest. (Bit 0 is set from the
+// spawner's row when its bank loads, so it says that a script may ask, not that one did.)
+static inline int coop_boss_past(unsigned story, unsigned owner_story, int scripted) {
+    return story && owner_story > story && scripted;
+}
+// A request answered "at its own time" for this many looks in a row, about one a second, whose boss the owner's story is
+// past, is served like one whose condition does not pass.
+enum { COOP_BOSS_PATIENCE = 10 };
+static inline int coop_boss_impatient(int verdict, int past, unsigned looks, unsigned state) {
+    return verdict == COOP_BOSS_OWN && past && looks >= COOP_BOSS_PATIENCE && (state & 0xfe) != 4;
 }
 // The owner's answer "passes" for a spawner it asked for stands while that spawner is not extinct and still asked for
 // or has its enemy alive.

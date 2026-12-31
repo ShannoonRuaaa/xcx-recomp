@@ -19,7 +19,7 @@ most a save has room for.
 
 ## Turning it on
 
-Turn on **Bigger Item Stacks** in the F1 menu's Mods tab. It is off at first and has no settings. Turning it on or off
+Turn on **Bigger Item Stacks** in the [Mod Catalog](mod-catalog.md) (F1 > **Mods** > **Open the Mod Catalog**). It is off at first and has no settings. Turning it on or off
 applies at once. It needs game version 2.0.0: on another version stacks stay at 99.
 
 In the quantity box, up and down in the tens' place go on past 90: 100, 110, 120 and so on.

@@ -73,6 +73,16 @@ static uint8_t *arh;   // the index, read once (it never changes while the game 
 static uint64_t arh_size;
 static int arh_state;  // 0 not read, 1 good, -1 unusable
 
+// Under lock: the index read, 1 when it is good.
+static int index_read(const char *mount) {
+    if (!arh_state) {
+        arh = rom_read(mount, "sts.arh", 0, UINT64_MAX, &arh_size);
+        arh_state = arh && arh_size >= 16 && !memcmp(arh, "arh2", 4) && 16 + 16ull * rd32(arh + 4) <= arh_size &&
+                    rd32(arh + 8) && !(rd32(arh + 8) & (rd32(arh + 8) - 1)) ? 1 : -1;
+    }
+    return arh_state > 0;
+}
+
 uint8_t *rom_archive_file(const char *key, size_t *n) { return rom_archive_find(key, n, NULL); }
 
 uint8_t *rom_archive_find(const char *key, size_t *n, int *lasting) {
@@ -82,12 +92,7 @@ uint8_t *rom_archive_find(const char *key, size_t *n, int *lasting) {
     const char *mount = romfs_mount_name();
     if (!key || !mount || !*mount) return NULL;
     plat_mutex_lock(&lock);
-    if (!arh_state) {
-        arh = rom_read(mount, "sts.arh", 0, UINT64_MAX, &arh_size);
-        arh_state = arh && arh_size >= 16 && !memcmp(arh, "arh2", 4) && 16 + 16ull * rd32(arh + 4) <= arh_size &&
-                    rd32(arh + 8) && !(rd32(arh + 8) & (rd32(arh + 8) - 1)) ? 1 : -1;
-    }
-    int good = arh_state > 0;
+    int good = index_read(mount);
     plat_mutex_unlock(&lock);
     *lasting = 1;   // from here a miss is the archive's answer: the index is read once and never changes
     if (!good) return NULL;
@@ -126,4 +131,64 @@ uint8_t *rom_archive_find(const char *key, size_t *n, int *lasting) {
         return out;
     }
     return NULL;
+}
+
+// ---- whether a file is there
+
+static uint64_t *hashes;   // the index's, sorted
+static uint32_t nhashes;
+static char **loose;       // the RomFS's own files but the archive, lowercase, sorted
+static size_t nloose;
+
+static int by_hash(const void *a, const void *b) {
+    uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+    return x < y ? -1 : x > y;
+}
+static int by_text(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+
+int rom_archive_ready(void) {
+    const char *mount = romfs_mount_name();
+    if (!mount || !*mount) return 0;
+    plat_mutex_lock(&lock);
+    if (!hashes && index_read(mount)) {
+        const uint32_t n = rd32(arh + 4);
+        const size_t files = (size_t)romfs_file_count();
+        uint64_t *h = malloc(((size_t)n + 1) * sizeof *h);
+        char **l = calloc(files + 1, sizeof *l);
+        size_t k = 0;
+        int ok = h && l;
+        for (uint32_t i = 0; ok && i < n; i++) h[i] = rd64(arh + 16 + 16ull * i);
+        for (size_t i = 0; ok && i < files; i++) {
+            const char *name = romfs_entry(i, NULL, NULL);
+            if (!name) continue;
+            const size_t len = strlen(name) + 1;
+            if (!(l[k] = malloc(len))) { ok = 0; break; }
+            for (size_t c = 0; c < len; c++) l[k][c] = name[c] >= 'A' && name[c] <= 'Z' ? (char)(name[c] + 32) : name[c];
+            if (!strcmp(l[k], "sts.arh") || !strcmp(l[k], "sts.ard")) free(l[k]);
+            else k++;
+        }
+        if (ok) {
+            qsort(h, n, sizeof *h, by_hash);
+            qsort(l, k, sizeof *l, by_text);
+            loose = l, nloose = k, nhashes = n;
+            hashes = h;
+        } else {
+            for (size_t i = 0; l && i < k; i++) free(l[i]);
+            free(h);
+            free(l);
+        }
+    }
+    const int ready = hashes != NULL;
+    plat_mutex_unlock(&lock);
+    return ready;
+}
+
+int rom_archive_has(const char *key, int archive_only) {
+    char path[1100];
+    if (!key || !rom_archive_ready()) return 0;   // from here on the two lists never change
+    const int len = snprintf(path, sizeof path, "/%s", key);
+    if (len <= 1 || len >= (int)sizeof path) return 0;
+    if (!archive_only && bsearch(&key, loose, nloose, sizeof *loose, by_text)) return 1;
+    const uint64_t want = xxh64((const uint8_t *)path, (size_t)len);
+    return bsearch(&want, hashes, nhashes, sizeof *hashes, by_hash) != NULL;
 }

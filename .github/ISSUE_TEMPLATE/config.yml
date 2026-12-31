@@ -6,3 +6,6 @@ contact_links:
   - name: Ask a question
     url: https://github.com/jmars125/xcx-recomp/discussions/categories/q-a
     about: Help with setup, settings and mods.
+  - name: Join our Discord
+    url: https://discord.gg/AHdrBzVWJs
+    about: Quick questions, making mods and trying test builds. Bugs still go in an issue here.

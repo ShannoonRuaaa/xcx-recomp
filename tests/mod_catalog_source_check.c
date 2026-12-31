@@ -8,13 +8,15 @@
 // <mods folder>/lib.tsv holds the library's rows, one per line, tab separated:
 //   id kind enabled builtin over_limit group name author version description description_zh_hans
 //   [group_name source part includes homepage library part_names]   (library: letters, L in the library's index, U an
-//   update there, M listed but not installed from here (manual), W a newer version on its own page, S<bytes> its download's
+//   update there, M listed but not installed from here (manual), W a newer version on its own page, O its files are on its own page, S<bytes> its download's
 //   size, Q version 9 takes its place at the next start, B version 8, the one before, does, K version 8 is kept,
 //   H<version> the installed copy's version, last)
 // Commands, in order:
 //   lua:<id>:<status>:<diagnostic>   publish a Lua mod's view (status: the MOD_* number, with an a before it: a part of it is read at start) before the first look
 //   unmet:<id>:<why>                 romfs_mods_unmet says the mod is left out
 //   unmet-is:<n>                     with this answer (ROMFS_MOD_..., 1 when not said)
+//   parts:<n>                        the mod of unmet has files the game makes, n of 7 parts done (7: they are there); :next after it: turned on now,
+//                                    it comes in with the next start
 //   tag:<id>:<flags>:<text>          bdat_merge_mod_tag's verdict
 //   lap:<lo>:<hi>:<key>:<table hex>:<name>:<same>:<differ>:<fhi hex>:<flo hex>[:<column hex>]
 //                                    an overlap of the merges (bdat_merge_overlaps), its names the ids; again for the
@@ -31,7 +33,7 @@
 //   offline                          before the first look: the library's list can't be read, only what is installed is there
 //   list                             it arrives: wait for the set
 //   late:<ms>                        with offline: it arrives this long after the first look, the library loading until then
-//   facts                            "facts <id>|<perf>|<perf_deck>|<T tutorial, S save safe>" a row
+//   facts                            "facts <id>|<perf>|<perf_deck>|<T tutorial, S save safe, C core>" a row
 //   nomem:<n>                        the n-th large allocation from here on fails (1 the first)
 //   install                          cat_source_install alone, then "rows <count>": once there are some (30 s at most), or
 //                                    after asking for 500 ms when it said there is no memory
@@ -49,15 +51,21 @@
 //   page:<id>                        the player knows the mod, as the window says of one they switch (cat_row_seen): "page <1 the rows changed>"
 //   saved:<id>                       waits until the record of known mods on the disk has the mod: "saved <0|1>"
 //   pageset:<id>:<field>:<n>         mod_data_page_set, then how the rows follow: "pageset <set> soon=<within 2 s>"
+//   again:<id>                       cat_again: "again <result> <CatRow.again after it>"
 //   part:<row>:<key>:<0|1>           cat_set_on_part: "part <result>"
 //   left                             "left out <cat_left_out>", "listed <ids>"
 //   names:<id>[,<id>...]             "named <id> <1|0> <cat_mod_name>", and "part <id> <key>" for a part
 //   pageput:<id>:<field>:<n>         mod_data_page_set alone, without pageset's waits for a regular refresh: "pageput <set>"
+//   load                             "load <ids of cat_load_order>"
+//   place:<id>[,<id>...]             cat_load_order_set with them: "placed <its answer>"
+//   settings:<id>                    "settings <id> <cat_page> <its fields>"
 //   search:<text>                    "search <ids of cat_query's rows>" and "settings <keys>"
 //   has:<text>:<query>               "has <0|1>" (cat_text_has)
+//   snbad:<id>:<why>                 the runtime's reader leaves that mod's "saves_need" out for <why> ("-": refuses mod.json)
+//   saves                            "saves <id>|<which>|<sentence>" of every row that has one
 //   @<file>                          the commands in a UTF-8 file, one per line (Windows' argv is not UTF-8)
-// The environment's OURS=<ids, spaces between> are the marked mods (builtin_mods_moved), OURS_MISSING how many
-// have no folder.
+// The environment's NO_FILES=<id> is a mod without game files. OURS=<ids, spaces between> are the marked mods (builtin_mods_moved), OURS_MISSING how many
+// have no folder, CORE=<id> the one marked core (builtin_mods_core).
 #include "../runtime/bdat_merge.h"
 #include "../runtime/mod_catalog_attention.h"
 #include "../runtime/mod_catalog_source.h"
@@ -111,6 +119,16 @@ static uint64_t late_ms, first_look_ms;   // late:<ms>
 static PlatMutex lib_lock = PLAT_MUTEX_INIT;
 static char unmet_id[65], unmet_why[ROMFS_MOD_WHY], tag_id[65], tag_text[200];
 static int tag_flags;
+static char sn_id[65], sn_why[200];
+int mod_manifest_look(const char *folder, ModManifest *m) {   // the runtime's reader: every declaration fine but snbad's
+    m->saves_which = MOD_SAVES_EVERY;
+    if (strcmp(folder, sn_id)) return 1;
+    m->saves_which = MOD_SAVES_NONE;
+    snprintf(m->saves_bad, sizeof m->saves_bad, "%s", sn_why);
+    return strcmp(sn_why, "-") ? 1 : -1;
+}
+void mod_manifest_free(ModManifest *m) { (void)m; }
+
 static void field(char **p, char *out, size_t cap) {
     char *tab = strchr(*p, '\t');
     size_t n = tab ? (size_t)(tab - *p) : strcspn(*p, "\r\n");
@@ -137,6 +155,7 @@ static void read_lib(void) {
         field(&p, num, sizeof num), r->enabled = atoi(num);
         field(&p, num, sizeof num), r->builtin = atoi(num);
         field(&p, num, sizeof num), r->over_limit = atoi(num);
+        r->no_files = getenv("NO_FILES") && !strcmp(getenv("NO_FILES"), r->id);
         field(&p, r->group, sizeof r->group);
         field(&p, r->name, sizeof r->name);
         field(&p, r->author, sizeof r->author);
@@ -157,6 +176,7 @@ static void read_lib(void) {
         if (strchr(libf, 'K')) r->kept = 1, snprintf(r->kept_version, sizeof r->kept_version, "8");
         r->page_update = strchr(libf, 'W') != NULL;
         r->manual = strchr(libf, 'M') != NULL;
+        if (strchr(libf, 'N')) r->no_files = 1;
         if (strchr(libf, 'S')) r->size = strtoull(strchr(libf, 'S') + 1, NULL, 10);
         field(&p, r->part_names, sizeof r->part_names);
         r->installed = strcmp(r->kind, "-") != 0;   // kind "-": in the library, not installed
@@ -214,6 +234,12 @@ void modlib_snapshot(ModLibView *v) {
 const char *mod_fetch_ex(const char *url, const char *path, uint64_t max, FetchProgress progress, void *ctx, FetchJob *job) {
     (void)url, (void)path, (void)max, (void)progress, (void)ctx;
     return "offline";
+}
+int modlib_listed(const char *id, uint64_t size, ModLibListed *out, int cap) {   // <id>.listed: it has files on its own page
+    char path[1200];
+    snprintf(path, sizeof path, "%s/%s.listed", mods, id);
+    (void)size, (void)out;
+    return cap > 0 && plat_fs_kind(path) == PLAT_FS_FILE;
 }
 int modlib_requires(const char *id, char out[MODLIB_REQUIRES_CAP]) {   // <id>.requires in the mods folder
     char path[1200];
@@ -275,6 +301,22 @@ int romfs_mods_start_rank(const char *id) {
         if (!strcmp(at_start[i], id)) return i;
     return -1;
 }
+// The stub's list is the library's rows: their order is the order.
+int romfs_mods_set_order(const char (*ids)[65], int count) {
+    static ModLibRow put[64];
+    int at[64], n = 0, k = 0, moved = 0;
+    plat_mutex_lock(&lib_lock);
+    for (int i = 0; i < lib.count && n < 64; i++)
+        for (int a = 0; a < count; a++)
+            if (lib.rows[i].enabled && !strcmp(lib.rows[i].kind, "romfs") && !strcmp(lib.rows[i].id, ids[a])) at[n++] = i;
+    for (int a = 0; a < count; a++)
+        for (int i = 0; i < n; i++)
+            if (!strcmp(lib.rows[at[i]].id, ids[a])) put[k++] = lib.rows[at[i]];
+    for (int i = 0; i < n; i++) moved |= strcmp(lib.rows[at[i]].id, put[i].id) != 0, lib.rows[at[i]] = put[i];
+    lib.generation += moved;
+    plat_mutex_unlock(&lib_lock);
+    return moved ? 1 : -1;
+}
 // runtime/mod_state.c's: "globe" is a feature that is off here, "row-keys" is on, this game has no WebAssembly and no answers
 int mod_capability_state(const char *name) {
     return !strcmp(name, "globe") ? MOD_CAP_OFF : !strcmp(name, "row-keys") ? MOD_CAP_ON : !strcmp(name, "wasm-mods") || !strncmp(name, "answer-", 7) ? MOD_CAP_LACKS : MOD_CAP_UNKNOWN;
@@ -284,6 +326,11 @@ int romfs_mods_unmet(const char *id, char *why, size_t cap) {
     if (strcmp(id, unmet_id)) return 0;
     snprintf(why, cap, "%s", unmet_why);
     return unmet_is;
+}
+static int parts = -1, next_start;
+int romfs_mods_making(const char *id, RomfsMaking *out) {
+    *out = (RomfsMaking){.made = parts == 7, .busy = parts != 7, .done = parts, .total = 7, .next_start = next_start};
+    return parts >= 0 && !strcmp(id, unmet_id);
 }
 uint32_t romfs_mods_generation(void) { return 1; }
 // rules-off:<id>: the mod's rules were left out (mod_rules.c)
@@ -341,6 +388,7 @@ int builtin_mods_moved(const char *id) {
     snprintf(one, sizeof one, " %s ", id);
     return strstr(all, one) != NULL;
 }
+int builtin_mods_core(const char *id) { return getenv("CORE") && !strcmp(id, getenv("CORE")); }
 int builtin_mods_missing(void) { return getenv("OURS_MISSING") ? atoi(getenv("OURS_MISSING")) : 0; }
 int rt_target_lines_available(void) { return !no_hooks; }
 #ifndef XCX_NO_TEST_HOOKS
@@ -358,7 +406,9 @@ const char *menu_text(UiTextId id) {
     case UI_MENU_OFF: return fr ? "Désactivé" : "Off";
     case UI_MODS_NEEDS: return "On, not loaded: needs %s";
     case UI_MODS_BUILDING: return "being made ready";
+    case UI_MODS_MAKING: return "made: %d of %d";
     case UI_MODS_READY: return "from the next start";
+    case UI_MODS_ROOM: return "after the co-op room";
     case UI_MODS_UNBUILT: return "On, not loaded. %s";
     case UI_MODS_STATE_LUA_LIMIT: return "On, but not running: only 64 script mods run at once";
     case UI_CAT_LEFT_OUT: return "Some of its changes are left out (%s).";
@@ -446,6 +496,7 @@ static void print_rows(void) {
         for (int b = 0; b < 14; b++)
             if (r->flags & 1u << b) snprintf(flags + strlen(flags), sizeof flags - strlen(flags), "%c", letters[b]);
         if (r->flags & CAT_F_UPDATE_PAGE) strcat(flags, "W");
+        if (r->flags & CAT_F_OWN_PAGE) strcat(flags, "O");
         if (r->flags & CAT_F_UPDATED) strcat(flags, "Y");
         char cats[200] = "";   // every category the row lists, primary first
         CatCategory cl[CAT_CATEGORY_COUNT];
@@ -456,9 +507,9 @@ static void print_rows(void) {
                r->id, r->name, r->author, r->version, r->tagline, r->tagline_en, cat_category_id(r->category), cats, tags,
                r->cover, r->icon, shots, r->hue, r->motif, r->link_docs, r->link_source, r->link_support, r->maker, flags, r->scope,
                r->coop, r->applies, r->on, r->health, r->health_why, dep_list(r->needs, r->need_count));
-        printf("conflicts=%s|rank=%d|settings=%d|parts=%d|added=%d|points=%s|src=%d|home=%s|size=%llu|waits=%u|unmet=%s|making=%d|unsure=%d|fyi=%s\n",
+        printf("conflicts=%s|rank=%d|settings=%d|parts=%d|added=%d|points=%s|src=%d|home=%s|size=%llu|waits=%u|unmet=%s|making=%d|again=%d|unsure=%d|fyi=%s\n",
                dep_list(r->conflicts, r->conflict_count), r->load_rank, r->setting_count, r->parts, r->added > 0, points,
-               r->source, r->homepage, (unsigned long long)r->size, r->waits, r->unmet, r->making, r->unsure, r->fyi);
+               r->source, r->homepage, (unsigned long long)r->size, r->waits, r->unmet, r->making, r->again, r->unsure, r->fyi);
         if (r->cheat_parts[0]) printf("cheats %s|%s\n", r->id, r->cheat_parts);
     }
     for (int i = 0; i < cat_setting_count(); i++) {
@@ -584,6 +635,10 @@ static int run_one(char *a) {
         snprintf(rules_off, sizeof rules_off, "%s", a + 10);
         return 0;
     }
+    if (!strncmp(a, "parts:", 6)) {
+        parts = atoi(a + 6), next_start = !!strstr(a, ":next");
+        return 0;
+    }
     if (!strncmp(a, "unmet-is:", 9)) {   // from now on, with a new set
         unmet_is = atoi(a + 9);
         return 0;
@@ -594,6 +649,14 @@ static int run_one(char *a) {
         *c = 0;
         snprintf(unmet_id, sizeof unmet_id, "%s", a + 6);
         snprintf(unmet_why, sizeof unmet_why, "%s", c + 1);
+        return 0;
+    }
+    if (!strncmp(a, "snbad:", 6)) {
+        char *c = strchr(a + 6, ':');
+        if (!c) return 2;
+        *c = 0;
+        snprintf(sn_id, sizeof sn_id, "%s", a + 6);
+        snprintf(sn_why, sizeof sn_why, "%s", c + 1);
         return 0;
     }
     if (!strcmp(a, "nohooks")) {
@@ -655,6 +718,11 @@ static int run_one(char *a) {
     }
     if (!strcmp(a, "rows")) {
         print_rows();
+    } else if (!strcmp(a, "saves")) {
+        for (int i = 0; i < cat_count(); i++) {
+            const CatRow *r = cat_row(i);
+            if (r->saves_which || r->saves_text[0]) printf("saves %s|%d|%s\n", r->id, r->saves_which, r->saves_text);
+        }
     } else if (!strncmp(a, "switch:", 7)) {
         char *c = strchr(a + 7, ':');
         if (!c) return 2;
@@ -662,6 +730,9 @@ static int run_one(char *a) {
         const uint64_t gen = cat_generation();
         if (!set_enabled(a + 7, atoi(c + 1)) || !next_set(gen)) return 1;
         settle();
+    } else if (!strncmp(a, "again:", 6)) {
+        const int row = cat_find(a + 6), r = cat_again(row);
+        printf("again %d %d\n", r, row >= 0 && cat_row(row)->again);
     } else if (!strncmp(a, "set:", 4)) {
         char *c = strchr(a + 4, ':');
         if (!c) return 2;
@@ -699,6 +770,21 @@ static int run_one(char *a) {
         order_reversed = !order_reversed;
     } else if (!strcmp(a, "order")) {
         printf("order waits=%d\n", cat_load_order_waits());
+    } else if (!strcmp(a, "load")) {
+        static char ids[CAT_MODS_MAX][CAT_ID];
+        const int n = cat_load_order(ids, CAT_MODS_MAX);
+        printf("load");
+        for (int i = 0; i < n; i++) printf(" %s", ids[i]);
+        printf("\n");
+    } else if (!strncmp(a, "place:", 6)) {
+        static char ids[16][CAT_ID];
+        int n = 0;
+        for (char *id = strtok(a + 6, ","); id && n < 16; id = strtok(NULL, ",")) snprintf(ids[n++], CAT_ID, "%s", id);
+        printf("placed %d\n", cat_load_order_set((const char (*)[CAT_ID])ids, n));
+    } else if (!strncmp(a, "settings:", 9)) {
+        static ModView page;
+        const int row = cat_find(a + 9), got = cat_page(row, &page);
+        printf("settings %s %d %d\n", a + 9, got, got ? page.field_count : 0);
     } else if (!strncmp(a, "update:", 7)) {
         char *c = strchr(a + 7, ':'), path[1200], text[80];
         if (!c) return 2;
@@ -812,7 +898,8 @@ static int run_one(char *a) {
     } else if (!strcmp(a, "facts")) {
         for (int i = 0; i < cat_count(); i++) {
             const CatRow *r = cat_row(i);
-            printf("facts %s|%s|%s|%s%s\n", r->id, r->perf, r->perf_deck, r->flags & CAT_F_TUTORIAL ? "T" : "", r->saves_safe ? "S" : "");
+            printf("facts %s|%s|%s|%s%s%s\n", r->id, r->perf, r->perf_deck, r->flags & CAT_F_TUTORIAL ? "T" : "", r->saves_safe ? "S" : "",
+                   r->flags & CAT_F_CORE ? "C" : "");
         }
     } else if (!strncmp(a, "has:", 4)) {
         char *c = strchr(a + 4, ':');

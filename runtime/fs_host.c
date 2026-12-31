@@ -26,6 +26,7 @@
 #include "host.h"
 #include "creator_layout.h"
 #include "map_overlay.h"
+#include "mod_boot.h"
 #include "mod_state.h"
 #include "minimap_tiles.h"
 #include "collect_sheets.h"
@@ -34,6 +35,7 @@
 #include "region_layout.h"
 #include "platform/platform.h"
 #include "romfs_mods.h"
+#include "save_copies.h"
 #include "romfs_path.h"
 #include "save_pages.h"
 #include "state_log.h"
@@ -141,8 +143,8 @@ static int make_dir(const char *p) {
     return !e || (e == PLAT_FS_EXISTS && plat_fs_kind(p) == PLAT_FS_DIR);
 }
 
-// p and every missing parent.
-static void make_dirs(const char *p) {
+// p and every missing parent. 0: p is no folder and could not be made.
+static int try_make_dirs(const char *p) {
     char buf[1100];
     need(snprintf(buf, sizeof buf, "%s", p) < (int)sizeof buf, "profile path");
     for (char *q = buf + 1; *q; q++)
@@ -152,7 +154,10 @@ static void make_dirs(const char *p) {
             make_dir(buf);
             *q = c;
         }
-    if (!make_dir(buf)) rt_fatal("fs: cannot create directory %s", buf);
+    return make_dir(buf);
+}
+static void make_dirs(const char *p) {
+    if (!try_make_dirs(p)) rt_fatal("fs: cannot create directory %s", p);
 }
 
 // Remove a directory tree; a link (reparse point, symbolic link) is removed as a link, never followed. 0 also when
@@ -642,11 +647,23 @@ static void commit_main(void *arg) {
     return;
 }
 
+static int save_copy_aside(const char *sub, int keep, const char *why);
 static uint32_t save_commit(void) {
     static int quiet;
     if (!plat_cas32(&save_dirty, 0, 0)) {
         if (!quiet++) rt_log("fs commit save: nothing changed (logged once)");
         return 0;
+    }
+    // A start without mods: every save is copied before the first one is written over, for the case that a save made
+    // without its mods lost something of theirs. No copy, no save; the next save tries the copy again.
+    static int copied;
+    if (mod_boot_without_mods() && !copied) {
+        if (save_copy_aside("save-before-no-mods", 3, "before the first save of a start without mods") < 0) {
+            rt_log("fs: save commit: refused, as the saves could not be copied first; committed save unchanged");
+            mod_boot_save_refused();
+            return FS_R_INVALID_ARGUMENT;
+        }
+        copied = 1;
     }
     uint64_t t0 = plat_now_ns(), bytes = 0;
     int nfiles = 0, linked = 0;
@@ -675,6 +692,52 @@ static uint32_t save_commit(void) {
     if (!start || plat_thread_spawn(commit_main, NULL, "save commit", 0)) return 0;
     rt_log("fs: cannot start the save commit thread; committing on the game thread");
     return commit_run();
+}
+
+// A copy of the committed save, <profile>/<sub>/<UTC time>, the newest keep kept (save_copies.h): the game's autosaves push a save out
+// of save-backup within minutes. Full copies, as a commit in place may write a linked file. It gets its name once it is
+// whole. Game thread, no lock held. 1 copied, 0 no save there yet, -1 the copy failed.
+static int save_copy_aside(const char *sub, int keep, const char *why) {
+    if (!save_root[0] || !exists(save_root)) return 0;
+    fs_save_flush();
+    char root[1100], dst[1200], part[1210];
+    snprintf(root, sizeof root, "%s/%s", profile, sub);
+    if (!try_make_dirs(root)) {
+        rt_log("fs: the save could not be copied: cannot create directory %s", root);
+        return -1;
+    }
+    struct tm t;
+    plat_gmtime((int64_t)(plat_unix_time_ns() / 1000000000u), &t);
+    snprintf(dst, sizeof dst, "%s/%04d%02d%02d-%02d%02d%02d", root, t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour,
+             t.tm_min, t.tm_sec);
+    int n = 0, linked = 0;
+    uint64_t bytes = 0, t0 = plat_now_ns();
+    snprintf(part, sizeof part, "%s/part", root);
+    if (exists(dst) || remove_tree(part)) return -1;
+    if (copy_tree(save_root, part, NULL, 0, &n, &linked, &bytes) || (n && move_dir(part, dst))) {
+        rt_log("fs: the save could not be copied to %s (system error %u)", root, plat_fs_os_error());
+        remove_tree(part);
+        return -1;
+    }
+    if (!n) return remove_tree(part), 0;
+    rt_log("fs: save copied %s: %d files, %.1f MB, %.0f ms", why, n, bytes / 1e6, (plat_now_ns() - t0) / 1e6);
+    for (;;) {   // the oldest go while there are more than keep
+        Listing l;
+        if (list_dir(root, &l)) break;
+        SaveCopies c = {.fresh = dst + strlen(root) + 1};
+        for (int i = 0; i < l.n; i++)
+            if (l.e[i].kind == PLAT_FS_DIR) save_copies_add(&c, l.e[i].name);
+        const char *old = save_copies_gone(&c, keep);
+        int gone = 0;
+        if (old) {
+            char *p = join(root, old);
+            gone = !remove_tree(p);
+            free(p);
+        }
+        listing_free(l.e, l.n);
+        if (!gone) break;
+    }
+    return 1;
 }
 
 // ---- storage roots
@@ -801,7 +864,10 @@ static uint32_t save_change_path(const char *path, char *out, size_t cap) {
     int kind = M_FREE;
     uint32_t r = host_path_kind(path, out, cap, &kind);
     if (!r && (kind == M_SAVE_RO || kind == M_AOC)) return FS_R_UNSUPPORTED_OPEN;
-    if (!r && kind == M_SAVE) save_touched();
+    if (!r && kind == M_SAVE) {
+        mod_state_slots_changed();
+        save_touched();
+    }
     return r;
 }
 

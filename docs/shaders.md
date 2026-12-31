@@ -41,6 +41,7 @@ from the folder of `xcx.exe`), else `shader-cache` beside `xcx.exe`.
 | File | What it holds |
 |---|---|
 | `<key>.spv`, `<key>.res.json` | one translated variant: its SPIR-V and the translator's description of it |
+| `shader-outputs.pack` | automatic snapshot of translated pairs for a single read on first use |
 | `shader-masks.bin` | which texture slots, vertex inputs and outputs each shader uses (48-byte records) |
 | `in/shader-inputs.bin`, `in/shader-inputs.idx` | what each variant was translated from, so it can be prepared again without the game's files; the index points into the data |
 | `shader-cache.id` | a hash of the translator identity and cache key version the folder's shaders were made under |
@@ -64,6 +65,24 @@ prepared list, writes the new identity, and deletes the listed files on a thread
 finishes it. Those files could never be read again, as every cache key includes the identity. The stored inputs stay,
 so the seed is prepared again from them. A start without a translator, or whose identity is the hash of the
 translator's exe (a build without `xcx_xlate.id`), deletes nothing.
+
+## Packing translated shaders
+
+Opening many small files can stall a first camera turn. The game reads a translated shader and its resource
+list together from `shader-outputs.pack` when available. As in TotK Recomp (`runtime/gfx_shader.c`, `disk_load`),
+a miss falls back to the loose files. XCX already packs the inputs and masks separately.
+
+Command-line shader preparation builds the pack after successful translation. With in-game preparation
+enabled, one idle-priority thread checks the cache 30 seconds after preparation finishes or the game finds
+an already prepared cache. It builds a missing pack in small batches. An existing pack is replaced only
+after at least 256 new complete pairs have accumulated across launches. The game checks once per launch.
+Pairs added later remain available as loose files and count towards the next check.
+
+Quitting never waits for packing. An interrupted write leaves the previous pack usable. The next check
+removes the abandoned temporary file. The game keeps the loose files for recovery and reads them on a
+miss or a failed checksum. The pack costs roughly another copy of the translated files on disk and 80 bytes
+per pair for the index in memory. A refresh needs room for both packs until publication. Clearing the
+shader cache removes both the pack and its temporary files.
 
 ## In the background while the game runs
 
