@@ -59,6 +59,7 @@ import battle_results  # noqa: E402
 import battle_spoils  # noqa: E402
 import field  # noqa: E402
 import battle_music  # noqa: E402
+import saves_ask  # noqa: E402
 import stack_size  # noqa: E402
 import squad_position  # noqa: E402
 import dev_warp  # noqa: E402
@@ -275,6 +276,7 @@ class Emitter:
         self.battle_spoils = battle_spoils.verified(mod)
         self.field = field.verified(mod)
         self.battle_music = battle_music.verified(mod)
+        self.saves_ask = saves_ask.verified(mod)
         self.stack_size = stack_size.verified(mod)
         self.squad_position = squad_position.verified(mod)
         self.appendage = appendage.verified(mod)
@@ -744,6 +746,8 @@ class Emitter:
                 emit(i, f'    if (menu_label) {{ c->x[1] = menu_label; {jump(mod_menu.RAW_SETTER,i)} }}')
             if self.save_pages and (hook := save_pages.site(self.mod, a)):
                 emit(i, '    ' + hook)
+            if self.saves_ask and (hook := saves_ask.site(self.mod, a)):
+                emit(i, '    ' + hook)
             if a in self.patched:
                 emit(i, patch(i, ins, a))
             elif k == 'op':
@@ -837,6 +841,8 @@ def chunk_text(name, number, emitter, fns):
     hook_header = '#include "appendage_glyph.h"\n' if any('appendage_glyph_' in s for s in body) else ''
     if any('rt_save_pages_' in s for s in body):
         hook_header += '#include "save_pages.h"\n'
+    if any('rt_saves_ask_' in s for s in body):
+        hook_header += '#include "saves_need.h"\n'
     if any('romfs_mod_declines' in s for s in body):
         hook_header += '#include "romfs_mods.h"\n'
     if any(call in s for call in mod_state.CALLS for s in body):

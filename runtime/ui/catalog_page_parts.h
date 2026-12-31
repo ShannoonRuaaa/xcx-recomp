@@ -13,6 +13,7 @@
 
 extern "C" {
 #include "mod_catalog.h"
+#include "mod_catalog_found.h"
 #include "ui_text.h"
 }
 
@@ -77,9 +78,14 @@ struct PartAt {
 };
 extern PartAt g_part;
 extern const char *g_row_word;   // the footer's word for A on the row under the cursor, NULL: Change
-static inline bool in_parts(const CatRow *r) { return (r->flags & CAT_F_PARTS) && !(r->flags & CAT_F_AVAILABLE); }
+// Whether the page's mod comes in parts, so that its second tab is Parts: the parts that are here, those of the library's entry, or
+// both. Not for one that is here in one piece while the library has it in parts: its tab is its own settings.
+bool in_parts(const CatRow *r);
 const CatSetting *part_setting(int row, const char *key);   // NULL: that part isn't here
 void parts_body(int row, const CatRow *r, float scale);
+const CatOwn *own_of_page(void);     // the files of the page's mod, NULL when they don't come from its own page
+void own_card(const CatRow *r, float scale);   // ... on the Overview: each part and where it is, and a file that isn't the one it should be
+void open_part_page(const CatRow *r, const char *page);   // a part's own page ("" the mod's) in the browser; the action bar says how it went
 void ask_remove(const char *part);   // the action bar asks about removing one part (its key), or the whole mod ("")
 
 // ---- small pieces

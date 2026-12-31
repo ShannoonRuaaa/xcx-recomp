@@ -287,6 +287,27 @@ class Box(Drawn):
         self.lit = lit
 
 
+class Notice(Box):
+    """A plate that stands out from the page: an amber bar and an exclamation mark at the left. Fill .inner, whose
+    controls go on theme.NOTICE_PLATE."""
+
+    def __init__(self, parent, desk):
+        super().__init__(parent, desk)
+        p = self.look.px
+        self.inner = Box(self, desk, fill=theme.NOTICE_PLATE)
+        self.inner.pack(fill='both', expand=True, padx=(p(78), p(22)), pady=p(14))
+
+    def draw(self, w, h):
+        p, amber = self.look.px, self.c(theme.NOTICE)
+        self.look.plate(self, 0, 0, w, h, self.c(theme.NOTICE_PLATE))
+        self.create_rectangle(0, 0 if self.look.game else p(10), p(6), h, width=0, fill=amber)
+        side, left = p(38), p(23)
+        top = (h - side) // 2
+        self.look.plate(self, left, top, side, side, amber)
+        self.create_text(left + side // 2, top + side // 2, text='!', font=self.look.fonts['text'],
+                         fill=self.c(theme.CAP_TEXT))
+
+
 class Panel(Box):
     """A part of a page. The glass style darkens the backdrop under it; the flat one shows no panel. Fill .inner."""
 

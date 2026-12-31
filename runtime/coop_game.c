@@ -9,6 +9,7 @@
 #include "coop_addon.h"
 #include "coop_bosses.h"
 #include "coop_enemies.h"
+#include "coop_facial.h"
 #include "coop_guest.h"
 #include "coop_lift.h"
 #include "coop_players.h"
@@ -37,7 +38,8 @@ enum {
 
 // An adapter message (COOP_WIRE_STATE): domain, type, two bytes of 0, a sequence number, then its fields. All go to
 // one station, and each is repeated until it is answered or out of date.
-enum { HEADER = 8, DOMAIN_SESSION = 0, DOMAIN_WORLD = 1 };     // 2 is the add-on's own (coop_addon.c)
+// A build that does not know a domain drops its messages (coop_game_message).
+enum { HEADER = 8, DOMAIN_SESSION = 0, DOMAIN_WORLD = 1, DOMAIN_LOOKS = 3 };    // 2 is the add-on's own (coop_addon.c)
 enum {
     TYPE_STATUS = 1,        // u8: the flags below, as they are now; repeated for as long as the room is there
     TYPE_TOPIC = 2,         // three u8: the session messages' value (coop_topic.h); repeated until its answer
@@ -62,6 +64,13 @@ enum {
                             // COOP_BOSS_REQUESTS records); how they are now, repeated, not answered
     TYPE_FIGHTS = 8,        // 8 bytes per enemy of the owner's that is fighting, its object's id (coop_enemies.h,
                             // COOP_ENEMIES_FIGHTING at most); how things are now, repeated, not answered
+};
+// DOMAIN_LOOKS: what the game's own data of a player has no room for. Every game tells every other.
+enum {
+    TYPE_FACIAL = 1,        // the player's mustache and beard (coop_facial.h, COOP_FACIAL_BYTES); how they are now, repeated,
+                            // not answered
+    TYPE_LEVELS = 2,        // the levels of the player and of the companions it shows (coop_players.h, COOP_LEVEL_BYTES);
+                            // how they are now, repeated, not answered
 };
 enum {
     STATUS_WORLD = 1,       // this game's player stands in the world
@@ -156,6 +165,13 @@ static struct {
     unsigned lift_count;
     uint64_t lifts_sent;
     uint32_t lifts_had[STATIONS + 1];
+    // the mustache and beard: what this game told last and when, and the sequence of the last ones taken from each station
+    uint8_t facial[COOP_FACIAL_BYTES];
+    uint64_t facial_sent;
+    uint32_t facial_had[STATIONS + 1];
+    uint8_t levels[COOP_LEVEL_BYTES];
+    uint64_t levels_sent;
+    uint32_t levels_had[STATIONS + 1];
     // a joined game's bosses: what it told last and when; the owner: the sequence of the last ones taken
     uint8_t bosses[COOP_BOSS_REQUESTS * COOP_BOSS_BYTES];
     unsigned boss_bytes;
@@ -175,14 +191,20 @@ static int registered;
 // in the open world beside the player's own story, so these callers hear no and do what they do offline. The
 // answers last as long as the game's session, which ends a little after the room: a story member that is built in
 // between is built as offline too.
-static int asks_for_follower(Cpu *c, uint32_t site) {
-    // the asked party entry is in a register of the caller; in the entry's character record a story member has bit 1
-    // of its mode set, this game's own player bit 0 and another game's player bit 5
+//
+// The names of a character's and a Skell's models are asked per party entry. In a session the entry of the character
+// this player controls is "myAvatar"; offline that is Cross's entry, whoever leads (main+0xc3d94). With a story member
+// in front the session's names call that member "myAvatar" and leave the member's own name to nobody, so the next
+// player who joins gets the member's group of model files while the member still stands, and the game stops on a
+// weapon with no skeleton. So each entry of this game's own party, the leader's too, keeps its offline name.
+static int asks_for_own(Cpu *c, uint32_t site) {
+    // the asked party entry is in a register of the caller; in the entry's character record the character this player
+    // controls has bit 0 of its mode set, a story member bit 1 and another game's player bit 5
     unsigned slot = (unsigned)c->x[site == 0xc5b20 ? 21 : 19];
     uint64_t records = 0;
     uint8_t mode = 0;
-    return slot >= 1 && slot <= 3 && coop_read(COOP_MAIN(0x1f90530), &records, sizeof records) &&
-           coop_read(records + 0x28 + 0xb0ull * slot + 0x12, &mode, 1) && (mode & 0x23) == 2;
+    return slot <= 3 && coop_read(COOP_MAIN(0x1f90530), &records, sizeof records) &&
+           coop_read(records + 0x28 + 0xb0ull * slot + 0x12, &mode, 1) && (mode & 3) && !(mode & 0x20);
 }
 // One of the game's "not now" conditions for a fast travel is a session, which a fast travel would leave. Two of the
 // askers decide about the player's own map: the map itself and the state it reads each frame. The asker's own caller is
@@ -199,9 +221,10 @@ static void answers(const char *owner_name) {
         {0x6b5a8, NULL, "a defeated enemy gives class points"},
         {0xfec64, NULL, "an enemy has its base experience"},
         {0xcff80, NULL, "the player's own quests go on"},
-        {0xc3b70, asks_for_follower, "a story member keeps its character model"},
-        {0xc3fd8, asks_for_follower, "a story member keeps its Skell's model"},
-        {0xc5b20, asks_for_follower, "a story member has its stand-in for scenes"},
+        {0xc3b70, asks_for_own, "a member of this party keeps its character model"},
+        {0xc3fd8, asks_for_own, "a member of this party keeps its Skell's model"},
+        {0xc5b20, asks_for_own, "a member of this party has its stand-in for scenes"},
+        {0xc3da4, NULL, "Cross's party entry is found whoever leads"},
         {0xf0c14, asks_for_travel, "the player can fast travel"},
         // a mission's host runs these for everybody; here each game has its own world so far
         {0xe5358, NULL, "a field action's gauge fills"},
@@ -289,7 +312,9 @@ static int replaced(const CoopPeer *from, const uint8_t *bytes, size_t size) {
 
 void coop_game_message(const CoopPeer *from, unsigned kind, const uint8_t *bytes, size_t size) {
     if (!registered || (kind != COOP_WIRE_CARRIER && kind != COOP_WIRE_STATE)) return;
-    if (kind == COOP_WIRE_STATE && (size < HEADER || (bytes[0] != DOMAIN_SESSION && bytes[0] != DOMAIN_WORLD))) return;
+    if (kind == COOP_WIRE_STATE &&
+        (size < HEADER || (bytes[0] != DOMAIN_SESSION && bytes[0] != DOMAIN_WORLD && bytes[0] != DOMAIN_LOOKS)))
+        return;
     plat_mutex_lock(&lock);
     if (kind == COOP_WIRE_STATE && bytes[0] == DOMAIN_SESSION && bytes[1] == TYPE_STATUS) {
         if (size > HEADER) told.status[from->station] = bytes[HEADER];
@@ -382,6 +407,7 @@ static void end(const char *why) {
     atomic_store(&range_now, COOP_RANGE_NONE);
     atomic_store(&joined_now, 0);
     coop_lift_stop();
+    coop_facial_stop();
     g.since = plat_now_ms();
     g.topic_quiet = g.late = 0;
 }
@@ -429,6 +455,11 @@ static void begin(Cpu *c, uint64_t controller, uint64_t now) {
     g.travels = coop_world_map_travels(&g.travel_id);
     g.lift_count = 0, g.lifts_sent = 0;
     memset(g.lifts_had, 0, sizeof g.lifts_had);
+    coop_facial_start();
+    memset(g.facial, 0, sizeof g.facial), g.facial_sent = 0;
+    memset(g.facial_had, 0, sizeof g.facial_had);
+    memset(g.levels, 0, sizeof g.levels), g.levels_sent = 0;
+    memset(g.levels_had, 0, sizeof g.levels_had);
     g.boss_bytes = 0, g.bosses_sent = 0;
     memset(g.bosses_had, 0, sizeof g.bosses_had);
     g.fight_count = 0, g.fights_sent = 0, g.fights_had = 0;
@@ -460,8 +491,9 @@ static void stations(Cpu *c, uint64_t actor, uint64_t now) {
             g.value_had[s] = 0;
             g.place_open &= ~(1u << s);
             g.travel_open &= ~(1u << s);
-            g.lifts_had[s] = 0, g.bosses_had[s] = 0;
+            g.lifts_had[s] = 0, g.bosses_had[s] = 0, g.facial_had[s] = 0, g.levels_had[s] = 0;
             coop_lift_left(s);
+            coop_facial_left(s);
             coop_bosses_left(s);
         }
         if (!g.seen[s] && arrival && (g.flags & STATUS_SESSION) && (g.room.status[s] & STATUS_SESSION) &&
@@ -470,7 +502,7 @@ static void stations(Cpu *c, uint64_t actor, uint64_t now) {
             g.seen[s] = arrival;
             coop_players_join(s);
             if (g.room.self == HOST) g.place_open |= 1u << s, g.place_sequence[s] = ++g.sequence, g.place_sent = 0;
-            g.lifts_sent = 0, g.fights_sent = 0;
+            g.lifts_sent = 0, g.fights_sent = 0, g.facial_sent = 0, g.levels_sent = 0;
             if (g.value_sequence) g.value_open |= 1u << s, g.value_sent = 0;
         }
     }
@@ -500,6 +532,8 @@ static void topic_send(Cpu *c, uint64_t now) {
 // WORLD_MS; another game gives them to its world once its player stands there (coop_world.c).
 static void travel_share(Cpu *c, uint64_t actor, uint64_t now);
 static void lifts_share(uint64_t now);
+static void facial_share(uint64_t now);
+static void levels_share(uint64_t now);
 static void bosses_share(uint64_t now);
 static void fights_share(uint64_t now);
 static void range_update(uint64_t actor, uint64_t now);
@@ -507,6 +541,8 @@ static void range_restart(void);
 static void world_share(Cpu *c, uint64_t actor, uint64_t now) {
     travel_share(c, actor, now);
     lifts_share(now);
+    facial_share(now);
+    levels_share(now);
     bosses_share(now);
     fights_share(now);
     if (g.room.self == HOST) {
@@ -717,6 +753,31 @@ static void lifts_share(uint64_t now) {
             domain_send(s, DOMAIN_WORLD, TYPE_LIFTS, g.sequence, f, n * COOP_LIFT_BYTES);
 }
 
+// The mustache and beard: every game tells every other its player's when they change and every WORLD_MS, so a member that
+// comes later and one that missed a message have them within a second (coop_facial.c).
+static void facial_share(uint64_t now) {
+    uint8_t f[COOP_FACIAL_BYTES];
+    if (!coop_facial_own(f)) return;
+    if (!memcmp(f, g.facial, sizeof f) && g.facial_sent && now - g.facial_sent < WORLD_MS) return;
+    memcpy(g.facial, f, sizeof f);
+    g.facial_sent = now;
+    g.sequence++;
+    for (unsigned s = 1; s <= STATIONS; s++)
+        if (g.seen[s] && s != g.room.self) domain_send(s, DOMAIN_LOOKS, TYPE_FACIAL, g.sequence, f, sizeof f);
+}
+
+// The levels (coop_players.c, "levels"), the same way.
+static void levels_share(uint64_t now) {
+    uint8_t f[COOP_LEVEL_BYTES];
+    if (!coop_players_levels(f)) return;
+    if (!memcmp(f, g.levels, sizeof f) && g.levels_sent && now - g.levels_sent < WORLD_MS) return;
+    memcpy(g.levels, f, sizeof f);
+    g.levels_sent = now;
+    g.sequence++;
+    for (unsigned s = 1; s <= STATIONS; s++)
+        if (g.seen[s] && s != g.room.self) domain_send(s, DOMAIN_LOOKS, TYPE_LEVELS, g.sequence, f, sizeof f);
+}
+
 // A joined game's bosses that wait for the owner's: told to the owner when they change and every WORLD_MS.
 static void bosses_share(uint64_t now) {
     if (g.room.self == HOST || !g.seen[HOST]) return;
@@ -757,6 +818,15 @@ static int take(Cpu *c, const Message *m) {
         return 1;
     }
     uint32_t sequence = sequence_of(m);
+    if (m->bytes[0] == DOMAIN_LOOKS) {
+        if (m->bytes[1] == TYPE_FACIAL && (!g.facial_had[s] || (int32_t)(sequence - g.facial_had[s]) > 0) &&
+            coop_facial_given(s, m->bytes + HEADER, m->size - HEADER))
+            g.facial_had[s] = sequence;
+        if (m->bytes[1] == TYPE_LEVELS && (!g.levels_had[s] || (int32_t)(sequence - g.levels_had[s]) > 0) &&
+            coop_players_levels_given(s, m->bytes + HEADER, m->size - HEADER))
+            g.levels_had[s] = sequence;
+        return 1;
+    }
     if (m->bytes[0] == DOMAIN_WORLD) {
         const uint8_t *f = m->bytes + HEADER;
         if (m->bytes[1] == TYPE_LIFTS) {    // from every station
@@ -924,7 +994,7 @@ static void run(Cpu *c, uint64_t now) {
         rt_log("coop: the game's play session: %s, %u of %u players in the game's list", g.up ? "up" : "starting",
                players, shown);
     }
-    if (g.up) coop_players_update(c, actor), coop_enemies_update(c, actor);
+    if (g.up) coop_players_update(c, actor), coop_facial_update(), coop_enemies_update(c, actor);
     world_share(c, actor, now);
     if (!g.up && now - g.since > START_MS) {
         end("it was not up in time");

@@ -4,17 +4,39 @@
 //
 // The strip at the top of the catalog and the boxes are ui/catalog_queue.cpp; this is their model. Menu thread.
 #pragma once
+#include "mod_catalog_collections.h"
 #include "mod_catalog_need.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+#define CAT_QUEUE_NOTE 1024
 #define CAT_QUEUE_MAX 64
 
 // Adds an install the player said yes to; turn_on: the mod and what it needs go on once they are here. 1 when it was added or is
 // in the queue already; 0 when the plan has nothing to download or can't be had, or the queue is full.
 int cat_queue_add(const CatGetPlan *plan, int turn_on);
+// The same, turned on for a collection (its id, "" none): what really goes on is noted as the collection's.
+// One that is in the queue already is noted too, unless it goes on because the player asked for the mod itself.
+int cat_queue_add_for(const CatGetPlan *plan, int turn_on, const char *collection);
+
+// The same for files the player downloaded (mod_files.h), one for each item of plan, as cat_own_plan and cat_own_files give them:
+// malloc'ed, and taken in any case. NULL: one of them is gone, which the note says. The files of an install that is in the queue are
+// not added twice, which the note says too; others of the same mod are. entry, name: the mod they are of. An update stays on or off
+// as it is.
+struct ModFile;
+int cat_queue_add_files(const CatGetPlan *plan, int turn_on, const char *entry, const char *name, struct ModFile *files);
+// The same for a setup that was applied: it goes on.
+int cat_queue_add_setup(const CatGetPlan *plan);
+// Another setup takes its place, or all mods go off: its installs end, and its load order (cat_queue_order). One the player also asked
+// for by hand, or for a collection, stays as it was asked for.
+int cat_queue_end_setup(void);   // how many it ended
+
+// The load order the mods in the queue take their places in, the winning one first: set again when one of them has turned on, until
+// the queue is empty. n 0: none.
+void cat_queue_order(const char (*ids)[CAT_ID], int n);
+
 // Each frame of the menu's overlay, the catalog open or not; cheap while there is nothing to install. now: milliseconds.
 void cat_queue_tick(uint64_t now);
 
@@ -53,8 +75,11 @@ void cat_queue_cancel(void);
 int cat_queue_waits(const char *id);
 
 // Something to tell about an install that ended other than asked: installed but still off, or the player's own copy was kept.
-// Once each. plain: it is no fault. 0 when there is nothing.
+// Once each, at most CAT_QUEUE_NOTE bytes: a mod's own sentence about saves may be in it. plain: it is no fault. 0 when there is nothing.
 int cat_queue_note(char *out, size_t cap, int *plain);
+
+// The mods the queue has turned on for collection id since the last call, once each; 0 when none.
+int cat_queue_collection_on(char id[CAT_ID], CatIdList *out);
 
 #ifdef __cplusplus
 }

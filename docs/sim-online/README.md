@@ -14,7 +14,7 @@ limits are in [design.md](design.md#cost-and-limits).
 Connect to Server works and Quick Assignment puts you in a squad of BLADEs generated on this computer: a pool of
 players with names, looks, levels, classes, gear and habits of their own, who come and go with the real clock and grow
 over real weeks, shown in the game's own Player List, with an hourly squad task they work on with you. One Online
-mode row decides who serves each Online option, so a co-op add-on can take over any of them. More parts follow,
+mode row decides who serves each Online option, so co-op can take over any of them. More parts follow,
 each with its own pages.
 
 ![The game's squad screen with the squad choices.](../images/sim-online-squad.webp)
@@ -24,7 +24,7 @@ each with its own pages.
 
 | Page | For | What it covers |
 |---|---|---|
-| [settings.md](settings.md) | players | every setting, its `xcx.ini` key and what it changes |
+| [settings.md](settings.md) | players | every online setting, its `xcx.ini` key and what it changes |
 | [squad-and-pool.md](squad-and-pool.md) | players, reviewers | connecting, the BLADE pool, the squad over the day, levels and pace |
 | [builds-and-looks.md](builds-and-looks.md) | players, reviewers | how each BLADE's class, gear, arts, skills, soul voices and look are chosen |
 | [squad-tasks.md](squad-tasks.md) | players, reviewers | hourly squad tasks without a server |
@@ -47,5 +47,5 @@ each with its own pages.
 ## What it is not
 
 - **Not a server.** There is no networking, no shared world between computers, no accounts.
-- **Not co-op.** Playing with real people is a separate add-on's job. Simulated online is built to live beside one:
-  see [coop.md](coop.md).
+- **Not co-op.** Its BLADEs are simulated. To play with real people, see [playing co-op with friends](../coop-with-friends.md)
+  and [split screen](../split-screen.md); [coop.md](coop.md) says how the two work side by side.

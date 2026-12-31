@@ -5,6 +5,7 @@ rows.
 
 Builds tests/mod_catalog_deps_check.c, which includes the two files. menu_text there gives the real texts of
 runtime/ui_text.c, written into a header here. The other language must have the same %s in the same order.
+tests/mod_catalog_deps_threads_check.c calls it from several threads at once.
 """
 import os
 import re
@@ -61,6 +62,17 @@ class ModCatalogDepsTest(unittest.TestCase):
                                timeout=30)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn('ok', r.stdout)
+
+    def test_several_threads_at_once(self):
+        """The rows are built on one thread and switched on another: each must get what its own rows say."""
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / ('mod_catalog_deps_threads_check' + ('.exe' if os.name == 'nt' else ''))
+            san = ['-static'] if os.name == 'nt' else ['-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
+            subprocess.run([clang(), '-O1', '-std=gnu17', '-pthread', '-Wall', '-Wextra', '-Werror', *san, f"-I{ROOT / 'runtime'}",
+                            str(ROOT / 'tests/mod_catalog_deps_threads_check.c'), str(ROOT / 'runtime/mod_catalog_deps.c'),
+                            str(ROOT / 'runtime/mod_catalog_version.c'), '-o', str(exe)], check=True)
+            r = subprocess.run([str(exe)], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60)
+            self.assertEqual((r.returncode, r.stdout.splitlines()), (0, [f'list {i}: 0 wrong' for i in range(4)]), r.stderr)
 
 
 if __name__ == '__main__':

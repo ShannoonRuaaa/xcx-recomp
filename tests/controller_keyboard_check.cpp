@@ -101,6 +101,10 @@ extern "C" int controller_keyboard_checks(void) {
     check(key(1, 0) == 0 && !strcmp(g_text_buf, "q"), "reopened text is selected for replacement");
     begin("Keep", 10, 1, 1u << 1); key(4, 0); check(!strcmp(g_text_buf, "Keep"), "disabled grid character preserves selection");
     begin("", 10, 0, 0, 1); key(1, 0); key(0, 2); check(!strcmp(g_text_buf, "3"), "numeric validation shared by grid");
+    begin("", 80, 0, 0, SWKBD_ADDRESS); key(0, 0); key(3, 6); key(3, 7); key(3, 8); key(4, 0);
+    check(!strcmp(g_text_buf, "1.:, "), "an address entry has its punctuation on the grid");
+    key(1, 0); key(3, 1); type("a-2");
+    check(!strcmp(g_text_buf, "1.:, 2"), "and takes no letters");
     begin("Cross"); test_buttons = 1ull << B_A; tick(); tick(); tick();
     check(!strcmp(g_text_buf, "q"), "held activation inserts once"); test_buttons = 0; tick();
     menu_text_begin("Name test", "Held", 10, 1, 0, 0);

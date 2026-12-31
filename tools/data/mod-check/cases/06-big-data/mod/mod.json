@@ -14,5 +14,8 @@
         ]
       }
     ]
+  },
+  "saves_need": {
+    "which": "every"
   }
 }

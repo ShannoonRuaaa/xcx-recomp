@@ -8,6 +8,7 @@
   "scope": "all",
   "coop": "local",
   "applies": "live",
+  "saves_need": {"which": "none"},
   "card": {
     "author": "TechnoOerba",
     "tagline": "Take the loot and keep going.",

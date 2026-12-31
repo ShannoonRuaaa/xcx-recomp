@@ -101,7 +101,7 @@ int tool_run(const ToolRun *t, char *out, size_t cap) {
         if (over) {
             DWORD c = 1;
             GetExitCodeProcess(p.hProcess, &c);
-            code = c > 255 ? 255 : (int)c;
+            code = c == 0xC000013A || c == 0x40010004 ? 130 : c > 255 ? 255 : (int)c;   // the user's session ends, or Ctrl+C: 130, as on Linux
         } else if (t->stop && t->stop()) code = TOOL_STOPPED;
         else if (plat_now_ms() >= end) code = TOOL_TOO_LONG;
         else continue;

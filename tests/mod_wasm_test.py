@@ -345,6 +345,17 @@ class ModWasm(unittest.TestCase):
             self.assertEqual(self.did[name], did, name)
         print('\n' + re.search('^time.*', out, re.M)[0])
 
+    def test_the_mod_that_crashed_is_known(self):
+        """A crash in a mod's library, as the crash report sees it: the library's own name says nothing of the mod."""
+        self.three()
+        self.add('zone-tally', 'zone-tally')
+        for mod in ('calls-c', 'zone-tally'):
+            out = self.run_mods(0, CRASH=mod)
+            self.assertRegex(out, rf'(?m)^crash: .* in \S+, the mod is {mod}$')
+            self.assertNotIn('in the game', out)
+        out = self.run_mods(0, CRASH='calls-c', CRASH_CLOSED='1')
+        self.assertEqual(re.findall('^library: (.*)', out, re.M), ['calls-c', "nobody's"])
+
     def test_memory_is_given_back(self):
         self.add('calls-c', 'calls')
         self.add('tally-c', 'tally')

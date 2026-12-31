@@ -19,7 +19,8 @@ from run_suite import log_lines, step_lines
 # Replay on its own thread) are left out.
 TABS = {
     'display': ['XCX_FULLSCREEN', 'XCX_WINDOW_SIZE', 'XCX_OUTPUT_RES', 'XCX_VK_PRESENT', 'XCX_FPS_LIMIT',
-                'XCX_CUTSCENE_30', 'XCX_GPU_INDEX', 'XCX_PICTURE_FIT', 'XCX_BRIGHTNESS', 'XCX_HDR',
+                'XCX_CUTSCENE_30', 'XCX_GPU_INDEX', 'XCX_PICTURE_FIT', 'XCX_BRIGHTNESS',
+                'XCX_COLOR_CONTRAST', 'XCX_COLOR_SATURATION', 'XCX_HDR',
                 'XCX_HDR_PEAK_NITS', 'XCX_HDR_GAME_NITS', 'XCX_HDR_UI_NITS', 'XCX_HDR_HUE', 'XCX_HDR_GAMMA',
                 'XCX_PERF_OVERLAY', 'XCX_PERF_OVERLAY_SCALE'],
     'graphics': ['XCX_OPERATION_MODE', 'XCX_RENDER_SCALE', 'XCX_UPSCALER', 'XCX_SHARPNESS', 'XCX_ANISO',

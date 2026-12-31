@@ -106,6 +106,7 @@ size_t swkbd_utf8_to_utf16(const char *s, uint16_t *out, size_t cap) {
 // bits as the applet's: 1 space, 2 '@', 3 '%', 4 '/', 5 '\', 6 digits.
 int swkbd_allowed(uint16_t c, uint32_t disabled, int digits_only) {
     int digit = c >= '0' && c <= '9';
+    if (digits_only == SWKBD_ADDRESS) return digit || c == '.' || c == ':' || c == ',' || c == ' ';
     if (digits_only && !digit) return 0;
     if (c < 0x20 || c == 0x7f) return 0;
     if ((disabled & 1u << 1 && c == ' ') || (disabled & 1u << 2 && c == '@') || (disabled & 1u << 3 && c == '%')) return 0;

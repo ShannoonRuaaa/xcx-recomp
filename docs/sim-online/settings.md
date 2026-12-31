@@ -1,4 +1,4 @@
-# Simulated online: settings
+# Online settings
 
 In the F1 menu, **Game** tab, **Online** group, and in `xcx.ini`, section `[game]`.
 
@@ -6,6 +6,13 @@ In the F1 menu, **Game** tab, **Online** group, and in `xcx.ini`, section `[game
 |---|---|---|---|---|
 | Online mode | `online_mode` | `off`, `simulated`, `coop`, `hybrid` | `off` | at once from Off and at the title screen; else at the title screen, or at the next start (below) |
 | Squad activity | `sim_activity` | `quiet`, `steady`, `lively` | `steady` | within a few seconds |
+| Co-op players | `coop_players` | `2` to `4` | `2` | to the next room you create |
+| Open to other computers | `coop_network` | `0`, `1` | `0` | to the next room you create |
+| Port | `coop_port` | `0` to `65535` | unset | to the next room you create or join |
+| Address | `coop_address` | up to three addresses | unset | to the next room you create or join |
+
+The four co-op rows need Online mode Co-op or Hybrid. [Playing co-op with friends](../coop-with-friends.md) says what to set.
+Two players on one PC have a group of their own below, **Split screen** ([split screen](../split-screen.md)).
 
 ![The Online mode row in the F1 menu's Game tab.](../images/sim-online-mode-row.webp)
 *Online mode row*
@@ -15,12 +22,13 @@ In the F1 menu, **Game** tab, **Online** group, and in `xcx.ini`, section `[game
 - **Off** (default): online play as the game has it. Connect to Server says it can't connect and no simulated squad
   exists. The one file simulated online writes is the text copy for the load's online prompt (below).
 - **Simulated:** Connect to Server works and Quick Assignment puts you in a squad simulated on this computer. The
-  other squad options (Play with Friends, the private squads) give the game's offline answers until the parts that
-  fill them are in.
-- **Co-op** and **Hybrid** are for a co-op add-on that plays with real people ([coop.md](coop.md)). All four values
-  are listed; without an add-on, Co-op and Hybrid show "Coming soon" under the value and run as Simulated. In both, the
-  options the add-on doesn't serve are simulated, so Connect to Server and Quick Assignment work. Hybrid keeps the
-  Quick Assignment squad simulated even when the add-on serves it; Co-op hands it to the add-on. With an add-on, both
+  other squad options (Play with Friends, the private squads) give the game's offline answers.
+- **Co-op** and **Hybrid** are for playing with real people ([playing co-op with friends](../coop-with-friends.md)), through
+  the co-op add-on that comes with the game. Co-op is an alpha: the row reads "Co-op (alpha)", and for both modes the
+  line under the value points to Make a bug report. With `coop_addon = 0` in `xcx.ini` the add-on stays out, and both
+  run as Simulated. In both, the options the add-on doesn't serve ([coop.md](coop.md)) are simulated, so Connect to
+  Server and Quick Assignment work. Hybrid keeps the Quick Assignment squad simulated even when the add-on serves it;
+  Co-op hands it to the add-on. Both
   open Connect to Server before the story does.
 - A change switches the owner table, the patch set and our rows in the game's text together. From Off, a change
   applies at once, in the world too, and at the title screen any change does (but for the case below). In the world in
@@ -38,9 +46,8 @@ Play Style setting (System > Settings > Online) says otherwise. In every Online 
 **Simulated Online (Solo)**, **Co-op (Play with Friends)** and **Play in Offline Mode**. The choice sets the Online
 mode row (and `xcx.ini`) and applies at that load, but for the stand-in session case above. Simulated Online connects
 into a simulated squad, Co-op hands what the co-op add-on serves to it (the connection too, when it serves that),
-Offline loads offline. With an add-on, Co-op opens the squad screen on the first card the add-on serves (Create
-Private Squad with the built-in one, which makes a room friends join with its passcode; Play in Private Squad joins
-one). Without an add-on, Co-op is grayed and the message says "coming soon", as the F1 row does. While a mod that isn't for
+Offline loads offline. Co-op opens the squad screen on Create Private Squad, which makes
+a room friends join with its passcode; Play in Private Squad joins one. With `coop_addon = 0`, Co-op is grayed. While a mod that isn't for
 co-op runs ([coop.md](coop.md)), Co-op and Hybrid are grayed too, and the message gives that reason.
 
 The game's next question, whether to show the box at every load, keeps its meaning: Hide after an online choice

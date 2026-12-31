@@ -76,6 +76,14 @@ class Settings(unittest.TestCase):
    (d/'main.lua').write_text("return {init=function() host.settings.register{version=1,id='page',title='Queue',fields={"+fields+"}} end,events={['host.started']=function()end},shutdown=function()end}")
    commands+=['--queue=%s:f%d:1'%(id,i) for i in range(8)]
   (self.packages/'enabled.txt').write_text('\n'.join(ids));out=self.run_host(*commands,'--drain');self.assertEqual(out.count('submitted queue4'),8);self.assertIn('submitted queue4 f0 0',out)
+  # the host's own (a setup that is applied): room for every field, with no settings page open and the menu closing
+  out=self.run_host('--close',*[c.replace('--queue=','--hosts=') for c in commands],'--dump','--drain')
+  self.assertNotRegex(out,r'submitted \S+ \S+ 0');waiting,done=out.split('snapshot pending=40')
+  for m in ids:self.assertIn(f'dirty {m} 1',done.split('snapshot pending=0')[0]);self.assertIn(f'dirty {m} 0',done.split('snapshot pending=0')[1])
+  self.assertEqual({v for (m,f),v in self.values(done).items() if m in ids},{1});out=self.run_host();self.assertEqual({v for (m,f),v in self.values(out).items() if m in ids},{1})
+ def test_host_change_outlives_the_menu(self):
+  out=self.run_host('--hosts=alpha:strength:41','--queue=beta:size:7','--close','--drain');values=self.values(out);self.assertEqual((values['alpha','strength'],values['beta','size']),(41,self.values(self.run_host())['beta','size']))
+  self.assertIn('alpha changed strength 41',out);self.assertEqual(self.values(self.run_host())['alpha','strength'],41)
 
  # ---- page version 2 (runtime/mod_page.c, the validator mod.json pages use too)
  V2="""{version=2,id='opts',title='Options',description='A page.',x_note=nil,

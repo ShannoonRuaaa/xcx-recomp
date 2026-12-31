@@ -114,6 +114,11 @@ void vk_present_blit(VkImage src, VkImageLayout layout, VkFormat fmt, int w, int
 int vk_fsr_record(VkCommandBuffer cb, unsigned slot, VkImage src, VkFormat fmt, int sw, int sh, const int crop[4],
                   VkImage dst, int dx, int dy, uint32_t dw, uint32_t dh);
 void vk_fsr_release(void);   // before the device goes away
+// Color adjustment on the SDR present (vk_color.c): src's crop with contrast and saturation applied
+// (XCX_COLOR_*, at the neutral values nothing is recorded), as RGBA16F of the crop's size; VK_NULL_HANDLE = nothing
+// recorded, the caller uses src. Takes the place of vk_hdr_encode on an HDR10 swapchain.
+VkImage vk_color_record(VkCommandBuffer cb, unsigned slot, VkImage src, VkFormat fmt, const int crop[4]);
+void vk_color_release(void);   // before the device goes away
 // HDR output (vk_hdr.c). vk_hdr_wanted: XCX_HDR, read once. vk_hdr_surface_format: the HDR10 surface format when wanted
 // and offered (1). vk_hdr_set_active: gfx_present.c says whether the swapchain is HDR10 (vk_hdr_active). vk_hdr_encode:
 // src's crop with the game's highlights put back, as PQ code values (RGBA16F, crop {0, 0, w, h}); VK_NULL_HANDLE = nothing

@@ -91,13 +91,18 @@ static int f_screen(int what, uint32_t a, uint32_t b, const WasmModFeed *feed, u
 static void f_host(WasmPageMeasure m, void *user) { WANT(m && !user, "the measure"); }
 static const char *f_missed(int side) { return side == WASM_MOD_SCREEN ? fake.missed : NULL; }
 static const WasmModApi api = {.abi = WASM_MOD_ABI, .start = f_start, .steps_used = f_steps, .missed = f_missed, .end = f_end, .screen = f_screen, .screen_host = f_host, .keep_host = f_keep}, no_page = {.abi = WASM_MOD_ABI, .start = f_start, .end = f_end};
-void *wasm_lib_open(const char *sha, const WasmModApi **out, const char **why) {
+void *wasm_lib_open(const char *sha, const char *id, const WasmModApi **out, const char **why) {
     *why = "it was not made";
+    WANT(!strcmp(id, mod.row.id), "opened for %s", id);
     if (*sha == 'x') return *out = &api, NULL;
     *out = *sha == 'n' ? &no_page : &api;
     return fake.open++, &fake;
 }
-void plat_lib_close(void *lib) { WANT(lib == &fake, "another library"); fake.open--; }
+void wasm_lib_close(void *lib, const char *id) {
+    if (!lib) return;
+    WANT(lib == &fake && !strcmp(id, mod.row.id), "another library, or closed for %s", id);
+    fake.open--;
+}
 const char *wasm_stop_text(int code, char *buf, size_t cap) { snprintf(buf, cap, "stopped with %d", code); return buf; }
 static float measure(void *u, int w, const char *t, uint32_t l, float s, float x, float y) { (void)u, (void)w, (void)t, (void)l, (void)s, (void)x, (void)y; return 0; }
 

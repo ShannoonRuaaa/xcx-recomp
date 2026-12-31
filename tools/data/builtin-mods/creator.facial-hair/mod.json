@@ -1,0 +1,78 @@
+{
+  "id": "creator.facial-hair",
+  "version": "1.0.0",
+  "all_or_nothing": true,
+  "build": "facial-hair",
+  "features": [
+    "creator-facial-hair"
+  ],
+  "requires": [
+    "creator-facial-hair",
+    "mod-builds"
+  ],
+  "scope": "all",
+  "coop": "local",
+  "saves_need": {"which": "none"},
+  "applies": "live",
+  "card": {
+    "author": "WarpedEdge",
+    "tagline": "Every mustache and beard, on every male face.",
+    "points": [
+      "4 mustaches and 8 beards on every male face in the character creator",
+      "Mix them: any mustache with any beard",
+      "Each one has its picture in the list and takes your hair color",
+      "The game makes the files from your own game, in about a minute while you play",
+      "Turn it off and your picks are kept for next time"
+    ],
+    "category": "visuals",
+    "tags": [
+      "facial-hair",
+      "avatar",
+      "character-creator"
+    ],
+    "cover": "pictures/cover.jpg",
+    "gallery": [
+      {
+        "file": "pictures/off.jpg",
+        "caption": "Off: the game's own facial hair for this face",
+        "text": {
+          "zh-Hans": "关闭：游戏为这张脸型提供的胡须"
+        }
+      },
+      {
+        "file": "pictures/beards.jpg",
+        "caption": "On: every beard, on the same face",
+        "text": {
+          "zh-Hans": "开启：同一张脸型可选择全部下巴胡须"
+        }
+      },
+      {
+        "file": "pictures/mustaches.jpg",
+        "caption": "Mustaches are picked on their own",
+        "text": {
+          "zh-Hans": "嘴边胡须可以单独选择"
+        }
+      },
+      {
+        "file": "pictures/field.jpg",
+        "caption": "In the game, as you made it",
+        "text": {
+          "zh-Hans": "游戏中的效果与创建时一致"
+        }
+      }
+    ],
+    "text": {
+      "zh-Hans": {
+        "name": "胡须样式",
+        "tagline": "每张男性脸型，都能选择所有胡须。",
+        "points": [
+          "角色创建时，每张男性脸型都有4种嘴边胡须和8种下巴胡须",
+          "嘴边胡须和下巴胡须可以任意搭配",
+          "列表中每种都有图片，颜色随发色变化",
+          "游戏用你自己的游戏文件制作，大约一分钟，期间可以继续游戏",
+          "关闭后，你的选择会为下次保留"
+        ]
+      }
+    }
+  }
+}

@@ -13,6 +13,9 @@
 //       other                           from now on the notes about stored values are in another language
 //       wait                            1.1 s, so the next get reads mod.json again
 //       swap:<folder>                   <folder>/mod.json.next replaces <folder>/mod.json
+//       keep:<folder> back:<folder>     its values file is copied aside; the copy is put back
+//       gone:<folder>                   its mod.json is deleted
+//       reread                          mod_data_pages_reread
 //       ini:<folder>                    "ini <the values file, lines joined by |>" or "ini -"
 #define XCX_MOD_PAGES_TESTING
 #include "../runtime/mod_page.c"
@@ -129,6 +132,20 @@ int main(int argc, char **argv) {
                 remove(b);
                 printf("swap %d\n", !rename(a, b));
             }
+            else if (!strcmp(p[0], "gone") && n >= 2) {
+                char a[1400];
+                snprintf(a, sizeof a, "%s/%s/mod.json", argv[2], p[1]);
+                remove(a);
+            } else if ((!strcmp(p[0], "keep") || !strcmp(p[0], "back")) && n >= 2) {
+                char a[1400], b[1400];
+                uint64_t size = 0;
+                const int back = !strcmp(p[0], "back");
+                snprintf(a, sizeof a, "%s/%s.ini%s", argv[3], p[1], back ? ".kept" : "");
+                snprintf(b, sizeof b, "%s/%s.ini%s", argv[3], p[1], back ? "" : ".kept");
+                char *t = (char *)plat_file_read(a, &size);
+                if (!t || !plat_file_write_atomic(b, t, (size_t)size)) return printf("can't copy %s\n", a), 1;
+                free(t);
+            } else if (!strcmp(p[0], "reread")) mod_data_pages_reread();
             else if (!strcmp(p[0], "ini") && n >= 2) {
                 char path[1400];
                 uint64_t size = 0;

@@ -47,7 +47,8 @@ class RomfsModsTest(unittest.TestCase):
                              avatar_beard.TABLE_TEXT)
             stub.append(str(table))
         subprocess.run([clang(), '-std=gnu11', '-O1', '-Wall', f'-I{rt}', f'-I{rt / "platform"}', *stub,
-                        str(ROOT / 'tests/romfs_mods_check.c'), str(rt / f'platform/{plat}.c'),
+                        str(ROOT / 'tests/romfs_mods_check.c'), str(ROOT / 'tests/mod_room_stub.c'),
+                        str(rt / f'platform/{plat}.c'),
                         str(rt / 'platform/common.c'), *libs, '-o', str(exe)], check=True)
         mods = tmp / 'mods'
         for mid in ('a', 'b'):
@@ -72,7 +73,7 @@ class RomfsModsTest(unittest.TestCase):
                     'b/f/fail.bin', 'a/f/failonly.bin.xpatch',
                     # mods whose requirements are unmet (runtime/mod_state.c's mod_requires_unmet stands in)
                     'needy/f/needy_only.bin', 'badlist/f/badlist_only.bin',
-                    'numbered/f/numbered_only.bin', 'made/f/made_only.bin', 'waits/f/waits_only.bin',
+                    'numbered/f/numbered_only.bin', 'made/f/made_only.bin', 'alone/f/alone_only.bin', 'waits/f/waits_only.bin',
                     # all or nothing (runtime/mod_whole.c stands in): another game version, a file that doesn't fit
                     'oldgame/f/oldgame_only.bin', 'unfit/f/unfit_only.bin',
                     # placement files: a patch of one no mod combines is served; one of a combined file is left out

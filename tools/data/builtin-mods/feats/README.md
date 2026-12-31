@@ -11,12 +11,7 @@
 
 Open the game's menu and choose **Intel**, then **Feats**, the last in the list.
 
-## Works with
-
 Other mods can add a section of their own to Feats. It shows while that mod is on.
-
-<!-- works-with: kill-chain -->
-Adds a Kill Chain section with two records: **Longest kill chain** and **Gold at the top of a chain**.
 
 ## If you turn it off
 

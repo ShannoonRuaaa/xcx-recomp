@@ -14,6 +14,7 @@
   "scope": "all",
   "coop": "local",
   "applies": "live",
+  "saves_need": {"which": "none"},
   "card": {
     "author": "TechnoOerba",
     "tagline": "Enemy entries fill in as you defeat them, like on Wii U.",

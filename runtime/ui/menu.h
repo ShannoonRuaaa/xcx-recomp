@@ -30,6 +30,7 @@ void menu_toggle(void);                   // F1 / Esc on the keyboard, Minus+Plu
 void menu_escape(void);                   // Esc: closes the Feats screen when it is up, else menu_toggle
 int menu_keys_off(void);                  // 1 while the menu's keys (F1, Esc, F10, F2, F3, F5, F6, the screenshot's) do nothing: XCX_FAKE_PAD runs
 int menu_pad_last(void);                  // 1 when the caps show a pad's buttons, 0 the keyboard's keys (the present path)
+int menu_mouse_last(void);                // 1 when a mouse button was the last thing pressed, not a key or a pad (the present path)
 void menu_perf_cycle(void);               // F10: the performance overlay off, fps, full
 // F3, F5 and F6: the Cheats tab (again closes the menu; with cheats off, their switch on the Game tab), the next display
 // mode, the next presentation. They act at the next present, and not over a text entry, a prompt or a key being bound.
@@ -81,6 +82,7 @@ typedef struct {
 int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const char **shot);
 // Records the frame menu_overlay_frame laid out into cb, which is inside dynamic rendering on the image.
 void menu_overlay_draw(VkCommandBuffer cb);
+void menu_fonts_again(void);               // any thread, while nothing presents: the fonts are built anew at the next frame
 void menu_vk_release(void);               // before the device goes away (gfx_window_release_vk)
 
 // ---- what the menu asks of the platform side (gfx_window_win.c, gfx_window_sdl.c)

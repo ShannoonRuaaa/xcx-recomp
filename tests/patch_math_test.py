@@ -350,6 +350,10 @@ class PatchMathParserTest(unittest.TestCase):
             self.assertEqual(w[0], orig_w)
             self.assertEqual(patches.emit_call_c(w[1]), f'FP_SETS({dst}, rt_ema_gain(VSF32({dst}), {p4c}));')
         self.assertEqual(m[0x70000b426c][0][1], [0x5ea0d801, 0x529999c9, 0x72a7b989, 0x1e270128, 0x2ea11c08])
+        # Emitters that ignore the scaled step (Soul Voice rings): s10 *= page[+0x4c], left out in a pre-warm (x20 set)
+        self.assertEqual(orig[0x286974], 0xb4000860)
+        self.assertEqual(m[0x7000286974][0][1], [
+            ('to', 0xb5000014, 4), patches.adrp(0x7000286974, t.page, 8), 0xbd404d00, 0x1e20094a, 0xb4000860])
         # Every allow-listed helper in PATCH_HELPERS has at least one caller in patches-upd.txt
         used = {w[1] for alts in m.values() for _, repl in alts for w in repl
                 if isinstance(w, tuple) and w[0] == 'call'}

@@ -16,7 +16,7 @@ run([a.cc,*flags,'-std=gnu11',ROOT/'tests/actions/abi_probe.c',ROOT/'runtime/mod
 source=[ROOT/'runtime'/n for n in ['mod_menu.c','mod_native_ui.c','mod_provider.c','mod_provider_platform.c','mod_package.c','mod_settings.c','mod_page.c','sha256.c']]+[ROOT/'tests/online_addon_stub.c']
 source.append(ROOT/'tests/mods/game_stub.c')  # the game side of the Lua host (runtime/mod_game.h)
 if WIN:
- (BUILD/'io.c').write_text('#include <stddef.h>\nvoid plat_file_mkdir_p(const char*p){(void)p;} int plat_file_write_atomic(const char*p,const void*d,size_t n){(void)p;(void)d;(void)n;return 0;} int plat_fs_kind(const char*p){(void)p;return -1;} int plat_fs_rename(const char*a,const char*b,int d){(void)a;(void)b;(void)d;return 5;} int plat_fs_replace(const char*a,const char*b){(void)a;(void)b;return 5;}\n');io=BUILD/'io.c'
+ (BUILD/'io.c').write_text('#include <stddef.h>\nvoid plat_file_mkdir_p(const char*p){(void)p;} int plat_file_write_atomic(const char*p,const void*d,size_t n){(void)p;(void)d;(void)n;return 0;} int plat_file_exists(const char*p){(void)p;return 0;} void plat_file_delete(const char*p){(void)p;} int plat_fs_kind(const char*p){(void)p;return -1;} int plat_fs_rename(const char*a,const char*b,int d){(void)a;(void)b;(void)d;return 5;} int plat_fs_replace(const char*a,const char*b){(void)a;(void)b;return 5;}\n');io=BUILD/'io.c'
 else:io=ROOT/'tests/mods/settings_io.c'
 run([a.cc,*flags,'-std=gnu11','-DXMP_STOP_TIMEOUT_MS=100',ROOT/'tests/actions/native_driver.c',*source,io,*([] if WIN else ['-ldl']),'-o',BUILD/('native'+EXE)])
 lua=ROOT/'build/lua-src'

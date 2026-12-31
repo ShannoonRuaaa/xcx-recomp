@@ -1,7 +1,7 @@
 {
-  "about": "A mod.json of 70 KB without a script",
+  "about": "A mod.json of 70 KB without a script, whose saves need the mod",
   "pad": {"mod.json": 70000},
   "game": {"rules": "used"},
   "notes": [],
-  "setup": {"kind": "romfs"}
+  "setup": {"kind": "romfs", "saves": "every"}
 }

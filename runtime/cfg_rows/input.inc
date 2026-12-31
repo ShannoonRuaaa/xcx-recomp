@@ -10,6 +10,8 @@ CFG_ROW("RUMBLE_TRIGGERS", "input", "0", "0|1", LIVE)
 CFG_CREDIT("RUMBLE_TRIGGERS", NULL, "jmars125", "TotK Recomp")
 CFG_ROW("PAD_LAYOUT", "input", "auto", "auto|nintendo|xbox", LIVE)
 CFG_CREDIT("PAD_LAYOUT", NULL, "jmars125", "TotK Recomp")
+CFG_ROW("PAD_BACKGROUND", "input", "auto", "auto|0|1", RESTART)   // gamepad input while the window has no focus: auto, off or on
+CFG_CREDIT("PAD_BACKGROUND", NULL, "ShannoonRuaaa", "TotK Recomp")
 CFG_ROW("KEY_LAYOUT", "input", "auto", "auto|xcx|classic", LIVE)
 CFG_CREDIT("KEY_LAYOUT", NULL, "TechnoOerba", NULL)
 CFG_ROW("GLYPH_APPEARANCE", "input", "colored", "standard|colored", LIVE)

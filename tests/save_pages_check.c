@@ -94,6 +94,14 @@ int kern_host_track;
 void kern_host_left(void *thread) { (void)thread; }
 
 #include "../runtime/ui_widgets.c"
+#include "../runtime/saves_need.h"
+// runtime/saves_need.c: the question before a save loads is up, and a slot's label
+static int asking;
+int saves_need_held(void) { return asking; }
+static int screens;
+void saves_need_screen_opens(void) { screens++; }
+int saves_need_label(const char *slot, char *out, size_t cap) { (void)slot; if (cap) out[0] = 0; return 0; }
+
 #include "../runtime/save_pages.c"
 
 static int sp_title_busy_peek(void) { return title.busy; }
@@ -244,6 +252,10 @@ int main(void) {
         }
         r = rt_save_pages_pad((uint64_t)(uintptr_t)scene, A);
         CHECK(r == A && save_pages_current() == 1, "A alone goes through: %#x", r);
+        asking = 1;
+        r = rt_save_pages_pad((uint64_t)(uintptr_t)scene, A | PAD_R);
+        CHECK(r == 0 && save_pages_current() == 1, "the question about a save is up: nothing moves: %#x page %d", r, save_pages_current());
+        asking = 0;
         r = rt_save_pages_pad((uint64_t)(uintptr_t)scene, A | PAD_L | PAD_R);
         CHECK(r == (A | PAD_L | PAD_R) && save_pages_current() == 1, "L and R together change nothing: %#x", r);
         save_busy = 1;
@@ -412,6 +424,10 @@ int main(void) {
 
         sp_record = 0;
     }
+
+    const int opened = screens;
+    rt_save_pages_open();
+    CHECK(screens == opened + 1, "a screen that opens drops a pick held on the one before");
 
     puts(fails ? "save_pages_check: FAILED" : "save_pages_check: ok");
     return fails != 0;

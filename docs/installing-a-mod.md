@@ -1,143 +1,144 @@
 # Installing a mod
 
-A mod changes the game or adds something to it. This page takes you from a downloaded mod to playing with it, one small
-step at a time. You don't need to have done this before.
+A mod changes the game or adds something to it. This page takes you from starting the game to playing with a mod, one small
+step at a time. You don't need to have done this before, and you do almost everything in the game itself.
 
-The steps are for Windows, Linux and Steam Deck. You need the game already installed with XCX Setup and working.
-
-The pictures show the XCX Setup that comes after version 0.2.1. In 0.2.1 there are no tabs at the top: open your game's
-folder yourself for step 3, click **Mods** at the bottom for step 5, and start the game the way you usually do for step 10.
-When it asks you something, the buttons are **OK** or **Yes** to go on, and **Cancel** or **No** to stop.
-**Update / reinstall** is a button at the bottom too.
+The steps are the same on Windows, Linux and Steam Deck. You need XCX Recomp 0.3.0 or newer. The letters are the buttons on an
+Xbox or a Nintendo controller; on a PlayStation controller, A is Cross, B is Circle, X is Square and Y is Triangle. With a mouse,
+click what the step names. Where it says to press **X** on a card, right-click the card, or press **Space** on the keyboard.
 
 ## Step by step
 
-1. **Close the game.** On a Steam Deck, also switch to Desktop Mode.
-2. **Open XCX Setup.** It's the same program you installed the game with. If **Play** and **Mods** at the top are
-   gray, click **Browse...** beside **Install Folder** and choose the folder your game is in.
-3. Click **Play** at the top, then **Open Folder**. The folder with your game opens.
+1. **Start the game** and wait for the title screen.
+2. **Open the menu:** press **F1** on the keyboard, or **View and Menu together** on the controller (**-** and **+** on a
+   Nintendo controller).
+3. **Open the Mods tab**, then choose **Open the Mod Catalog**.
 
-   ![The Play tab of XCX Setup, with the Open Folder button beside Install Folder.](images/installing-a-mod-play.webp)
+   ![The Mods tab of the F1 menu, with Open the Mod Catalog at the top.](images/installing-a-mod-open.webp)
 
-4. **Copy the folder named `profile`** and paste the copy somewhere safe, such as your Documents folder. Give the copy a
-   name you'll recognize, such as `profile before mods`. Your saves are in it. If anything goes wrong, this copy brings
-   them back.
-5. Go back to XCX Setup and click **Mods** at the top.
-6. **Add the mod.** There are two ways:
-   - **The mod is in the list:** click its name, then click **Install** (**Install parts...** if it comes in parts).
-   - **You downloaded the mod as a zip or RAR file:** click **Add archive...** at the bottom and pick that file. You don't
-     need to unpack it.
-7. **If Setup asks you something, read it and answer.** It may ask before it downloads a mod, or show you which files it
-   is about to install. When it looks right, click **Download** or **Install**. Some mods can only be downloaded from
-   their own page: click **Open the download page** and download the file there. Then come back and click
-   **Choose the downloaded file...** (or **files...**).
-8. **Click the mod's name in the list.** A mod you added from a file is near the bottom, named after the file. It says
-   **Off**, because a new mod always starts turned off.
+   Every mod has a card here.
 
-   ![The Mods tab of XCX Setup: a mod that is off is selected, with the Turn on button on the right.](images/installing-a-mod-setup.webp)
-   *"Example mod" is made up, for illustration.*
+   ![The Mod Catalog: a grid of mod cards with filters and a search box above it.](images/mod-catalog-grid.webp)
 
-9. **Click Turn on.** The mod now says **On**. If the mod comes in parts, click the small arrow beside its name first,
-   then turn on each part you want.
-10. **Start the game:** click **Play** at the top, then **Play** at the bottom. On a Steam Deck, close XCX Setup instead,
-    go back to Game Mode and start the game from Steam as usual.
+4. **Find a mod.** Move around the cards, or press **Y** (or click the search box) and type a word. Open a card to read what
+   the mod does.
+5. **Install it.** What you do depends on what the card says:
+   - **Install:** press **X**, or open the card and click **Install**. Wait until the card no longer says
+     **Waiting** or **Installing**. If it says why the mod can't be installed instead, update XCX Recomp or choose another mod.
+   - **Get it from** and where: follow [A mod from another site](#a-mod-from-another-site), then come back.
+   - **Neither of the two:** the mod is already installed. Go to step 6.
+   - **The mod has no card**, but you downloaded its file: follow [A file you downloaded](#a-file-you-downloaded), then come
+     back.
+6. **Turn it on.** Look at the top right of the card. A check mark there means the mod is on already, so go to step 8. If there is
+   none, press **X** on the card, or open it and use the switch at the top of its page.
+7. **If the catalog asks you something, read it and answer.** It may want to install or turn on another mod that this one needs,
+   or tell you that your saves will need the mod from now on ([make a copy of them first](#keeping-your-saves-safe)).
+   **Cancel** changes nothing.
+8. **If a bar at the top says that a change applies at the next start, choose Restart now.** The game closes and starts again with
+   the mod on. If you have a save loaded, choose **Restart after the next save**, then save. No bar means you don't have to
+   restart.
 
-That's it. You don't have to build the game again.
+   ![A bar with Restart now above the cards, and a check mark on the card of the mod that was turned on.](images/installing-a-mod-restart.webp)
+   *Some of these mods are made up, for illustration.*
 
-## Check it in the game
+That's it: the card has its check mark, and the mod is on.
 
-Press **F1** on the keyboard, or **Minus and Plus together** on a controller (View and Menu on an Xbox
-controller or a Steam Deck), and open the **Mods** tab. Your mod is
-listed under **On now**. Click it to open its page in the Mod Catalog.
+## A mod from another site
 
-[The Mod Catalog](mod-catalog.md) can turn mods on and off too, without leaving the game. It also installs, updates and removes
-the mods of the library: [Installing mods in the catalog](mod-catalog/installing.md). Files you downloaded yourself are added
-in XCX Setup.
+Some mods can only be downloaded from their author's own page.
 
-The catalog asks before it replaces a mod you put in the `mods` folder yourself or changed after it was installed. If you
-click **Replace**, your old copy is kept in `mods/.previous` in your game's folder. Nothing deletes it, so you can
-empty that folder yourself. A mod that an older version of XCX Recomp installed is asked about too, since
-those didn't write down what they put there.
+1. Press **X** on the card, then choose **Open page**. The page opens in your browser. If it doesn't, press **X**
+   on the card again, choose **Copy link** and paste the link into a browser yourself.
+2. Download the file into your **Downloads** folder. You don't need to unpack or rename it.
+3. Go back to the game, and press **X** on the card again if its box is closed. The catalog finds the file by itself. Choose
+   **Install**, then **Install and turn on**, or **Install only** to leave the mod off for now. If the box says that your saves
+   will need the mod, choose **Install only** and [make a copy of them first](#keeping-your-saves-safe).
 
-## When to restart the game
+If the mod comes in parts, its **Parts** tab says what each part does and which file it is. Download only the parts you want.
 
-**After you turn a mod on or off, close the game and start it again.** That always works. Save first.
+On a Steam Deck, switch to Desktop Mode for the download, then go back to Game Mode.
 
-Some mods, such as a new look for a character, change without a restart the next time the game loads that character or
-area.
+## A file you downloaded
+
+This is for a zip, RAR or 7z file of a mod that has no card. Only install files from people you trust.
+
+1. Leave the file in your **Downloads** folder. You don't need to unpack it.
+2. In the catalog, choose **Install from a file** at the bottom right (**View** or **-** on the controller, **I** on the
+   keyboard).
+3. Choose your file. If it isn't in the list, move it into your Downloads folder and choose **Look again**.
+
+   ![Install from a file: a list of archives from the Downloads folder.](images/mod-catalog-from-file.webp)
+   *Made-up mods, for illustration.*
+
+4. The catalog shows what is in the file and asks before it installs anything. Choose **Install and turn on**, or **Install
+   only** to leave the mod off for now. If the catalog says that your saves will need the mod, before or after the install,
+   [make a copy of them](#keeping-your-saves-safe) before you turn it on in step 6.
+
+### A mod with a script
+
+Some mods are small programs, with a file in them whose name ends in `.lua` or `.wasm`. **Install from a file** refuses such a
+mod: it says that the mod runs code of its own. Only take one from someone you trust, and copy it in yourself:
+
+1. Unpack the file you downloaded.
+2. Find the folder that has a `mod.ini` or a `mod.json` right inside it.
+3. Give that folder the mod's id as its name. Open `mod.ini` with a text editor: the id is what comes after `id=`. If there is
+   only a `mod.json`, it is what comes after the first `"id":`, without the quotation marks. If neither has an id, keep the name
+   if it has only lowercase letters, numbers and dashes and starts with a letter. Rename it to one like that if not.
+4. In the game, press F1, open **Mods** and choose **Open the mods folder**. Move the mod's folder in there.
+5. Back in the game, choose **Look for new mods in the folder**. The mod now has a card in the catalog. Go on with step 6 of
+   [Step by step](#step-by-step).
+
+## Keeping your saves safe
+
+Most mods don't touch your saves. Some add things such as missions, items or new land, and a save you make with one of those can
+need the mod from then on. The catalog tells you before it turns on such a mod, if the mod's author has said so. If a mod adds
+things to the game and its page doesn't say **Save safe**, make a copy anyway.
+
+For a copy you can always go back to, before you turn on such a mod:
+
+1. Press F1, open **Mods** and choose **Open the mods folder**. Then close the game.
+2. Go up one folder. You see `mods` and `profile` beside each other. Your saves are in `profile`.
+3. Copy the folder `profile` and paste the copy somewhere safe, such as your Documents folder. Name it something you'll
+   recognize, such as `profile before mods`.
+
+To go back to it later, turn the mod off and close the game. Rename `profile` to `profile-old` (or another name, if you have one
+already), copy your saved folder back to where `profile` was, and name it `profile`. You lose what you played after making the
+copy, but it's still in `profile-old`.
+
+On a Steam Deck, do this in Desktop Mode. The **Mods** tab shows the path of the folder.
 
 ## Turning a mod off or removing it
 
-- **Turn it off:** open the **Mods** tab in XCX Setup, click the mod, then **Turn off**. The mod stays installed, so you
-  can turn it on again later.
-- **Remove it:** click **Remove** instead. This deletes the installed mod, not the file you downloaded. Mods that
-  come with XCX Recomp can only be turned off.
+- **Turn it off:** press **X** on its card again. The mod stays installed, and keeps its settings for the next time.
+  If the bar from step 8 appears, restart as described there.
+- **Remove it:** open its card, hold **Y** (**Del** on the keyboard) or click **Remove**, and choose **Remove** once more when
+  it asks. This deletes the installed mod, not the file you downloaded. Mods that come with XCX Recomp can only be turned off.
 
-If the mod added missions or items, a save you made with it can lose them when the mod is gone. To go back to how things
-were before the mod:
-
-1. Close the game, then turn the mod off in XCX Setup.
-2. In the game's folder, rename `profile` to `profile-old`. If that name is taken, use `profile-old-2`.
-3. Copy your saved folder back into the game's folder and name it `profile`.
-
-You lose what you played after making the copy. It's still in the folder you renamed if you change your mind.
+The catalog says so first when some of your saves need the mod.
 
 ## If something doesn't work
 
 | What you see | What to do |
 |---|---|
-| **Mods** at the top can't be opened | Setup doesn't know where your game is. Click **Setup** at the top and choose your game's folder: **Browse...** beside **Install Folder**. |
-| **Play** at the top can't be opened, but **Mods** can | This XCX Setup is a different version from your game, for example because you updated from inside the game, or its last run didn't finish. If it didn't finish, click **Setup** at the top, then **Start**. With a different version you can still add mods. Open your game's folder yourself for step 3, and start the game the way you usually do. Don't click **Start** in an older Setup: it would build the older version again. |
-| "The mod library could not be reached" | Check your internet connection and click **Refresh**. You can still add mods you downloaded. |
-| Your file ends in `.7z`, and you can't pick it or Setup says "7z archives are not read yet" | Unpack it (with 7-Zip on Windows, Ark on a Steam Deck), pack what was inside into a zip, and add the zip. |
-| "The archive holds no game files XCX Recomp can use" | Look inside the file. If there's another zip in it, unpack the outer one and add the inner one. If there's only an `exefs` folder, the mod is code for the Switch and can't work here. If there's only a `cheats` folder, make a folder for the mod inside `mods` in your game's folder, put `cheats` in it (the folder's name must be all lowercase), and see [Mods with cheats](#mods-with-cheats). If there's a `mod.json` but no game files, no `main.lua` and no file ending in `.wasm`, the mod is made of rules or data only. This needs a version after 0.2.1, and its XCX Setup adds such a file as it is, so update first and add the file again. If you still see this message, something in the file besides the mod stops it, so put the mod in by hand: unpack the file. The folder that has `mod.json` right inside it needs a name that starts with a lowercase letter and has only lowercase letters, numbers and dashes. If there's no such folder, make one and put `mod.json` in it. Then follow steps 3 to 5 of [Lua mods](#lua-mods). |
-| Setup says "This mod has a script" | Nothing was installed. Follow the steps in [Lua mods](#lua-mods); they are the same for a file ending in `.wasm`. |
-| Setup says its choice of files is a guess, or names `main.lua` or a file ending in `.wasm` | If it names `main.lua`, click **Cancel** and see [Lua mods](#lua-mods). If it names a file ending in `.wasm`, click **Cancel** too: Setup can't add a mod like that from an archive, and the steps in [Lua mods](#lua-mods) are the same for it. If it names neither, read the mod's own instructions before you go on. |
-| The mod isn't in the list | In XCX Setup, click **Refresh**. If a line about the mod appears, it says what's wrong. |
-| The mod says **Off** | Click it, then **Turn on**. |
-| "On, not loaded" or "On, not applied" | The rest of the line says why. If it "needs" something, update XCX Recomp. If it was made for another version of the game, look for a newer one on the mod's page. |
-| The mod is on, but nothing changed | Close the game and start it again. Then check the mod's page: some mods only work in one game language. To change it, press F1, open the **Game** tab, set **Game language**, then restart the game. |
-| Two mods change the same thing and the wrong one wins | Press F1, open **Mods**, then the Mod Catalog and its **Load order** tab. Drag the mod you want to win above the other, then restart the game. |
-| "On, not loaded: at most 256 mods of game files are on at once" | Turn off a mod you don't need, or move this one up in the catalog's **Load order** tab. |
-| A cheat from the mod says "needs the setup again" | See [Mods with cheats](#mods-with-cheats). |
-| The game no longer starts, or crashes | Turn the mod off in XCX Setup and try again. If that fixes it, tell the mod's author. |
+| The mod library couldn't be reached | Check your internet connection and choose **Retry**. Mods you already have keep working. |
+| The mod is on, but nothing changed | Look for a bar at the top of the catalog: the mod may be waiting for a restart. Then read the mod's page: some mods only show in one game language. |
+| A red or amber dot on the card | Open the card. The panel on the right says what is wrong, and [this table](mod-catalog/problems.md#when-a-mod-needs-attention) says what to do about it. |
+| The catalog can't find the file you downloaded | Check that the download is finished and is in your Downloads folder. |
+| Your file "can't be installed" | Choose the file to see the reason. [What each one means](mod-catalog/installing.md#install-from-a-file). |
+| A mod you copied in has no card | Choose **Look for new mods in the folder** on F1 > **Mods**. If it still has none, a line there says what is wrong with the folder. |
+| Two mods change the same thing and the wrong one wins | Open **Load order** in the catalog and [move the one you want up](mod-catalog/setups.md#load-order). |
+| The mod has cheats, and you can't find them | They are in a tab of their own: press F1, open **Game** and turn on **Cheats**. [More about cheats](cheats.md). |
+| A cheat says "needs the setup again" | It has to be built into the game. Close the game and open the XCX Setup of the same version. On its **Play** tab, click **Open** beside **Update / Reinstall**, then **Start**. This takes a few minutes. |
+| "This save needs" a mod, when you load a save | The mod was on when you made that save. **Turn it on and restart** brings it back; then load the save again. If the mod isn't installed any more, choose **Cancel** and install it first. **Load anyway** can lose what the mod kept in the save. |
+| The game crashes as it starts | Start it again. If you had just changed your mods, it goes back to the last setup that worked and tells you what it changed. |
+| The game hangs as it starts | Wait a minute, close it and start it again. When it asks, choose **Start without mods**. Then turn the mod off. |
+
+If a mod keeps breaking the game, turn it off and tell its author.
 
 Still stuck? [Ask us](https://github.com/jmars125/xcx-recomp/issues). Say which mod it is, which step you were on and what
 you saw. A screenshot helps.
 
-## Two special kinds of mods
-
-### Mods with cheats
-
-Some mods bring cheats. Press F1, open the **Game** tab and turn on **Cheats**. A **Cheats** tab appears, with the mod's
-cheats in it. Turning the mod off doesn't turn its cheats off: do that in the **Cheats** tab.
-
-If a cheat says "needs the setup again", it has to be built into the game:
-
-1. Close the game and open XCX Setup. Use the Setup of the same version as your game.
-2. On the **Play** tab, click **Open** beside **Update / Reinstall**.
-3. Click **Start** and wait. This takes a few minutes.
-
-### Lua mods
-
-A Lua mod has a file named `main.lua` in it. It is a small program, so only install one from someone you trust. When it's
-in Setup's list, install it like any other. **Add archive...** can't install one you downloaded yourself, so do this
-instead:
-
-1. Unpack the download. If you added this mod to XCX Setup before, click it in the list and then **Remove**.
-2. Find the folder that has `main.lua` (or the script Setup named) right inside it. Open the file `mod.ini` beside it with a text editor and look for
-   the line that starts with `id=`. The folder's name must be exactly what comes after `id=`. Rename it if it isn't. If
-   there's no `mod.ini`, look for `"id"` in `mod.json` instead (such a mod needs a version after 0.2.1). If there's no
-   `id` there either, use a name that starts with a lowercase letter and has only lowercase letters, numbers and dashes.
-3. Open the `mods` folder in your game's folder. If there isn't one yet, make it. If an older copy of the mod is in it,
-   delete that copy.
-4. Move the mod's folder into `mods`.
-5. In XCX Setup, open **Mods**, click **Refresh**, click the mod and then **Turn on**.
-
-A mod with a file named `main.wasm` is a small program too, so the same goes for it: only install one from someone you
-trust. Follow the same steps, looking for `main.wasm` in place of `main.lua`. The game first makes such a mod ready on your
-PC, and some need one more start before they're used; the mod's line under F1, **Mods** says so. This needs a version after 0.2.1.
-
 ---
 
-Want more detail? [How XCX Setup handles mods](installer.md#mods). Want to make your own? [Making mods](README.md#making-mods).
+Want to know everything the catalog can do? [The Mod Catalog](mod-catalog.md). Want to make your own?
+[Making mods](mods/README.md).

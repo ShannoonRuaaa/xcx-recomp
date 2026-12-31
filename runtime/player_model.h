@@ -16,6 +16,11 @@ enum { PLAYER_MODEL_UNKNOWN = -1, PLAYER_MODEL_NO = 0, PLAYER_MODEL_YES = 1, PLA
 // (player_model.c).
 int player_model_is_players(uint64_t ctl);
 
+// The party entry (1 to 3) whose character the model with controller ctl was built for, when that character is another
+// player's in a play session, on foot or (*cockpit 1) in a Skell's cockpit: 0 for any other model, -1 when it is not known.
+// It is found as above, at the same cost, on any thread.
+int player_model_party_entry(uint64_t ctl, int *cockpit);
+
 // XCX_BEARD_TRACE: what the questions cost since the last call (they are counted always), and the list kept now.
 typedef struct {
     uint32_t questions, looks, look_us, pages, reads;   // since the last call

@@ -670,7 +670,7 @@ int mod_whole_reason(int unmet, const char *why, char *out, size_t cap) {
         snprintf(out, cap, "all or nothing, and not all of it fits this game, so none of it is used: %s", why ? why : "");
     else if (unmet == ROMFS_MOD_VARIANTS)
         snprintf(out, cap, "a variant can't be used, so none of it is used: %s", why ? why : "");
-    else if (unmet == ROMFS_MOD_BUILDING || unmet == ROMFS_MOD_UNBUILT || unmet == ROMFS_MOD_READY)
+    else if (unmet == ROMFS_MOD_BUILDING || unmet == ROMFS_MOD_UNBUILT || unmet == ROMFS_MOD_READY || unmet == ROMFS_MOD_ROOM)
         snprintf(out, cap, "%s", why ? why : "");
     else
         return 0;

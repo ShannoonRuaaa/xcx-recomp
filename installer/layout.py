@@ -14,7 +14,7 @@ Release (docs/installer.md "Release layout"), root = the unpacked folder:
     mods/                   our mods' folders, laid out as installed (installer/mod_folders.py)
     xcx.ini.example
     VERSION                 the release version, one line
-    release-notes.json      the "What's new" data (installer/whats_new.py), only in a package built from the release tag
+    release-notes.json      the "What's new" data (installer/whats_new.py), only in a package built from the tag of a release or candidate
     temp/                   the default temp folder (created)
 
 Linux release (the AppImage's folder, docs/installer.md "Linux release"): python/bin/python3 (python-build-standalone,

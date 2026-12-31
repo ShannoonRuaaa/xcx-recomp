@@ -82,6 +82,7 @@ void gfx_window_closed(void) {
     creator_fit_flush();    // nor the player's own hairstyle values
     vk_pipeline_save();
     prof_write();   // plat_exit runs no atexit handlers
+    playtime_save();
     cat_at_quit();  // a mod switched just now is not NEW at the next start
     upg_at_quit();  // an update made ready in the game: Setup's update mode starts now and waits for this process
     plat_exit(0);
@@ -785,16 +786,17 @@ static void present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w
                      VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                      VK_ACCESS_2_TRANSFER_WRITE_BIT);
     }
-    // On an HDR10 swapchain the PQ encode (vk_hdr.c), which puts the game's highlights back: a copy of the crop takes the
-    // game image's place below
-    VkImage encoded = general && g_sc_hdr ? vk_hdr_encode(cb, slot, src, fmt, rect) : VK_NULL_HANDLE;
+    // Color adjustment (XCX_COLOR_*, vk_color.c), or on an HDR10 swapchain the PQ encode (vk_hdr.c; the adjustment is
+    // for SDR): a copy of the crop takes the game image's place below
+    VkImage graded = !general ? VK_NULL_HANDLE : g_sc_hdr ? vk_hdr_encode(cb, slot, src, fmt, rect)
+                                                         : vk_color_record(cb, slot, src, fmt, rect);
     const int erect[4] = {0, 0, cw, ch};
-    VkImage psrc = encoded ? encoded : src;
-    VkFormat pfmt = encoded ? VK_FORMAT_R16G16B16A16_SFLOAT : fmt;
-    const int *prect = encoded ? erect : rect;
+    VkImage psrc = graded ? graded : src;
+    VkFormat pfmt = graded ? VK_FORMAT_R16G16B16A16_SFLOAT : fmt;
+    const int *prect = graded ? erect : rect;
     // FSR (XCX_UPSCALER) when the picture's rectangle is larger than the crop, or bilinear + RCAS at any size; else the
     // bilinear blit
-    int fsr = general ? vk_fsr_record(cb, slot, psrc, pfmt, encoded ? cw : w, encoded ? ch : h, prect, dst, to[0], to[1],
+    int fsr = general ? vk_fsr_record(cb, slot, psrc, pfmt, graded ? cw : w, graded ? ch : h, prect, dst, to[0], to[1],
                                       (uint32_t)to[2], (uint32_t)to[3]) : 0;
     g_scaler = fsr ? fsr + 1 : cw != to[2] || ch != to[3];
     if (!fsr) {
@@ -972,6 +974,7 @@ void gfx_window_release_vk(void) {
         g_flip_on = 0;   // its blit is done (device idle); the swapchain goes away unpresented
         menu_vk_release();
         vk_fsr_release();
+        vk_color_release();
         vk_hdr_release();
         free_capture();
         free_thumbs();

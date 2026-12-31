@@ -4,7 +4,8 @@ The game's own Achievements leave a lot out: how many Tyrants you have brought d
 Overdrives you have used. Feats is a record book for those. Each record climbs through four tiers, a card tells you when
 you reach one, and a screen in the game's menu shows them all with their dates.
 
-**Feats** is a mod that comes with XCX Recomp, off by default: turn it on in the F1 menu's **Mods** tab. It applies at once,
+**Feats** is a mod that comes with XCX Recomp, off by default: turn it on in the [Mod Catalog](mod-catalog.md)
+(F1 > **Mods** > **Open the Mod Catalog**). It applies at once,
 with no restart. With it on, the game's menu has a seventh row under **Intel**, after Achievements: **Feats**.
 
 ![The Feats screen: a section of records, each with its number, its tier and a bar to the next.](images/feats-screen.webp)

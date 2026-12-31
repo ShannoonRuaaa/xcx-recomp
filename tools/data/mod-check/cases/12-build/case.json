@@ -1,0 +1,12 @@
+{
+  "about": "build names a builder this game does not have",
+  "game": {
+    "whole": "lost"
+  },
+  "notes": [
+    "error unknown-word mod mod.json:5 build"
+  ],
+  "setup": {
+    "kind": "romfs"
+  }
+}

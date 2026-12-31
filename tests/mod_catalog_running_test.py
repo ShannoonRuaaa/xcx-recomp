@@ -65,7 +65,7 @@ class ModCatalogCheats(unittest.TestCase):
         self.check('unread')
 
     def test_not_for_coop(self):
-        for what in ('coop', 'coop-waits', 'coop-lua', 'coop-lua-waits', 'coop-known', 'coop-by-hand', 'coop-unread'):
+        for what in ('coop', 'coop-in-play', 'coop-waits', 'coop-lua', 'coop-lua-waits', 'coop-known', 'coop-by-hand', 'coop-unread'):
             with self.subTest(what):
                 self.check(what)
 
