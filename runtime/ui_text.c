@@ -2,6 +2,8 @@
 // string gets an id in ui_text.h and an entry in every language that has one (a missing entry falls back to English).
 // All languages have keyboard labels. Only rows with a menu title can be selected for the menu.
 #include <stdatomic.h>
+#include <stdlib.h>
+#include "ui/font_face.h"
 #include <string.h>
 
 #include "cfg.h"
@@ -3674,6 +3676,33 @@ const char *ui_text_in(const char *lang, UiTextId id) {
 
 const char *ui_text(UiTextId id) { return ui_text_in(ui_text_lang(ov_language()), id); }
 
+// Keep settings in the UI. Standalone tools also link the platform layer without the game configuration.
+uint8_t *menu_font_read(const char *lang, char *path, size_t cap, uint64_t *size, int *face) {
+    const char *setting = cfg_value("XCX_MENU_FONT_FONTCONFIG");
+    int use_fc = !setting || strcmp(setting, "0") != 0;
+    int preferred = 0;
+#ifdef _WIN32
+    use_fc = 0;
+#else
+    // The fixed Noto collection orders its faces JP, KR, SC, TC.
+    if (!strcmp(lang, "ko")) preferred = 1;
+    if (!strcmp(lang, "zh-Hans")) preferred = 2;
+    if (!strcmp(lang, "zh-Hant")) preferred = 3;
+#endif
+    // A fontconfig match can be unreadable or have no face supported by the atlas builder.
+    // Retry without fontconfig so it cannot hide a usable fixed-path Noto installation.
+    for (; use_fc >= 0; use_fc--) {
+        int fallback;
+        if (!plat_font_path(lang, path, cap, use_fc, &fallback)) break;
+        uint8_t *data = plat_file_read(path, size);
+        if (!data) continue;
+        *face = menu_font_face(data, *size, preferred, fallback);
+        if (*face >= 0) return data;
+        free(data);
+    }
+    return NULL;
+}
+
 // A menu can change while the game runs. Return only stable catalog pointers, never the
 // setting buffer or a temporary normalized tag. Keep the user's selection if a font is missing.
 static const char *resolve_menu_lang(void) {
@@ -3684,7 +3713,11 @@ static const char *resolve_menu_lang(void) {
     if (!row || !row->text[UI_MENU_TITLE]) return "en";
     if (!strcmp(tag.lang, "zh") || !strcmp(code, "ja") || !strcmp(code, "ko")) {
         char path[512];
-        if (!plat_font_path(code, path, sizeof path) || plat_file_size(path) <= 100) return "en";
+        int face;
+        uint64_t size;
+        uint8_t *data = menu_font_read(code, path, sizeof path, &size, &face);
+        if (!data) return "en";
+        free(data);
     }
     return row->lang;
 }
