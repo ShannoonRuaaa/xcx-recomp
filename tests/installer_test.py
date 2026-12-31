@@ -1254,6 +1254,43 @@ class WholeTest(unittest.TestCase):
             p.write_bytes(data)
             self.assertTrue(whole.problems(self.root))
 
+    def test_a_locked_list_is_waited_for_and_never_a_refusal(self):
+        read, tries = Path.read_text, []
+
+        def locked(times):
+            def read_text(p, *a, **k):
+                if p.name == 'release-files.txt':
+                    tries.append(p)
+                    if len(tries) <= times:
+                        raise PermissionError(13, 'locked')
+                return read(p, *a, **k)
+            return read_text
+        shutil.rmtree(self.root / 'tools')
+        with mock.patch.object(whole.time, 'sleep') as sleep:
+            with mock.patch.object(Path, 'read_text', locked(2)):
+                self.assertTrue(whole.problems(self.root))
+            self.assertEqual(sleep.call_count, 2)
+            tries.clear()
+            with mock.patch.object(Path, 'read_text', locked(99)):
+                self.assertEqual(whole.problems(self.root), [])
+
+    def test_a_file_that_cannot_be_asked_is_not_missing(self):
+        with mock.patch.object(whole.os, 'stat', side_effect=PermissionError(13, 'locked')):
+            self.assertEqual(whole.problems(self.root), [])
+
+    @unittest.skipUnless(os.name == 'nt', 'a limit of Windows')
+    def test_a_folder_past_260_characters(self):
+        long = '\\\\?\\' + str(self.root)
+        rel = 'llvm/' + '/'.join(['d' * 60] * 5) + '/f.txt'
+        path = os.path.join(long, *rel.split('/'))
+        os.makedirs(os.path.dirname(path))
+        self.addCleanup(shutil.rmtree, os.path.join(long, 'llvm'))
+        with open(path, 'w') as f:
+            f.write('abc')
+        with open(self.root / whole.LIST, 'a', encoding='utf-8', newline='') as f:
+            f.write(f'3 {rel}\n')
+        self.assertEqual(whole.problems(self.root), [])
+
     def test_the_message_names_a_few_files(self):
         self.assertEqual(whole.named(['a', 'b', 'c']), 'a, b, c')
         self.assertEqual(whole.named(['a', 'b', 'c', 'd', 'e']), 'a, b, c (+2)')

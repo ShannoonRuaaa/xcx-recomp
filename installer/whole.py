@@ -6,6 +6,8 @@ compares the folder with it (installer/steps.py). Extra files are fine: a player
 
 Imports nothing of ours, so installer/__main__.py and gui.py can ask when another module is the file that is missing.
 """
+import os
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -35,21 +37,39 @@ def write(root):
     return len(files)
 
 
+def read_list(root):
+    """The list's lines; None without one (a checkout), or when it stays locked (an antivirus reading it)."""
+    for wait in (0.1, 0.4, 1.5, None):
+        try:
+            return (Path(root) / LIST).read_text(encoding='utf-8', errors='replace').splitlines()
+        except FileNotFoundError:
+            return None
+        except OSError:
+            if wait is None:
+                return None
+            time.sleep(wait)
+
+
 def problems(root):
-    """The listed files that are missing or have another size; none without a list (a checkout)."""
-    try:
-        lines = (Path(root) / LIST).read_text(encoding='utf-8').splitlines()
-    except FileNotFoundError:
+    """The listed files that are missing or have another size. Only what is certain: a wrong answer here stops an
+    install from a good folder."""
+    lines = read_list(root)
+    if lines is None:
         return []
     if not lines:
         return [LIST]
+    base = os.path.abspath(root)
+    if os.name == 'nt' and not base.startswith('\\\\'):
+        base = '\\\\?\\' + base   # also finds a file past 260 characters
     out = []
     for line in lines:
         size, _, rel = line.partition(' ')
         try:
-            ok = (Path(root) / rel).stat().st_size == int(size)
-        except (OSError, ValueError):   # ValueError: the list itself was cut short
+            ok = os.stat(os.path.join(base, *rel.split('/'))).st_size == int(size)
+        except (FileNotFoundError, NotADirectoryError, ValueError):   # ValueError: the list itself was cut short
             ok = False
+        except OSError:   # there, but it cannot be asked now
+            ok = True
         if not ok:
             out.append(rel or LIST)
     return out
