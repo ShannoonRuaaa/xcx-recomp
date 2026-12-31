@@ -28,6 +28,7 @@ enum {
     SKEL_BONES_BEGIN = 0x98,
     SKEL_BONES_END = 0xa0,
 
+    CLOTH_ENABLED = 0x80,
     CLOTH_BYPASS_FLAG = 0x84,
     CLOTH_RESET_FLAG = 0x8c,
 
@@ -233,12 +234,12 @@ static void test_interp_degenerate_fallback(void) {
 //   bones[2]: cloth bone B (flag bit 1) -> child bones[3]
 //   bones[3]: non-cloth descendant child -> child bones[5]
 //   bones[4]: optional LOD-culled cloth bone C (flag bit 1), no dynamic pose written
-//   bones[5]: non-cloth descendant grandchild (verifies O(N) cached extra_dirty list)
+//   bones[5]: non-cloth descendant grandchild (must be marked dirty too)
 typedef struct {
     uint8_t mgr[0x120];
     uint8_t skel[0xb0];
     uint8_t cloth[0x100];
-    uint64_t cloth_ptrs[1];
+    uint64_t cloth_ptrs[2];
     float root_mtx[16];
     uint8_t bones[6 * BONE_STRIDE];
 } MockWorld;
@@ -263,6 +264,7 @@ static void init_world(int n_bones) {
     st64(world.mgr, MGR_SKEL_WRAP, (uint64_t)(uintptr_t)world.skel);
     st64(world.mgr, MGR_CLOTHES, (uint64_t)(uintptr_t)world.cloth_ptrs);
     st32(world.mgr, MGR_CLOTH_COUNT, 1);
+    st32(world.cloth, CLOTH_ENABLED, 1);
     st16(world.mgr, MGR_AGE, 10);
     st16(world.mgr, MGR_WARMUP, 0);
 
@@ -335,7 +337,7 @@ static void mock_writeback(Cpu *c) {
         // Mirror main+0x26c740 -> main+0x26c648 clearing dirty bit after caching.
         st32(b, BONE_FLAGS, ld32(b, BONE_FLAGS) & ~BONE_FLAG_DIRTY);
     }
-    // Clear dirty bits on bones 3 & 5 before stepping to prove flat extra_dirty re-dirties both.
+    // Clear dirty bits on bones 3 & 5 before stepping to prove the hook marks both again.
     st32(bone_ptr(3), BONE_FLAGS, ld32(bone_ptr(3), BONE_FLAGS) & ~BONE_FLAG_DIRTY);
     st32(bone_ptr(5), BONE_FLAGS, ld32(bone_ptr(5), BONE_FLAGS) & ~BONE_FLAG_DIRTY);
     if (!lod_cull_bone4) {
@@ -522,6 +524,89 @@ static void test_xcx60_disabled_bypass(void) {
     assert(call_step(1.0f / 30.0f, 0x43ull) == 0);
 }
 
+static float ldf32(const uint8_t *p, uint32_t off) { float v; memcpy(&v, p + off, 4); return v; }
+
+// A second cloth, switched off, that hands bone 4 the animation's pose: a new angle on every drawn frame.
+static uint8_t off_cloth[0x100];
+static float anim_angle;
+static int off_calls;
+
+static void mock_sim_two(Cpu *c) {
+    if (c->x[0] != (uint64_t)(uintptr_t)off_cloth) { mock_sim(c); return; }
+    assert((uint32_t)c->v[0] == f2u(1.0f / 120.0f));   // the drawn frame's own step
+}
+
+static void mock_sim_flip(Cpu *c) {
+    if (c->x[0] != (uint64_t)(uintptr_t)off_cloth) mock_sim(c);
+}
+
+static void mock_writeback_two(Cpu *c) {
+    if (c->x[0] != (uint64_t)(uintptr_t)off_cloth) { mock_writeback(c); return; }
+    off_calls++;
+    float m[16];
+    mat_from_axis_angle(m, 0, 0, 1, anim_angle);
+    memcpy(bone_ptr(4) + BONE_DYN_MTX, m, 64);
+    st64(bone_ptr(4), BONE_LOCAL_PTR, (uint64_t)(uintptr_t)(bone_ptr(4) + BONE_DYN_MTX));
+}
+
+static void check_switched_off(uint32_t flag, uint32_t off, uint32_t on) {
+    init_world(5);
+    memset(off_cloth, 0, sizeof off_cloth);
+    st32(off_cloth, CLOTH_ENABLED, 1);
+    st32(off_cloth, flag, off);
+    world.cloth_ptrs[1] = (uint64_t)(uintptr_t)off_cloth;
+    st32(world.mgr, MGR_CLOTH_COUNT, 2);
+    lod_cull_bone4 = 1;   // the simulated cloth leaves bone 4 alone
+    off_calls = 0;
+    Cpu c;
+    for (int f = 1; f <= 12; f++) {
+        memset(&c, 0, sizeof c);
+        c.x[0] = (uint64_t)(uintptr_t)world.mgr;
+        c.x[1] = (uint64_t)(uintptr_t)world.root_mtx;
+        c.v[0] = f2u(1.0f / 120.0f);
+        anim_angle = 0.05f * (float)f;
+        assert(rt_cloth_step(&c, mock_dba0, mock_sim_two, mock_writeback_two) == 1);
+        float want[16];
+        mat_from_axis_angle(want, 0, 0, 1, anim_angle);
+        assert(off_calls == f);                                              // every drawn frame
+        assert(memcmp(bone_ptr(4) + BONE_DYN_MTX, want, 64) == 0);           // this frame's pose, not a blend
+        assert(ld64(bone_ptr(4), BONE_LOCAL_PTR) == (uint64_t)(uintptr_t)(bone_ptr(4) + BONE_DYN_MTX));
+    }
+    assert(sim_calls == 3);   // the other cloth: 30 Hz
+
+    // Switched back on: its bone blends on from the pose shown last, and the other cloth keeps its clock.
+    st32(off_cloth, flag, on);
+    memset(&c, 0, sizeof c);
+    c.x[0] = (uint64_t)(uintptr_t)world.mgr;
+    c.x[1] = (uint64_t)(uintptr_t)world.root_mtx;
+    c.v[0] = f2u(1.0f / 120.0f);
+    float shown[16];
+    memcpy(shown, bone_ptr(4) + BONE_DYN_MTX, 64);
+    assert(rt_cloth_step(&c, mock_dba0, mock_sim_two, mock_writeback_two) == 1);
+    assert(off_calls == 12);
+    for (int i = 0; i < 16; i++) assert(fabsf(ldf32(bone_ptr(4) + BONE_DYN_MTX, i * 4) - shown[i]) < 1e-5f);
+    for (int f = 14; f <= 24; f++) {   // on and off again on every frame: still 30 steps a second for the other cloth
+        st32(off_cloth, flag, (f & 1) ? on : off);
+        memset(&c, 0, sizeof c);
+        c.x[0] = (uint64_t)(uintptr_t)world.mgr;
+        c.x[1] = (uint64_t)(uintptr_t)world.root_mtx;
+        c.v[0] = f2u(1.0f / 120.0f);
+        assert(rt_cloth_step(&c, mock_dba0, mock_sim_flip, mock_writeback_two) == 1);
+    }
+    assert(sim_calls == 6);
+}
+
+static void test_switched_off_cloth_follows_animation(void) {
+    check_switched_off(CLOTH_ENABLED, 0, 1);
+    check_switched_off(CLOTH_BYPASS_FLAG, 1, 0);
+
+    // Every cloth off: the game's own code runs.
+    init_world(4);
+    st32(world.cloth, CLOTH_ENABLED, 0);
+    assert(call_step(1.0f / 120.0f, 0x45ull) == 0);
+    assert(sim_calls == 0);
+}
+
 static void test_detached_child_not_written(void) {
     init_world(6);
     // Step once so bones[1..2] have dynamic poses and bones[3], bones[5] are marked dirty.
@@ -571,6 +656,7 @@ static void test_stale_entries_swept_for_30fps_fast_path(void) {
     mat_identity(other.root_mtx);
     memcpy(other.mgr + MGR_ROOT_MTX, other.root_mtx, 64);
     other.cloth_ptrs[0] = (uint64_t)(uintptr_t)other.cloth;
+    st32(other.cloth, CLOTH_ENABLED, 1);
     st64(other.mgr, MGR_SKEL_WRAP, (uint64_t)(uintptr_t)other.skel);
     st64(other.mgr, MGR_CLOTHES, (uint64_t)(uintptr_t)other.cloth_ptrs);
     st32(other.mgr, MGR_CLOTH_COUNT, 1);
@@ -633,6 +719,7 @@ static void test_cache_overflow_and_stale_reclaim(void) {
         mat_identity(w->root_mtx);
         memcpy(w->mgr + MGR_ROOT_MTX, w->root_mtx, 64);
         w->cloth_ptrs[0] = (uint64_t)(uintptr_t)w->cloth;
+        st32(w->cloth, CLOTH_ENABLED, 1);
         st64(w->mgr, MGR_SKEL_WRAP, (uint64_t)(uintptr_t)w->skel);
         st64(w->mgr, MGR_CLOTHES, (uint64_t)(uintptr_t)w->cloth_ptrs);
         st32(w->mgr, MGR_CLOTH_COUNT, 1);
@@ -752,6 +839,7 @@ int main(void) {
     test_exceptional_dt_bypass();
     test_cloth_bypass_flag_0x84();
     test_xcx60_disabled_bypass();
+    test_switched_off_cloth_follows_animation();
     test_detached_child_not_written();
     test_reset_all_during_busy_is_deferred();
     test_stale_entries_swept_for_30fps_fast_path();

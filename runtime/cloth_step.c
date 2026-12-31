@@ -12,6 +12,10 @@
 // 30 FPS physics behavior while parent bones update at render rate; interpolating each simulated cloth bone's local
 // matrix between the previous and current 30 Hz poses lets main+0x26ea00 -> main+0x26c5e4 -> main+0x26c648 compose
 // the smooth local pose onto the live render-rate parent skeleton every frame.
+//
+// A cloth the game has switched off (cloth+0x80 == 0) or bypassed by distance (cloth+0x84 != 0) isn't simulated: the
+// writeback hands its bones the animation's pose. Those cloths run on every drawn frame as in the game, and their bones
+// stay out of the blend; the manager's other cloths keep the 30 Hz clock.
 #include "cloth_step.h"
 #ifndef CLOTH_STEP_TEST
 #include "host.h"
@@ -55,6 +59,7 @@ enum {
     BONE_FLAG_DIRTY = 0x1u,
     BONE_FLAG_CLOTH = 0x2u,
 
+    CLOTH_ENABLED = 0x80,
     CLOTH_BYPASS_FLAG = 0x84,
     CLOTH_RESET_FLAG = 0x8c,
 };
@@ -78,11 +83,13 @@ typedef struct {
     uint8_t busy;
     uint8_t reset_pending;
     double acc;
+    uint64_t live[CLOTH_MAX_COUNT / 64];   // the cloths that follow the animation, a bit each
     uint32_t *bone_idx;
     float *prev_mats;
     float *curr_mats;
     uint8_t *prev_dyn;
     uint8_t *curr_dyn;
+    uint8_t *follows;   // the bone was written by a cloth of live[] this frame
 } ClothMgrEntry;
 
 static ClothMgrEntry entries[CLOTH_MAX_MANAGERS];
@@ -300,11 +307,13 @@ static void free_entry_buffers(ClothMgrEntry *e) {
     free(e->curr_mats);
     free(e->prev_dyn);
     free(e->curr_dyn);
+    free(e->follows);
     e->bone_idx = NULL;
     e->prev_mats = NULL;
     e->curr_mats = NULL;
     e->prev_dyn = NULL;
     e->curr_dyn = NULL;
+    e->follows = NULL;
     e->cap_bones = 0;
     e->n_sim_bones = 0;
 }
@@ -316,12 +325,14 @@ static int ensure_entry_capacity(ClothMgrEntry *e, uint32_t need) {
     float *cm = (float *)malloc((size_t)need * 16 * sizeof(float));
     uint8_t *pd = (uint8_t *)malloc((size_t)need * sizeof(uint8_t));
     uint8_t *cd = (uint8_t *)malloc((size_t)need * sizeof(uint8_t));
-    if (!idx || !pm || !cm || !pd || !cd) {
+    uint8_t *fo = (uint8_t *)malloc((size_t)need * sizeof(uint8_t));
+    if (!idx || !pm || !cm || !pd || !cd || !fo) {
         free(idx);
         free(pm);
         free(cm);
         free(pd);
         free(cd);
+        free(fo);
         return 0;
     }
     free_entry_buffers(e);
@@ -330,6 +341,7 @@ static int ensure_entry_capacity(ClothMgrEntry *e, uint32_t need) {
     e->curr_mats = cm;
     e->prev_dyn = pd;
     e->curr_dyn = cd;
+    e->follows = fo;
     e->cap_bones = need;
     return 1;
 }
@@ -501,6 +513,22 @@ static void mark_non_cloth_descendants_dirty(uint64_t child, int depth, int *vis
     }
 }
 
+// Solver and writeback, as in main+0x26df40's own loop, for the cloths whose bit in live is which.
+static void run_clothes(Cpu *c, uint64_t clothes, uint32_t count, uint64_t root_mtx, uint32_t dt_bits, const uint64_t *live,
+                        unsigned which, rt_cloth_guest_fn fn_sim, rt_cloth_guest_fn fn_writeback) {
+    for (uint32_t i = 0; i < count; i++) {
+        uint64_t cloth = u64(clothes + (uint64_t)i * 8);
+        if (!cloth || (live[i / 64] >> (i % 64) & 1) != which) continue;
+        c->x[0] = cloth;
+        c->x[1] = root_mtx;
+        c->v[0] = (__uint128_t)dt_bits;
+        fn_sim(c);
+        c->x[0] = cloth;
+        c->v[0] = (__uint128_t)dt_bits;
+        fn_writeback(c);
+    }
+}
+
 int rt_cloth_step(Cpu *c, rt_cloth_guest_fn fn_dba0, rt_cloth_guest_fn fn_sim, rt_cloth_guest_fn fn_writeback) {
     if (!cloth_step_xcx60_enabled()) {
         if (__atomic_load_n(&active_count, __ATOMIC_RELAXED) > 0 && c->x[0]) {
@@ -567,12 +595,22 @@ int rt_cloth_step(Cpu *c, rt_cloth_guest_fn fn_dba0, rt_cloth_guest_fn fn_sim, r
         return 0;
     }
 
+    uint64_t live[CLOTH_MAX_COUNT / 64] = {0};
+    uint32_t live_count = 0;
     for (uint32_t i = 0; i < cloth_count; i++) {
         uint64_t cloth = u64(clothes + (uint64_t)i * 8);
-        if (!cloth || u32(cloth + CLOTH_RESET_FLAG) != 0 || u32(cloth + CLOTH_BYPASS_FLAG) != 0) {
+        if (!cloth || u32(cloth + CLOTH_RESET_FLAG) != 0) {
             invalidate_mgr(mgr);
             return 0;
         }
+        if (u32(cloth + CLOTH_ENABLED) == 0 || u32(cloth + CLOTH_BYPASS_FLAG) != 0) {
+            live[i / 64] |= 1ull << (i % 64);
+            live_count++;
+        }
+    }
+    if (live_count == cloth_count) {   // nothing to simulate
+        invalidate_mgr(mgr);
+        return 0;
     }
 
     ClothMgrEntry *e = acquire_entry(mgr, !is_slow);
@@ -618,8 +656,20 @@ int rt_cloth_step(Cpu *c, rt_cloth_guest_fn fn_dba0, rt_cloth_guest_fn fn_sim, r
         e->bone_count = bone_count;
         e->cloth_count = cloth_count;
         e->n_sim_bones = count;
+        memset(e->follows, 0, count);
         e->acc = 0.0;
+    } else if (memcmp(e->live, live, sizeof live) != 0) {
+        // A cloth went on or off: the bones that followed the animation blend on from the pose shown last. The other
+        // bones and the clock go on as they were.
+        for (uint32_t k = 0; k < e->n_sim_bones; k++) {
+            if (!e->follows[k]) continue;
+            uint64_t bone = bones_begin + (uint64_t)e->bone_idx[k] * BONE_STRIDE;
+            snapshot_bone(bone, &e->curr_mats[(size_t)k * 16], &e->curr_dyn[k]);
+            memcpy(&e->prev_mats[(size_t)k * 16], &e->curr_mats[(size_t)k * 16], 64);
+            e->prev_dyn[k] = e->curr_dyn[k];
+        }
     }
+    memcpy(e->live, live, sizeof live);
     e->last_age = age;
 
     uint64_t saved_x30 = c->x[30];
@@ -629,6 +679,15 @@ int rt_cloth_step(Cpu *c, rt_cloth_guest_fn fn_dba0, rt_cloth_guest_fn fn_sim, r
     c->x[1] = root_mtx;
     fn_dba0(c);
 
+    memset(e->follows, 0, e->n_sim_bones);
+    if (live_count) {
+        run_clothes(c, clothes, cloth_count, root_mtx, dt_bits, live, 1, fn_sim, fn_writeback);
+        for (uint32_t k = 0; k < e->n_sim_bones; k++) {
+            uint64_t bone = bones_begin + (uint64_t)e->bone_idx[k] * BONE_STRIDE;
+            e->follows[k] = u64(bone + BONE_LOCAL_PTR) == bone + BONE_DYN_MTX;
+        }
+    }
+
     e->acc += (double)dt;
     double max_acc = (double)CLOTH_MAX_STEPS_PER_FRAME * DT_30;
     if (e->acc > max_acc) e->acc = max_acc;
@@ -637,6 +696,7 @@ int rt_cloth_step(Cpu *c, rt_cloth_guest_fn fn_dba0, rt_cloth_guest_fn fn_sim, r
     while (steps < CLOTH_MAX_STEPS_PER_FRAME && e->acc >= DT_30) {
         if (steps > 0) {
             for (uint32_t k = 0; k < e->n_sim_bones; k++) {
+                if (e->follows[k]) continue;
                 uint64_t bone = bones_begin + (uint64_t)e->bone_idx[k] * BONE_STRIDE;
                 w64(bone + BONE_LOCAL_PTR, bone);
                 w32(bone + BONE_FLAGS, u32(bone + BONE_FLAGS) | BONE_FLAG_DIRTY);
@@ -645,17 +705,7 @@ int rt_cloth_step(Cpu *c, rt_cloth_guest_fn fn_dba0, rt_cloth_guest_fn fn_sim, r
         memcpy(e->prev_mats, e->curr_mats, (size_t)e->n_sim_bones * 16 * sizeof(float));
         memcpy(e->prev_dyn, e->curr_dyn, (size_t)e->n_sim_bones * sizeof(uint8_t));
 
-        for (uint32_t i = 0; i < cloth_count; i++) {
-            uint64_t cloth = u64(clothes + (uint64_t)i * 8);
-            if (!cloth) continue;
-            c->x[0] = cloth;
-            c->x[1] = root_mtx;
-            c->v[0] = (__uint128_t)DT_30_BITS;
-            fn_sim(c);
-            c->x[0] = cloth;
-            c->v[0] = (__uint128_t)DT_30_BITS;
-            fn_writeback(c);
-        }
+        run_clothes(c, clothes, cloth_count, root_mtx, DT_30_BITS, live, 0, fn_sim, fn_writeback);
 
         for (uint32_t k = 0; k < e->n_sim_bones; k++) {
             uint64_t bone = bones_begin + (uint64_t)e->bone_idx[k] * BONE_STRIDE;
@@ -673,6 +723,7 @@ int rt_cloth_step(Cpu *c, rt_cloth_guest_fn fn_dba0, rt_cloth_guest_fn fn_sim, r
     for (uint32_t k = 0; k < e->n_sim_bones; k++) {
         uint64_t bone = bones_begin + (uint64_t)e->bone_idx[k] * BONE_STRIDE;
         w32(bone + BONE_FLAGS, u32(bone + BONE_FLAGS) | BONE_FLAG_DIRTY);
+        if (e->follows[k]) { any_dyn = 1; continue; }
         if (!e->prev_dyn[k] && !e->curr_dyn[k]) continue;
         any_dyn = 1;
         float mat[16];
