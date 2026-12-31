@@ -46,6 +46,7 @@ class ModState(unittest.TestCase):
                         # "@setting:" options read the mod's settings page (runtime/mod_data_pages.c)
                         str(rt / 'mod_data_pages.c'), str(rt / 'mod_page.c'), str(rt / 'mod_settings.c'),
                         str(rt / 'mod_was.c'), str(rt / 'folder_json.c'), str(rt / 'mod_store.c'),
+                        str(rt / 'mod_in_play.c'),
                         str(rt / f'platform/{plat}.c'), str(rt / 'platform/common.c'), *libs, '-o', str(cls.exe)],
                        check=True)
 
@@ -112,7 +113,7 @@ class ModState(unittest.TestCase):
         """Each folder of tools/data/builtin-mods, on: its features are, and nothing in its mod.json is refused."""
         # what a build of game version 2.0.0 has (runtime/boot.c); a mod that requires anything else is left out and fails here
         has = [f'cap {x} 1' for x in ('game-events', 'chest-events', 'mod-tutorials', 'mod-screens', 'mod-rules', 'creator-hairstyles', 'creator-facial-hair',
-                                         'answer-chest-bonus', 'wasm-draw', 'wasm-mods')]
+                                         'answer-chest-bonus', 'wasm-draw', 'wasm-mods', 'mod-builds')]
         for f in sorted((ROOT / 'tools/data/builtin-mods').glob('*/mod.json')):
             mod, features = f.parent.name, json.loads(f.read_text(encoding='utf-8')).get('features', [])
             with self.subTest(mod):
@@ -551,6 +552,19 @@ class ModState(unittest.TestCase):
         out = self.run_script(*self.load(), f'set 1 {FLAG} 9', *self.load(), f'get 1 {FLAG}')
         self.assertEqual(self.answers(out, 'get'), [['1', '7']])
 
+    def test_the_safe_start_hears_of_a_save_that_loads_and_not_of_a_new_game(self):
+        self.run_script(f'set 1 {FLAG} 7', *self.save())
+        # at the title the newest save is in the game data, its state applied: nobody has loaded it yet. Then a New Game, then the save
+        out = self.run_script(*self.load()[:-2], 'begun', 'time 0', 'present 10', 'world', 'present 200', 'begun')
+        self.assertEqual(self.answers(out, 'begun'), [['0'], ['0']])
+        out = self.run_script(*self.load()[:-2], 'begun', 'world', 'present 10', 'begun', 'present 200', 'begun')
+        self.assertEqual(self.answers(out, 'begun'), [['0'], ['1'], ['1']])
+        # one without a state file, as after a start without mods, and one picked in the game's own menu
+        out = self.run_script('title', 'time 500', 'present 10', 'begun', 'world', 'present 10', 'begun', 'menuload', 'begun')
+        self.assertEqual(self.answers(out, 'begun'), [['0'], ['1'], ['2']])
+        out = self.run_script('title', 'time 500', 'present 10', 'begun', 'world', 'present 10', 'begun', env={'XCX_MOD_STATE': '0'})
+        self.assertEqual(self.answers(out, 'begun'), [['0'], ['1']])
+
     def test_a_new_game_starts_empty_and_keeps_what_it_set(self):
         # a New Game starts from the title screen: the game data takes its save time there, then the world loads
         self.run_script(f'set 1 {FLAG} 7', f'set 1 {FLAG + 1} 1', *self.save())
@@ -562,6 +576,15 @@ class ModState(unittest.TestCase):
         self.run_script(f'set 1 {FLAG} 7', *self.save())
         out = self.run_script(*self.load(), 'title', 'present 10', 'world', 'time 0', 'present 200', f'get 1 {FLAG}')
         self.assertEqual(self.answers(out, 'get'), [['1', '0']])
+
+    def test_a_first_new_game_counts_as_one_save_load(self):
+        # in a profile without saves nothing was held before it; the mods hear of a new save all the same (save.loaded)
+        out = self.run_switching(['fresh', 'present 30', 'saveloads', 'title', 'present 30', 'time 0', 'present 30', 'world', 'present 600',
+                                  'saveloads', 'time 5000', 'present 600', 'saveloads', 'off reef', 'present 60', 'saveloads',
+                                  'on reef', 'present 60', 'saveloads'])
+        loads, switches = zip(*[map(int, a) for a in self.answers(out, 'saveloads')])
+        self.assertEqual([n - loads[0] for n in loads], [0, 1, 1, 1, 1])
+        self.assertEqual([n - switches[2] for n in switches[2:]], [0, 1, 2])   # the switches were seen, and are no new save
 
     def test_the_new_game_wait_is_time_not_frames(self):
         # at 240 fps, 400 presents are 1.7 s: still the old save's state; 600 more make it 4.2 s: another save
@@ -2110,6 +2133,13 @@ class RuntimeValues(ModState):
                               'vget extras tier/4', 'vget core-feature none', 'loads')
         self.assertEqual(self.answers(out, 'vget'), [['1', '9500'], ['1', '3'], ['0', '0']])
         self.assertEqual(self.answers(out, 'loads'), [['1', '1']])
+
+    def test_an_owner_registered_after_the_load_keeps_its_values(self):
+        self.run_script('owner core-feature', 'vset core-feature round 7', *self.save())
+        out = self.run_script(*self.load(), 'present 10', 'owner core-feature', 'vget core-feature round', *self.save(time=2000))
+        self.assertEqual(self.answers(out, 'vget'), [['1', '7']])
+        out = self.run_script('owner core-feature', *self.load(time=2000), 'present 10', 'vget core-feature round')
+        self.assertEqual(self.answers(out, 'vget'), [['1', '7']])
 
     def test_forget_drops_an_owners_data_in_the_held_save(self):
         # the mod catalog's "Forget this save's data": nothing is held before a load; after it, one owner's values and

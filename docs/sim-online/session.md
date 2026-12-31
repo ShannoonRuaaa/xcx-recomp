@@ -141,8 +141,6 @@ member that is there, a leave or a message of one that is not, an id that is no 
 
 ## What is not here yet
 
-- The game does not call it. The add-on registration creates and joins a room from the Online cards or from
-  configuration; the adapter maps stations to the game's provider and party entries.
 - A kick. The hub has it; it comes with its first user.
 
 ## Test

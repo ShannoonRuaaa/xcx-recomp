@@ -131,7 +131,7 @@ Shortcuts). Its entry in `mod.json` ([mod-ids.md](mod-ids.md)) may name a neighb
   whose name has a `/` is named with its mod id in front. The value is a string of at most 159 bytes, without quotes,
   backslashes or spaces at its ends; any other value is left out (the log says so) and the rest of `mod.json` is read
   as usual. With both keys the last usable one counts; `""` is the same as none.
-- Regions that name the same neighbor go in the Mods tab's priority order (highest first) and, within one mod, in
+- Regions that name the same neighbor go in the order of the Load order tab (highest first) and, within one mod, in
   `mod.json` order: `after` ones below the neighbor, `before` ones above it. A region placed next to a mod region goes
   right beside it, and the regions placed next to that one come along with it. So mods that know nothing of each other
   still get one order, the same on every start.
@@ -202,8 +202,8 @@ whole copy of that cell's `.wilay`, a higher mod's too, as map pieces win over a
 combined with tiles. A mod that ships its own `minimap01.seg` has it grown instead of the game's, when it is a grid.
 Without mod tiles nothing is served and the game reads its own files.
 
-The game reads the grid when a field loads and keeps it. Tiles that change with the mods (a mod turned on or off in
-the Mods tab) are sure to show from the next field load; until then a cell the old grid flagged and no mod has any
+The game reads the grid when a field loads and keeps it. Tiles that change with the mods (a mod turned on or off
+in the game) are sure to show from the next field load; until then a cell the old grid flagged and no mod has any
 more gets a blank tile (the game tile's file with every block zero, which draws nothing), so the game never asks for a
 file that isn't there (a flagged cell with no file stops it with a crash). A DDS edited while the game runs is read
 again when the mods change or at the next start.
@@ -374,7 +374,7 @@ game.
   two regions' objects loaded. Collection points among them don't appear there.
 - Which regions are mod regions is decided once a boot: a mod with regions switched on or off while the game runs
   takes effect at the next start (as its data tables do). Their sets, and whose each set's number is, stay as they
-  were too. So is their order in the lists: a change of the Mods tab's priority or of a `mod.json` takes effect at the
+  were too. So is their order in the lists: a change of the load order or of a `mod.json` takes effect at the
   next start.
 - The minimap outlines a hexagon only while the player is in that hexagon's region (the region map decides, cell by
   cell), as for the game's regions; paint a region's cells to match its hexagons.
@@ -405,8 +405,8 @@ game.
 - The map screen's grid has four layers. The first says which cells have a picture; what the other three mean isn't
   known (each flags three of the game's cells). A grown grid keeps them as the game has them, with new cells unflagged,
   and a mod's own `map01.seg` keeps its own flags there (a cell it flags only in those layers gets no blank tile).
-- The Mods tab lists a mod with a `romfs` folder, a `mod.json` or a `mod.ini`, so a mod of minimap tiles alone needs one of
-  them (an empty `romfs` folder will do). Setup's Add archive and the F1 Mods tab keep a mod's `minimap` and `mapscreen`
+- The Mod Catalog lists a mod with a `romfs` folder, a `mod.json` or a `mod.ini`, so a mod of minimap tiles alone needs one of
+  them (an empty `romfs` folder will do). Setup's Add archive and the catalog's **Install from a file** keep a mod's `minimap` and `mapscreen`
   folders from beside its `romfs` folder ([installer.md](installer.md)), but they refuse an archive with no game file and
   no `mod.json` in it: a mod of tiles alone without a `mod.json` is copied into the mods folder by hand. Releases up to 0.1.23
   keep only the RomFS files.

@@ -57,7 +57,9 @@ static void icons_now(Icons *k, bool pad) {
     static InputMap map;
     int source, family, layout;
     input_glyph_snapshot(&source, &family, &layout, &map);
-    glyph_decide_symbol_set(glyph_style_setting(), pad ? GLYPH_SOURCE_PAD : GLYPH_SOURCE_KEYBOARD, family, layout, &map, glyph_appearance_setting(), k->art);
+    int style = glyph_style_setting();
+    if (pad && style == GLYPH_KEYBOARD) style = GLYPH_AUTO;   // as the hints under it (button_caps.cpp)
+    glyph_decide_symbol_set(style, pad ? GLYPH_SOURCE_PAD : GLYPH_SOURCE_KEYBOARD, family, layout, &map, glyph_appearance_setting(), k->art);
     k->sheet = game_icons_count(GAME_SHEET_BUTTONS) >= SYM_PER_SHEET;
 }
 

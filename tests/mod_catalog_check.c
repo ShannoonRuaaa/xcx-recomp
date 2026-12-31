@@ -191,6 +191,9 @@ int main(void) {
     r->applies = CAT_APPLIES_RESTART, r->flags = 0, r->waits = 0;
     CHECK(cat_set_on(photo, 0) == 0 && r->waits == CAT_WAITS_SWITCH, "turned off: waits");
     CHECK(cat_set_on(photo, 1) == 0 && !r->waits, "turned back: nothing waits");
+    r->builds = 1, cat_set_on(photo, 0), r->waits = 0, r->flags &= ~(unsigned)CAT_F_PENDING;
+    CHECK(cat_set_on(photo, 1) == 0 && !r->waits && !(r->flags & CAT_F_PENDING), "a mod whose files are made first has nothing to restart for");
+    r->builds = 0;
     r->flags = CAT_F_PARTS, r->waits = CAT_WAITS_SWITCH;   // in parts, one of them turned off before and waiting
     CHECK(cat_set_on(photo, 0) == 0 && r->waits == CAT_WAITS_SWITCH, "a mod in parts goes on waiting when the rest is turned off");
     CHECK(cat_set_on(-1, 1) == -1 && cat_set_on(cat_count(), 1) == -1, "no such row");

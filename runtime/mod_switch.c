@@ -2,6 +2,7 @@
 // settings page in its mod.json (mod_data_pages.c).
 #include "mod_switch.h"
 #include "cfg.h"
+#include "mod_boot.h"
 #include "mod_carry.h"   // mod_carry_one_of
 #include "mod_data_pages.h"
 #include "mod_state.h"
@@ -15,7 +16,7 @@ int mod_switch_on(ModSwitch *s) {
     const uint64_t had = __atomic_load_n(&s->answer, __ATOMIC_ACQUIRE);
     if (had >> 1 == now) return (int)(had & 1);
     const char *v = s->env && cfg_from_env(s->env) ? cfg_get(s->env) : NULL;
-    const int on = v ? mod_carry_one_of(s->on_words, v) : mod_state_feature(s->feature, NULL, 0);
+    const int on = v ? mod_carry_one_of(s->on_words, v) : !mod_boot_without_mods() && mod_state_feature(s->feature, NULL, 0);
     __atomic_store_n(&s->answer, now << 1 | (uint64_t)(on != 0), __ATOMIC_RELEASE);
     return on != 0;
 }

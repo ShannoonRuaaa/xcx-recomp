@@ -18,7 +18,7 @@ PATH_CAP = 1024   # gfx_shader.c PATH_CAP: a longer XCX_SHADER_CACHE is ignored 
 # in/shader-inputs.bin and .idx), the translator stamp and its sweep list (shader-cache.id, shader-cache.sweep;
 # gfx_shader.c cache_sweep), and the <name>.<pid>.<tid>.tmp of an interrupted atomic write of either
 OWN_FILE = re.compile(r'[0-9a-f]{64}(\.spv|\.res\.json|\.use|\.code|\.job)(\.\d+\.\d+\.tmp)?|shader-masks\.bin'
-                      r'|shader-cache\.id|shader-cache\.sweep(\.\d+\.\d+\.tmp)?')
+                      r'|shader-outputs\.pack(\.\d+\.\d+\.tmp)?|shader-cache\.id|shader-cache\.sweep(\.\d+\.\d+\.tmp)?')
 OWN_INPUT = re.compile(r'[0-9a-f]{64}\.in(\.\d+\.\d+\.tmp)?|shader-inputs\.(bin|idx)')
 # The stored-inputs pack's index (gfx_shader.c in_index_load): header, then 48-byte records of input id (32), offset
 # (u64) and payload length (u32) of a record of shader-inputs.bin (44-byte record head, then the payload), FNV-1a check

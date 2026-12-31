@@ -5,7 +5,10 @@
 // What each mod does to the game is counted: a line a mod with its calls and a hash of them in order.
 #include "mod_runtime.c"
 #include "mod_store.h"
+#include "platform/platform.h"
 #include "romfs_mods.h"
+#include "wasm_kit.h"
+#include "wasm_lib.h"
 #include <stdarg.h>
 #include <time.h>
 
@@ -208,6 +211,33 @@ static void late(const char *root, const char *note) {
     mod_runtime_stop(rt), mod_packages_free(plan);
 }
 
+// ---- A fault of the system inside the library of the running mod CRASH: a handler reads the event's fields from address 8
+static uintptr_t library_base;
+static void crashed(const PlatCrash *x) {
+    const char *mod = wasm_lib_mod(x->rip - x->offset);
+    printf("crash: %s in %s, the mod is %s\n", x->what, x->module ? x->module : "the game", mod ? mod : "not known");
+    fflush(stdout), plat_exit(0);
+}
+static void crash(const ModPlan *p, const char *id) {
+    for (int i = 0; i < p->count; i++) {
+        if (strcmp(p->mods[i].id, id)) continue;
+        char sha[65], name[128];
+        const WasmModApi *api;
+        const char *why;
+        wasm_hash(p->mods[i].source, p->mods[i].source_size, sha);
+        void *lib = wasm_lib_open(sha, id, &api, &why);
+        if (!lib || !plat_module_of((uintptr_t)api, name, sizeof name, &library_base)) exit(7);
+        if (getenv("CRASH_CLOSED")) {   // nothing crashes: the second open is over, the mod's own goes on
+            wasm_lib_close(wasm_lib_open(sha, "another-mod", &api, &why), "another-mod");   // the same file in another mod: it takes only its own entry
+            wasm_lib_close(lib, id);
+            return;
+        }
+        plat_crash_hook(crashed);
+        for (int h = 0; api->handlers[h]; h++) api->call(h, (const uint32_t *)8, 200000);
+    }
+    exit(8);
+}
+
 int main(int argc, char **argv) {
     if (argc < 4) return 2;
     if (!strcmp(argv[2], "again")) return mod_wasm_init(), mod_page_hooks(declared, page_value), again(argv[1], atoi(argv[3]));
@@ -224,6 +254,9 @@ int main(int argc, char **argv) {
     ModRuntime *rt = mod_runtime_start(plan, report, never);
     while (mod_runtime_event(rt, never)) {}
     ready = 1;
+    if (getenv("CRASH")) crash(plan, getenv("CRASH"));
+    const char *owner = wasm_lib_mod(library_base);
+    if (library_base) printf("library: %s\n", owner ? owner : "nobody's");
     double worst = 0;
     const double t0 = now();
     for (int half = 0; half < 2; half++) {
@@ -259,6 +292,7 @@ int main(int argc, char **argv) {
             if (some) printf("shown: %s %d %u %u %d\n", ids[i], off, n, heard, again);
         }
         if (!off) mod_runtime_stop(rt), mod_packages_free(plan);
+        if (!off && library_base) printf("library: %s\n", wasm_lib_mod(library_base) ? "still somebody's" : "nobody's");
     }
     return 0;
 }

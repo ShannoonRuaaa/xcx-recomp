@@ -316,13 +316,13 @@ class App:
         self.root.minsize(w, h)
         self.root.geometry(f'{max(w, self.root.winfo_width())}x{max(h, self.root.winfo_height())}')
 
-    def columns(self, page, left=115, right=100):
-        """Two panels side by side that share the page's width."""
+    def columns(self, page, left=115, right=100, row=0):
+        """Two panels side by side that share the page's width. They are the page's own children: show() maps those."""
         p = self.look.px
         a, b = ui.Panel(page, self.desk), ui.Panel(page, self.desk)
-        a.grid(row=0, column=0, sticky='nsew', padx=(0, p(11)))
-        b.grid(row=0, column=1, sticky='nsew', padx=(p(11), 0))
-        page.rowconfigure(0, weight=1)
+        a.grid(row=row, column=0, sticky='nsew', padx=(0, p(11)))
+        b.grid(row=row, column=1, sticky='nsew', padx=(p(11), 0))
+        page.rowconfigure(row, weight=1)
         page.columnconfigure(0, weight=left, uniform='c')
         page.columnconfigure(1, weight=right, uniform='c')
         return a.inner, b.inner

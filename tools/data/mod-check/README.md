@@ -31,7 +31,7 @@ A type says what a value may be. `files` names the type each file starts with.
 A key has `takes` (its type), `need` (it must be there), `once` (a second one is refused) and `number` (a number of its own,
 where the name is enough: the mod is left out).
 
-The effects, from least to most: `none`, `cut`, `default`, `value`, `entry`, `settings`, `rules`, `names`, `script`,
+The effects, from least to most: `none`, `cut`, `default`, `value`, `entry`, `saves`, `settings`, `rules`, `names`, `script`,
 `file`, `mod`. A note can also say `all-but-script`: `file`, of a mod whose script runs all the same. `runtime/mod_notes.h` says what each means.
 
 Keys named `x-note` are comments.
@@ -50,4 +50,4 @@ is right and one that is wrong.
 | `pad` | Files made this many bytes long, so big files stay out of the repository |
 | `game` | What the game does with its parts, where that isn't the usual: `whole`, `names`, `rules`, `page`, `was`, `card`, `script` are `used`, `none` or `lost` (`was`: some of its entries); `coop` is what the card's reader makes of it |
 | `notes` | The author's notes: `<severity> <code> <effect> <file>:<line> <key>`, never the sentence |
-| `setup` | What XCX Setup makes of it: `kind`. Not every example has it |
+| `setup` | What XCX Setup makes of it: `kind`, and `saves`, whose saves need the mod. Not every example has it |

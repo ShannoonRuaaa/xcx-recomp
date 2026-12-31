@@ -14,7 +14,7 @@
 // form of the game's own item details: kind, name, rarity, level, Attack or Defense, and its battle traits with their
 // tier and what each gives. The numerals, the icons and the frame's pieces are loaded once Battle spoils is
 // Streamlined (ui/game_font.cpp, ui/ui_pieces.cpp), the numerals also once a mod that draws a box is on: with neither
-// nothing is read or loaded here. An overlay because,
+// nothing is read or loaded here but the icon sheets, once a button hint needs them (spoils_panel_icons). An overlay because,
 // with the window gone, the game has no screen of its own that lists what a fight gave.
 #include "ui/spoils_panel.h"
 #include "mod_draw.h"
@@ -31,6 +31,7 @@
 extern "C" {
 #include "ov.h"
 #include "platform/platform.h"
+#include "fs.h"
 #include "spoils_list.h"
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 int rt_battle_spoils_on(void);
@@ -97,10 +98,11 @@ void spoils_panel_tiles(void) {
     else ui_pieces_up(g_phys, g_dev, g_queue, g_family, g_format);
 }
 
-// The mod catalog's tutorial window draws the game's buttons: the sheets alone, the first time it asks.
+// The F1 menu's hints and the mod catalog's tutorial window draw the game's buttons: the sheets alone, the first time one
+// asks. Not before the game has mounted its files, or the sheets would stay missing.
 static bool g_sheets;
 bool spoils_panel_icons(void) {
-    if (!g_dev) return false;
+    if (!g_dev || !*romfs_mount_name()) return false;
     if (!g_sheets && !g_icons) game_icons_up(g_phys, g_dev, g_queue, g_family);
     return g_sheets = true;
 }

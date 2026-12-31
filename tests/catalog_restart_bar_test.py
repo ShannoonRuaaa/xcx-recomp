@@ -19,7 +19,7 @@ class RestartBarTest(unittest.TestCase):
     def test_the_answer_is_in_view(self):
         rt = ROOT / 'runtime'
         im = rt / 'third_party' / 'imgui'
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:   # Windows may still hold the .exe
             tmp = Path(tmp)
             (tmp / 'vulkan').mkdir()   # ui/catalog_covers.h names these
             (tmp / 'vulkan/vulkan.h').write_text(

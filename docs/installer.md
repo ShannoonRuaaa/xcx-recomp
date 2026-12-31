@@ -80,8 +80,8 @@ window's size with numpy; without numpy the window takes the F1 menu's look.
 ## Updating the port
 
 The player runs a newer installer on the same folder. It reads `xcx-install.json`, keeps `romfs/`, `exefs/`,
-`profile/` and `xcx.ini` after checking their hashes, rebuilds `xcx.exe` and re-prepares the shaders. A newer
-release that changes nothing game-derived skips the rebuild.
+`profile/` and `xcx.ini` after checking their hashes, rebuilds `xcx.exe` and re-prepares the shaders. Every
+release rebuilds it, since the game carries its version; the same release run again skips what is already done.
 
 The window starts filled in from the last install it ran (issue #155): the install folder and the
 game, so an update is one click on Start. A new release unpacks into a new folder, so
@@ -96,7 +96,8 @@ the paths live outside it:
   `RECOMPLAUNCHER_DATA` set) it is `setup.json` in the launcher's data folder for the game, on every system, so the
   launcher keeps it with the game.
 - The install folder's `xcx-install.json` records `"setup"`, the Setup that last built the game or started it with Play: its folder, or the
-  `.AppImage` file. The game takes Clang and `wasm2c` from there to make mods with a `.wasm` ready ([wasm-mods.md](wasm-mods.md)). A
+  `.AppImage` file. The game takes Clang and `wasm2c` from there to make mods with a `.wasm` ready ([wasm-mods.md](wasm-mods.md)), and Python to make a
+  mod's files from the game's own ([mod-builds.md](mod-builds.md)). A
   Setup that was moved is found again once Play in it has started the game.
 - The install folder's `xcx-install.json` records `"paths"`, the game the last run named (a run given only `--dest`
   keeps it). The CLI writes them, so a run from RecompLauncher or a script
@@ -115,6 +116,9 @@ damaged or gone does Setup need the game again, as a folder or a `.nup`.
 ![Setup's Mods page listing library mods and installed mods.](images/installer-mods.webp)
 *Setup's Mods page*
 
+Players look after their mods in the game's [Mod Catalog](mod-catalog.md) since 0.3.0. Setup's tab still works and will be
+removed in a future release; a notice at its top says so.
+
 The **Mods** tab opens the mod manager for the install folder in the form
 (`installer/gui_mods.py` over `installer/mods.py`; `python -m installer.mods --dest DIR ...` is the same from a
 console). It lists the mod library, [jmars125/xcx-recomp-mods](https://github.com/jmars125/xcx-recomp-mods), next to
@@ -128,7 +132,8 @@ what is in `mods/`:
   authors and mod names from the lists too (`runtime/mod_library.c`, `modlib_authors`). An entry or part with a field of
   the wrong type, or an id another entry already has, is left out.
 - Mods hosted in the library come file by file, each checked against the size and SHA-256 in the index: Lua mods, with
-  the `mod.json`, texts and pictures of their page, and mods that are a `mod.json` without a script (settings or rules).
+  the `mod.json`, texts, pictures and collections of their page, and mods that are a `mod.json` without a script (settings, rules or
+  collections).
   Only those file names are accepted (`package_name` in `installer/mods.py`). Lua mods are on when listed in
   `mods/enabled.txt` and apply when the game starts; the others switch like game-file mods.
 - A mod that needs a capability the game doesn't have ([mod-state.md](mod-state.md)) shows what it needs, and Install is
@@ -155,11 +160,12 @@ what is in `mods/`:
   cheat that changes code is built in at the next Setup run, like any cheat file put in `mods/`), its `minimap/`
   tiles for the field minimap and `mapscreen/` tiles for the map screen ([regions.md](regions.md), "The minimap's
   picture"), its `collectopedia/` pictures for its collectibles
-  ([collectopedia-pictures.md](collectopedia-pictures.md)), its page's `README.md`, `CHANGELOG.md` (each also per
+  ([collectopedia-pictures.md](collectopedia-pictures.md)), the `card/` pictures and `collections/` the mod catalog shows
+  of it ([mod-catalog-cards.md](mod-catalog-cards.md)), its page's `README.md`, `CHANGELOG.md` (each also per
   language: `README.fr.md`) and `pictures/` ([mod-page.md](mod-page.md)), and the `text/` and `tutorial/` of its
   [tutorial](tutorials.md#from-any-mod), with `art/` also those of a feature whose code is part of XCX Recomp ([mod-folders.md](mod-folders.md)). The names match in any case and are installed as the game
   spells them. An archive with two `romfs/` folders has no one folder of the mod, so nothing is taken from beside them.
-  The game's F1 Mods tab does the same for the zips it installs. Releases up to 0.1.23, Setup and game alike, unpack
+  The game's Mod Catalog does the same for the zips it installs. Releases up to 0.1.23, Setup and game alike, unpack
   only `romfs/`, so a mod installed with them loses these files; the library's lists do not tell such zips apart. The
   list is `MOD_ROOT` in `installer/mod_layout.py` and in `runtime/mod_zip.h`; a new file the game reads there is one
   entry in each.
@@ -172,7 +178,8 @@ what is in `mods/`:
   window shows the entry with a row per part. **Install** lists the files, and the player picks all their downloads at
   once; each is matched to its part by SHA-256 (names and order do not matter) and installed as a mod of its own,
   `mods/<entry>.<part>/`, whose `library.ini` adds `group`, `group_name`, `part` and `includes`. Parts switch on and
-  off one by one. Setup and the game's Mods tab both show the entry as "N of M parts on", of the parts installed.
+  off one by one. Setup shows the entry as "N of M parts on", of the parts installed; the Mod Catalog shows one card,
+  with a switch for each part.
   A part that contains, or is contained in, one that is on gets an informational line only: the bdat merge takes a
   value that two mods set alike once. Picked files that are no part of the entry are offered to **Add archive**.
 - A bdat table as bdat-toolset JSON, `bdat/<file>/<Table>.json` (how the Tweaks mod's options come), is installed
@@ -209,7 +216,7 @@ what is in `mods/`:
   since it is the one value the script trusts; the reviewer compares it with libarchive's. `tools/xz_units.py` does the
   same for the liblzma files in `deps/xz/`, and `tools/libarchive_units.py` lists what the game's own archive reader is
   built from (both libraries).
-- An archive with one `mod.json` and no game files (a mod of settings or rules) goes to `mods/<id>/` as it is. Texts and
+- An archive with one `mod.json` and no game files (a mod of settings, rules or collections) goes to `mods/<id>/` as it is. Texts and
   pictures beside it are left out. A `mod.json` that names a script, a module that draws or a page stops the install. With anything else beside it the
   game refuses the zip, and Setup reads it as below, which ends in a guess the player confirms.
 - Any other archive without a `romfs/` folder is read by `installer/mod_layout.py`: with the install's game files at hand
@@ -232,25 +239,25 @@ what is in `mods/`:
   [mod-logic.md](mod-logic.md)). In both the names must be spelled as the game opens them on Linux; a mod an older
   Setup or game moved keeps its `mod.json` where that left it (`mods/<id>/<folder>/mod.json`): move it up by hand.
   A folder neither manager can use (no `romfs` folder, `mod.json` or `mod.ini`, two `romfs` folders, another game's
-  title ID, a Lua or `mod.json` mod with a folder name that is not an id, a zip) gets a line saying why, in the F1
-  Mods tab and in Setup's Mods page.
+  title ID, a Lua or `mod.json` mod with a folder name that is not an id, a zip) gets a line saying why, in the Mod
+  Catalog and in Setup's Mods page.
   `installer/mods.py` and `runtime/mod_library.c` both carry these rules (`normalise`); `tests/mods_manager_test.py`
   checks they agree.
 - An enabled game-file mod whose `mod.json` requires a capability the build lacks or has off is not loaded; Setup's Mods
-  page says so beside the mod in the F1 Mods tab's words, from what the game wrote at its last start
+  page says so beside the mod in the game's words, from what the game wrote at its last start
   (`mods/capabilities.txt`), or says what the mod needs when that file is missing or older than the game: [mod-state.md](mod-state.md),
   "Mods that need a capability".
 - An enabled mod that is all or nothing and doesn't fit the game, is made for another game version, or has a `.wasm` the
   game can't use, shows "On, not applied at the last start" with the game's reason, from `mods/mod-status.txt`:
   [mod-all-or-nothing.md](mod-all-or-nothing.md), [wasm-mods.md](wasm-mods.md).
 - Up to 256 game-file mods can be on at once: the first 256 of `mods/romfs-enabled.txt`. One below them stays on the
-  list and is not loaded; the log, `mods/mod-status.txt` and its row in the Mods tab say so.
+  list and is not loaded; the log, `mods/mod-status.txt` and its page in the Mod Catalog say so.
 - When two game-file mods have the same file, the one higher in `mods/romfs-enabled.txt` wins; a mod turned on goes
-  last, and the **Load order** tab of F1 > Mods moves mods up and down. Data tables (`bdat/*.bdat`) are
+  last, and the Mod Catalog's **Load order** tab moves mods up and down. Data tables (`bdat/*.bdat`) are
   merged instead, also a single mod's that lacks something of the game's (`runtime/bdat_merge.c`), table by table and
   row by row against the game's own copy, the higher mod winning where two change the same thing; the rules are in [bdat-merge.md](bdat-merge.md). The
   merged file and a report of every change left out or settled by priority go to `<profile>/bdat-merge/`, and the
-  Mods tab shows them; `tests/bdat_merge_test.py` covers the rules. Content mods' region, flag, reward, site and row
+  Load order tab shows them; `tests/bdat_merge_test.py` covers the rules. Content mods' region, flag, reward, site and row
   numbers are handed out first, so two of them can sit side by side ([mod-ids.md](mod-ids.md)). A zone's placement
   files (`gimmick/<zone>/arrangement_*.gimk`: where its NPCs, collection points, enemies and location boxes stand) are
   combined label by label the same way, and a mod can ship only its own records there as JSON
@@ -269,27 +276,28 @@ and rows in the survey panels: [regions.md](regions.md), and one made step by st
 [making-a-region-mod.md](making-a-region-mod.md). A file of the game's archive that a mod changes only a little can
 ship as a patch of the game's copy instead of the whole file: [file-patches.md](file-patches.md).
 
-The game's F1 menu has the same manager on its **Mods** tab (`runtime/mod_library.c`: WinHTTP downloads on Windows,
+The game has the same manager in its [Mod Catalog](mod-catalog.md) (`runtime/mod_library.c`: WinHTTP downloads on Windows,
 curl on Linux, `runtime/mod_zip.c` unpacks), with the same checks and folder layout, `MOD_ROOT` included, except
 that it reads every name as UTF-8 and refuses one that is not (Setup reads a name without the zip's UTF-8 flag as
-CP437), refuses a path of 1024 bytes or more than 128 parts, and compares case in ASCII only. Both write
+CP437), refuses a path of 1024 bytes or more than 128 parts, refuses game files whose `mod.json` names a script, a drawing or a
+page that the zip doesn't have, and compares case in ASCII only. Both write
 `mods/<id>/library.ini` (name, author, version, kind; a part also group and group_name), so each sees the other's
 installs and updates. Both also read a mod's own descriptions there (`description`,
 `description.zh-Hans`), and neither removes a mod that comes with XCX Recomp. Setup knows those by the folders it
 carries and the ones its install record names (`steps.mods.folders` in `xcx-install.json`), as long as the folder says
 `builtin = 1`, and by `mods/builtin-mods.txt`, where the game lists the ones still built into it
 ([builtin-mods.md](builtin-mods.md)); a copy under another id is an ordinary mod. An archive named like one of ours gets
-a free id (`target-lines-2`). The game's list holds 512 mods; past that, the tab says how many are not listed.
+a free id (`target-lines-2`). The game's list holds 512 mods; past that, the catalog says how many are not listed.
 
-An install or update on the game's tab happens whole or not at all, also when the game ends in the middle:
+An install or update in the game happens whole or not at all, also when the game ends in the middle:
 
 - The new files are written to `mods/.install-<id>/` and checked there. Then the mod's folder is renamed aside and the
   new one renamed into its place. When the game ended in between, its next start puts a missing
   folder back and corrects the lists of the mods that are on (`modlib_put_back`). What was left over is deleted when
-  the library is first read after that, with the Mods tab opened.
+  the library is first read after that, for example when F1 > Mods is opened.
 - A file another program is reading, such as a virus scanner, holds up a rename; the install waits up to a second for it.
 - `library.ini` records what an install put there: `content`, a SHA-256 over the mod's files. A folder that still
-  matches is replaced without a question. The tab asks before it replaces one that was put there by hand, was changed
+  matches is replaced without a question. The catalog asks before it replaces one that was put there by hand, was changed
   since, belongs to another mod with the same id, or has no such record because an older version installed it. After a yes,
   the old folder is kept in `mods/.previous/`, which nothing deletes.
 - The new version of a mod that runs waits in `mods/.queue/` and takes its place at the next start of the game, before anything reads
@@ -580,7 +588,7 @@ bin/                  xcx_xlate.exe, SDL3.dll, libopus-0.dll, ninja.exe, xcx-unp
 data/                 expected hashes; no shader list (XCX's seed is the census, tools/shader_census.py)
 THIRD_PARTY_NOTICES.md
 xcx.ini.example, VERSION  the default ini; the release string (the repository's VERSION plus the commit)
-release-notes.json   the "What's new" data, only in a package built from the tag v<VERSION> ("Making a release")
+release-notes.json   the "What's new" data, only in a package built from the version's own tag: v<VERSION>, or a candidate's test-<VERSION> ("Making a release")
 ```
 
 - SDL3 comes from the upstream release, not MSYS2: MSYS2's DLL imports the LGPL libiconv.
@@ -670,15 +678,16 @@ contributors' section is only for releases.
 For a release (which branch, and what goes into a patch: [releasing.md](releasing.md)):
 
 1. On the release branch (`release-X.Y`), bump `VERSION`, run `python tools/gather_changelog.py --release <VERSION>`
-   (with `--highlights <PR>,<PR>` for the What's new highlights: a run without `--release` lists the proposals),
-   commit and push.
+   (what goes on the What's new window's New features tab is in `changelog/highlights.md`: write it first; a run without
+   `--release` lists what pull requests propose and the new mods), commit and push.
    The script prints the release notes from the `changelog/<PR>.md` files (grouped by area, in the release notes'
-   order), adds them to the top of `CHANGELOG.md`, writes `release-notes.json` (the "What's new" data) and deletes the
+   order), adds them to the top of `CHANGELOG.md`, writes `release-notes.json` (the "What's new" data, with
+   the earlier releases' from `changelog/releases/`, where it adds this one's) and deletes the
    gathered files ([changelog/README.md](../changelog/README.md)). Commit `release-notes.json` with the rest: the
    packages built from the tag carry it, and Setup's cleanup step writes `whats-new.json` into the game folder from it
    (`installer/whats_new.py`). A release without the file, or with an older release's file, still builds and installs
-   as before: Setup writes no `whats-new.json` for a version the notes do not match. Test builds (`test-*` tags) carry
-   no notes.
+   as before: Setup writes no `whats-new.json` for a version the notes do not match. A release candidate's own
+   tag (`test-X.Y.Z-rcN`) carries its notes the same way; other test builds (`test-*` tags) carry none.
 2. Tag that commit `v<VERSION>` and push the tag. A tag that differs from `VERSION` stops the run. A passing run
    creates a draft release with the three packages and generated notes; put the printed notes above them, with an empty
    line between the two, and edit.

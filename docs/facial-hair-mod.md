@@ -6,6 +6,8 @@ The mod only adds the styles to the models. Something has to switch them: each s
 
 The tool never switches the mod on. It writes the mod folder and stops; the mod stays inactive until you switch it on (see "Installing it").
 
+The game also runs this tool itself, for the mod Facial Hair Styles that comes with it ([mod-builds.md](mod-builds.md)). You need this page only to build the mod by hand, with other options or styles.
+
 The output holds parts of the game's models, so it stays on your machine. Don't commit it or share it.
 
 ## What you need
@@ -61,7 +63,7 @@ The defaults are the ones the styles were tuned with. `python tools/beard_mod.py
 
 ## Installing it
 
-Put the folder in the `mods` folder beside `xcx.exe`, so that `mods/beards/romfs/chr/fc/` holds the head files, and switch it on in the game's Mods tab or add the folder's name as a line of `mods/romfs-enabled.txt`. Keep `mod.json` beside `romfs/`: it turns the rows on. The game reads that list twice a second, so the mod switches on and off while it runs. A model that is already loaded keeps what it has until the game loads it again. The game reads the manifest again when the list changes. Switched off, the game's own facial hair comes back and the picks are kept for the next time. See [installer.md](installer.md) for the mod manager and priorities.
+Put the folder in the `mods` folder beside `xcx.exe`, so that `mods/beards/romfs/chr/fc/` holds the head files, and switch it on in the game's Mod Catalog or add the folder's name as a line of `mods/romfs-enabled.txt`. Keep `mod.json` beside `romfs/`: it turns the rows on. The game reads that list twice a second, so the mod switches on and off while it runs. A model that is already loaded keeps what it has until the game loads it again. The game reads the manifest again when the list changes. Switched off, the game's own facial hair comes back and the picks are kept for the next time. See [installer.md](installer.md) for the mod manager and priorities.
 
 ## The style list
 

@@ -38,7 +38,7 @@ class CatalogGridTest(unittest.TestCase):
                                 '-o', objs[-1]], check=True)
             exe = tmp / ('grid_check' + ('.exe' if os.name == 'nt' else ''))
             subprocess.run([clangxx(), '-std=gnu++17', '-O0', '-w', f'-I{rt}', f'-I{im}', f'-I{tmp}',
-                            str(ROOT / 'tests/mod_catalog_grid_check.cpp'), str(rt / 'ui/catalog_kit.cpp'), str(rt / 'ui/catalog_folder.cpp'),
+                            str(ROOT / 'tests/mod_catalog_grid_check.cpp'), str(rt / 'ui/catalog_kit.cpp'), str(rt / 'ui/catalog_folder.cpp'), str(rt / 'ui/catalog_file.cpp'),
                             str(rt / 'ui/catalog_queue.cpp'), str(rt / 'ui/catalog_updates.cpp'),
                             str(rt / 'ui/menu_look.cpp'), str(im / 'imgui.cpp'), str(tmp / 'draw_spy.cpp'),
                             str(im / 'imgui_tables.cpp'), str(im / 'imgui_widgets.cpp'), *objs, '-o', str(exe)] +

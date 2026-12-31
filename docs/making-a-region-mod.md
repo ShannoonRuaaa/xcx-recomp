@@ -32,9 +32,9 @@ the mod's own: two mods may both have a region called `shoal`.
 
 ## What you need
 
-- A recomp build of the game's 2.0.0 update (the region hooks exist only there) newer than release 0.2.0, and an
-  installed game for testing. Release 0.2.0 has mod regions and names for numbers, but doesn't make the rows'
-  keys (a build from source reports the last release until the next one).
+- A recomp build of the game's 2.0.0 update (the region hooks exist only there), release 0.3.0 or newer, and an
+  installed game for testing. Releases 0.2.0 and 0.2.1 have mod regions and names for numbers, but don't make the
+  rows' keys (a build from source reports the last release until the next one).
 - The recomp's `tools/` folder and Python 3 (`python` below; `py` on Windows, `python3` on many Linux systems).
 - For the land (step 5), the game's own copies of the files you compare against, side by side in one folder of your work
   area (`game/` below, no subfolders): the map files `ma9990.wismhd`, `.wismda`, `.winvhe` and `.winvda` (from `map/`)
@@ -774,8 +774,8 @@ is drawn. Rules and limits: [regions.md](regions.md), "The minimap's picture" an
 A mod region's row comes after the game's regions in Region Intel, Map Shortcuts, the Survey Reward List, the Segments
 tab and the Enemy Index filter. `"after"` (or `"before"`) in the region's entry of `mod.json` puts it next to a game
 region or another region instead: Ashen Shoal goes after Primordia (step 1). The names for the continents are
-`primordia`, `noctilum`, `oblivia`, `sylvalum` and `cauldros`; regions that name the same neighbor go in the Mod
-priority list's order. The names and the rules: [regions.md](regions.md), "Placing a region in the lists".
+`primordia`, `noctilum`, `oblivia`, `sylvalum` and `cauldros`; regions that name the same neighbor go in the
+order of the Load order tab. The names and the rules: [regions.md](regions.md), "Placing a region in the lists".
 
 ## 12. Install and check
 
@@ -803,23 +803,24 @@ mods/
 ```
 
 Copy the folder into `mods/` whole and add its line to `romfs-enabled.txt` with the game closed, or turn it on in the
-Mods tab and restart the game before playing on. What the mod is made of is read at start-up: its tables, region, set,
-map pieces and cells. Until that restart a mod turned on in the Mods tab is only partly there. A change to the mod's
-files likewise applies at the next start.
+Mod Catalog (F1 > **Mods**) and restart the game before playing on. What the mod is made of is read at start-up: its
+tables, region, set, map pieces and cells. Until that restart a mod turned on in the catalog is only partly there. A
+change to the mod's files likewise applies at the next start.
 
-Setup's **Add archive** and the game's Mods tab take an archive's `romfs/` folder and, from beside it, `mod.json`,
-`minimap/`, `mapscreen/` and `collectopedia/` ([installer.md](installer.md), "Mods"). Setup up to 0.1.23 unpacks only
+Setup's **Add archive** and the Mod Catalog's **Install from a file** take an archive's `romfs/` folder and, from beside
+it, `mod.json`, `minimap/`, `mapscreen/` and `collectopedia/` ([installer.md](installer.md), "Mods"). Setup up to 0.1.23 unpacks only
 `romfs/`: with it, copy the others into `mods/<id>/` by hand.
 
-**Players need a build newer than 0.2.0 too.** 0.2.0 doesn't load the mod and says `needs row-keys` in the Mods tab,
-from the `requires` in `mod.json`. An older one doesn't read that: it uses none of the mod's rows, records or map
+**Players need 0.3.0 or newer too.** 0.2.0 and 0.2.1 don't load the mod and say `needs row-keys` in their Mods tab,
+from the `requires` in `mod.json`. An older release doesn't read that: it uses none of the mod's rows, records or map
 pieces. Say so where you publish the mod.
 
 What to look at after a start:
 
-- **The Load order tab** (F1/Esc, Mods): the mod's line says what the merges did ("left out",
-  "1400 cells painted"), and under the list is its region's number and how many flags, rewards and rows it was given
-  ([mod-ids.md](mod-ids.md), "How numbers are given"). A gray row means the whole mod was left out (next section).
+- **The Load order tab** of the Mod Catalog: the mod's line says what the merges did ("not used: 2",
+  "map cells: 1400"), and under the list, in **Details for mod authors**, is its region's number and how many flags,
+  rewards and rows it was given ([mod-ids.md](mod-ids.md), "How numbers are given"). A line under the mod that starts
+  `On, not loaded:` means the whole mod was left out (next section).
 - **The reports** in `<profile>/bdat-merge/` (`<profile>` is the game's profile folder, `profile/` beside the executable
   unless `--profile` or `XCX_PROFILE_DIR` names another): one per merged file, every left-out change with its reason
   ([bdat-merge.md](bdat-merge.md), "The report").
@@ -837,8 +838,8 @@ What to look at after a start:
 ## My mod was left out, why
 
 **The whole mod.** A mod that gives something it adds a number, or a new row a key written by hand, is not loaded at
-all: another mod could have picked the same one, and half a region is worse than none. Its row in the Mods tab is gray
-and says `On, not loaded: what it adds must go by name alone.`, then one of the lines below; the log has the same line.
+all: another mod could have picked the same one, and half a region is worse than none. Its page in the catalog
+says `On, not loaded: what it adds must go by name alone.`, then one of the lines below; the log has the same line.
 A line about a file starts with the file's path. Only the first such file is named, with how many more there are, so
 look again after a fix.
 
@@ -864,7 +865,8 @@ look again after a fix.
 | `row 0: a key written by hand ("weather"); write "$key": "<name>" instead` (or `"$name"`, `"$of"` or `leave it out`) | The row has the table's first column (`ID`, or `<8C7DD24D>`), which two mods can fill alike. Write what the line says in its place (step 2); `"$of"` is for a row another mod adds ([mod-ids.md](mod-ids.md), "Rows of another mod"). |
 | `adds table 1A2B3C4D in a whole copy; ship the table as JSON` or `adds row 24 of table 1A2B3C4D by number; add rows as JSON, with "patch": true and "$name"` | Ship JSON tables, not a whole `.bdat` file. |
 
-A gray row that says `On, not loaded: needs ...` is something else: the mod's `mod.json` has a `requires` list, and this
+A line on the Load order tab that says `On, not loaded: needs ...` (on the mod's page, `On, not loaded. It needs a newer
+XCX Recomp.`) is something else: the mod's `mod.json` has a `requires` list, and this
 build lacks what it names ([mod-state.md](mod-state.md), "Mods that need a capability").
 
 The check sees the usual places, not all of them ([mod-ids.md](mod-ids.md), "Only names for what a mod adds"). Of the
@@ -875,8 +877,8 @@ Mods tab doesn't make this check: it shows such a mod as on.
 
 **One file.** Other mistakes leave out only the file they are in (a placement record that can't be put on, such as a new
 one without its `size`, leaves out all the mod's records for that placement file: step 6), with a `left out` line in the
-log, the report and the Mods tab. The rest of the mod loads, and what points into that file finds nothing, so read these
-lines with the mod alone before anything else:
+log and the report, and with the reason on the Load order tab. The rest of the mod loads, and what points into that file
+finds nothing, so read these lines with the mod alone before anything else:
 
 | The line has | What to do |
 |---|---|

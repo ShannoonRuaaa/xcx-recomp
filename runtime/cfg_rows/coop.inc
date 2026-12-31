@@ -1,14 +1,16 @@
-// Co-op: the built-in add-on (coop_addon.c, docs/sim-online/addon.md). The F1 menu shows COOP_PLAYERS alone, and only
-// with the add-on registered; the others are read at start and have no section and no xcx.ini.example line. Rows:
+// Co-op: the built-in add-on (coop_addon.c, docs/sim-online/addon.md). With the add-on registered the F1 menu shows
+// COOP_PLAYERS, COOP_NETWORK, COOP_PORT and COOP_ADDRESS; the others have no section and no xcx.ini.example line. Rows:
 // runtime/cfg_rows/README.md.
-CFG_ROW("COOP_ADDON", NULL, "0", "0|1", RESTART)   // 1: the built-in co-op add-on registers (Online mode Co-op, Hybrid)
+CFG_ROW("COOP_ADDON", NULL, "1", "0|1", RESTART)   // 1: the built-in co-op add-on registers (Online mode Co-op, Hybrid)
 CFG_CREDIT("COOP_ADDON", NULL, "m90403", NULL)
-CFG_ROW("COOP_PORT", NULL, "0", "0..65535", RESTART)   // the port of a room this game creates; 0: any free port
-CFG_CREDIT("COOP_PORT", NULL, "m90403", NULL)
-CFG_ROW("COOP_NETWORK", NULL, "0", "0|1", RESTART)   // 1: a room this game creates is open to other computers
-CFG_CREDIT("COOP_NETWORK", NULL, "m90403", NULL)
-CFG_ROW("COOP_ADDRESS", NULL, "", NULL, RESTART)   // more addresses for the invite: a.b.c.d[:port], ...
-CFG_CREDIT("COOP_ADDRESS", NULL, "m90403", NULL)
+// The port of a room this game creates; 0: any free one. Unset, a room open to other computers takes the default and
+// a room for this computer any free one.
+CFG_ROW("COOP_PORT", "game", "24872", "0..65535", LIVE)
+CFG_CREDIT("COOP_PORT", NULL, "m90403|WarpedEdge", NULL)
+CFG_ROW("COOP_NETWORK", "game", "0", "0|1", LIVE)   // 1: a room this game creates is open to other computers
+CFG_CREDIT("COOP_NETWORK", NULL, "m90403|WarpedEdge", NULL)
+CFG_ROW("COOP_ADDRESS", "game", "", NULL, LIVE)   // more addresses for the invite: a.b.c.d[:port], ...
+CFG_CREDIT("COOP_ADDRESS", NULL, "m90403|WarpedEdge", NULL)
 CFG_ROW("COOP_SECRET", NULL, "", NULL, RESTART)   // the room's secret, 8 letters and digits; unset: a new one each time
 CFG_CREDIT("COOP_SECRET", NULL, "m90403", NULL)
 CFG_ROW("COOP_START", NULL, "", NULL, RESTART)   // a room with no card: create, or a passcode to join

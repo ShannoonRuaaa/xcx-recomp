@@ -261,6 +261,21 @@ class HookSites(unittest.TestCase):
         over = mod.base + coop_hooks.OVER_TARGET
         self.assertEqual(coop_hooks.call(mod, mod.base + coop_hooks.OVER_CALL, over),
                          f'if (!rt_coop_start_over(c)) f_{over:x}(c);')
+        asked, end = mod.base + coop_hooks.ASKED_TARGET, mod.base + coop_hooks.END_TARGET
+        self.assertEqual(coop_hooks.call(mod, mod.base + coop_hooks.ASKED_CALL, asked),
+                         f'f_{asked:x}(c); rt_coop_spoils_asked(c);')
+        self.assertEqual(coop_hooks.call(mod, mod.base + coop_hooks.END_CALL, end),
+                         f'if (!rt_coop_battle_over(c)) f_{end:x}(c);')
+        to = mod.base + coop_hooks.TO_TARGET
+        self.assertEqual(coop_hooks.call(mod, mod.base + coop_hooks.TO_CALL, to),
+                         f'f_{to:x}(c); rt_coop_record_station(c);')
+        clear = mod.base + coop_hooks.CLEAR_TARGET
+        self.assertEqual(coop_hooks.call(mod, mod.base + coop_hooks.CLEAR_CALL, clear),
+                         f'rt_coop_spoils_closing(c); f_{clear:x}(c);')
+        pause = mod.base + coop_hooks.SPOILS_TARGET
+        for off in (coop_hooks.SPOILS_HOLD, coop_hooks.SPOILS_RELEASE):
+            self.assertEqual(coop_hooks.call(mod, mod.base + off, pause),
+                             f'if (!rt_coop_spoils_hold(c)) f_{pause:x}(c);')
 
     def test_regions_patch_guard(self):
         # a patch on any hooked site (a checked word, an entry, an after site, a hooked call) stops the generation

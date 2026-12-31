@@ -17,26 +17,29 @@ static void trim_utf8(char *s) {
     if (len - (i - 1) < want) s[i - 1] = 0;
 }
 
-// The rows by id, so a set of CAT_MODS_MAX rows with all their entries is looked up in a moment. One caller at a time.
-static const CatRow *sorting;
+// The rows by id, so a set of CAT_MODS_MAX rows with all their entries is looked up in a moment.
+typedef struct {
+    const char *id;
+    int row;
+} IdRow;
 static int by_id(const void *a, const void *b) {
-    const int x = *(const int *)a, y = *(const int *)b, c = strcmp(sorting[x].id, sorting[y].id);
-    return c ? c : x - y;
+    const IdRow *x = a, *y = b;
+    const int c = strcmp(x->id, y->id);
+    return c ? c : x->row - y->row;
 }
-static void sort_ids(const CatRow *rows, int n, int *order) {
-    for (int i = 0; i < n; i++) order[i] = i;
-    sorting = rows;
+static void sort_ids(const CatRow *rows, int n, IdRow *order) {
+    for (int i = 0; i < n; i++) order[i] = (IdRow){rows[i].id, i};
     qsort(order, (size_t)n, sizeof *order, by_id);
 }
 // The row with this id, installed or listed as Available, -1 when there is none.
-static int find_in(const CatRow *rows, int n, const int *order, const char *id) {
+static int find_in(int n, const IdRow *order, const char *id) {
     int lo = 0, hi = n;
     while (lo < hi) {
         const int mid = (lo + hi) / 2;
-        if (strcmp(rows[order[mid]].id, id) < 0) lo = mid + 1;
+        if (strcmp(order[mid].id, id) < 0) lo = mid + 1;
         else hi = mid;
     }
-    return lo < n && !strcmp(rows[order[lo]].id, id) ? order[lo] : -1;
+    return lo < n && !strcmp(order[lo].id, id) ? order[lo].row : -1;
 }
 
 // A row listed as Available (in the mod library, not installed) counts as not installed here.
@@ -92,6 +95,8 @@ static int in_conflict(const CatRow *a, const CatRow *b) {
     return a != b && (lists_conflict(a, b) || lists_conflict(b, a));
 }
 
+int cat_rows_clash(int a, int b) { return in_conflict(cat_row(a), cat_row(b)); }
+
 // CAT_WHY holds the longest of these whole: a name, a range in words and a version.
 static void say(char out[CAT_WHY], UiTextId id, const char *a, const char *b) {
     snprintf(out, CAT_WHY, menu_text(id), a, b);
@@ -109,14 +114,26 @@ static void unmet_reason(char out[CAT_WHY], const CatDep *d, const char *name, c
     else say(out, UI_CAT_NEED_HAS, label, version);
 }
 
-void cat_deps_apply(CatRow *rows, int n) {
+// What one call works with. Two threads call at once (the rows' own and the menu's), so each call has its own, and off the
+// stack: about 250 KB, most of it the reasons.
+typedef struct {
     // stuck: can't run whatever is turned on (missing, wrong version, or blocked by itself).
     // broken: can't run as things stand (stuck, or on with something it needs off or broken).
-    static unsigned char stuck[CAT_MODS_MAX], broken[CAT_MODS_MAX];
-    static int dep_health[CAT_MODS_MAX], order[CAT_MODS_MAX];
-    static int need_row[CAT_MODS_MAX][CAT_NEEDS];   // the row of each depends entry's mod, -1: not installed
-    static int clash[CAT_MODS_MAX];                 // the first row that is on and conflicts with this one, n: none
-    static char dep_why[CAT_MODS_MAX][CAT_WHY];
+    unsigned char stuck[CAT_MODS_MAX], broken[CAT_MODS_MAX];
+    int dep_health[CAT_MODS_MAX];
+    IdRow order[CAT_MODS_MAX];
+    int need_row[CAT_MODS_MAX][CAT_NEEDS];   // the row of each depends entry's mod, -1: not installed
+    int clash[CAT_MODS_MAX];                 // the first row that is on and conflicts with this one, n: none
+    char dep_why[CAT_MODS_MAX][CAT_WHY];
+} Tables;
+
+int cat_deps_apply(CatRow *rows, int n) {
+    Tables *t = malloc(sizeof *t);
+    if (!t) return -1;
+    unsigned char *const stuck = t->stuck, *const broken = t->broken;
+    int *const dep_health = t->dep_health, *const clash = t->clash, (*const need_row)[CAT_NEEDS] = t->need_row;
+    IdRow *const order = t->order;
+    char (*const dep_why)[CAT_WHY] = t->dep_why;
     if (n > CAT_MODS_MAX) n = CAT_MODS_MAX;
     sort_ids(rows, n, order);
     for (int i = 0; i < n; i++) clash[i] = n;
@@ -135,7 +152,7 @@ void cat_deps_apply(CatRow *rows, int n) {
         const CatDep *off = 0;
         for (int d = 0; d < r->need_count; d++) {
             CatDep *dep = &r->needs[d];
-            const int listed = find_in(rows, n, order, cat_dep_row_id(dep)), j = need_row[i][d] = if_there(rows, listed, dep);
+            const int listed = find_in(n, order, cat_dep_row_id(dep)), j = need_row[i][d] = if_there(rows, listed, dep);
             if (!dep->entry[0]) snprintf(dep->name, sizeof dep->name, "%s", name_of(rows, listed, dep->id));
             dep->state = need_state(rows, j, dep);
             if ((dep->state == CAT_DEP_MISSING || dep->state == CAT_DEP_WRONG_VERSION) &&
@@ -154,7 +171,7 @@ void cat_deps_apply(CatRow *rows, int n) {
 
         for (int c = 0; c < r->conflict_count; c++) {
             CatDep *con = &r->conflicts[c];
-            const int listed = find_in(rows, n, order, con->id), j = if_here(rows, listed);
+            const int listed = find_in(n, order, con->id), j = if_here(rows, listed);
             snprintf(con->name, sizeof con->name, "%s", name_of(rows, listed, con->id));
             if (j < 0) con->state = CAT_DEP_MISSING;
             else if (!cat_dep_clashes(con, cat_version_next(&rows[j]))) con->state = CAT_DEP_MET;
@@ -199,6 +216,8 @@ void cat_deps_apply(CatRow *rows, int n) {
         r->health = use_deps ? dep_health[i] : r->own_health;
         memcpy(r->health_why, use_deps ? dep_why[i] : r->own_why, sizeof r->health_why);
     }
+    free(t);
+    return 0;
 }
 
 // ---- the plan

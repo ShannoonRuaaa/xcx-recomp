@@ -80,7 +80,7 @@ the note in place when you do: it is how the check knows that the comment was lo
 - Add `changelog/<pull request number>.md` with an area and one or two lines for the release notes. Each line
   ends with the pull request's own number, then who built it: `(#722, by ulvvi)`. A report, request or discussion it
   answers may come between the two, a design issue never. [changelog/README.md](changelog/README.md) has the format,
-  and how a change players should notice proposes itself as a highlight.
+  and how a change players should notice proposes itself as a highlight of the release.
 - A new setting has a credit line under its row, and a new contributor a line in `runtime/credits.inc`
   ([runtime/cfg_rows/README.md](runtime/cfg_rows/README.md), "Credits").
 - A change to the lifter (`recomp/`) or the CPU headers passes the differential tests in [docs/building.md](docs/building.md), "Checks".

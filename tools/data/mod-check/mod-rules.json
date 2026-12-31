@@ -21,6 +21,7 @@
     "t64": {"x-note": "The card's texts and lists: runtime/mod_catalog_card.c. What is too long is cut.", "kind": "text", "wrong": "value", "over": "cut", "max": 64},
     "t96": {"kind": "text", "wrong": "value", "over": "cut", "max": 96},
     "t160": {"kind": "text", "wrong": "value", "over": "cut", "max": 160},
+    "t399": {"kind": "text", "wrong": "value", "over": "value", "max": 399},
     "link": {"kind": "link", "wrong": "value"},
     "picture": {"kind": "picture", "wrong": "value"},
     "lang160": {"kind": "map", "wrong": "value", "languages": true, "item": "t160"},
@@ -46,7 +47,8 @@
     "card-words": {"kind": "object", "wrong": "value", "keys": {
       "name": {"takes": "t96"},
       "tagline": {"takes": "t160"},
-      "points": {"takes": "points"}
+      "points": {"takes": "points"},
+      "saves_need": {"takes": "t399"}
     }},
     "card-langs": {"kind": "map", "wrong": "value", "languages": true, "item": "card-words"},
     "card": {"kind": "object", "wrong": "value", "keys": {
@@ -73,9 +75,12 @@
       "text": {"takes": "lang160"}
     }},
     "credits": {"kind": "list", "wrong": "value", "over": "cut", "max": 8, "item": "credit"},
-    "saves-which": {"kind": "word", "wrong": "value", "words": ["none"]},
-    "saves-need": {"kind": "object", "wrong": "value", "keys": {
-      "which": {"takes": "saves-which", "need": true}
+    "saves-which": {"kind": "word", "wrong": "saves", "words": ["every", "new", "marked", "none"]},
+    "saves-flag": {"kind": "name", "wrong": "saves", "over": "saves", "min": 1, "max": 95},
+    "saves-need": {"kind": "object", "wrong": "saves", "keys": {
+      "which": {"takes": "saves-which", "need": true},
+      "flag": {"takes": "saves-flag"},
+      "text": {"takes": "t399"}
     }},
     "scope": {"kind": "word", "wrong": "default", "words": ["all", "save"]},
     "coop": {"kind": "word", "wrong": "default", "words": ["shared", "local", "never"]},
@@ -294,6 +299,7 @@
     "arts": {"kind": "list", "wrong": "value", "item": "art"},
     "positions": {"kind": "object", "wrong": "value", "keys": {"back": {"takes": "arts"}, "side": {"takes": "arts"}}},
     "api": {"kind": "whole", "wrong": "script", "min": 1, "max": 2},
+    "build": {"kind": "word", "wrong": "mod", "words": ["facial-hair"]},
     "top": {"x-note": "mod.json itself.", "kind": "object", "wrong": "file", "keys": {
       "id": {"takes": "top-id"},
       "name": {"takes": "t96"},
@@ -316,6 +322,7 @@
       "menu": {"takes": "any"},
       "positions": {"takes": "positions"},
       "api": {"takes": "api"},
+      "build": {"takes": "build"},
       "features": {"takes": "features"},
       "options": {"takes": "options"},
       "variants": {"takes": "variants"},

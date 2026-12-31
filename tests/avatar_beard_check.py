@@ -3,7 +3,8 @@ made-up creator UI object, model controller and head, and the player's own avata
 record, with a mod folder and a profile folder under build/test. The pictures mode runs the style pictures
 (runtime/avatar_beard_icons.c) with a stand-in for the game's icon sheets. The values mode runs the player's own values
 (runtime/avatar_beard_fit.c) on made-up head models. The plan mode runs the test hooks' "face" and
-"facialhair" plan lines (runtime/test_avatar.c) on the same field. One run per mode of the C file; each mode starts from
+"facialhair" plan lines (runtime/test_avatar.c) on the same field. The switch-* modes turn the feature off and on again
+around a change of the creator's avatar. One run per mode of the C file; each mode starts from
 empty folders. The ioerr mode runs a second build whose avatar_beard.c reads through tests/avatar_beard_ioerr.h, which
 fails a read of the picks file partway. No game files; the game side is checked in the game
 (docs/character-creator-beards.md).
@@ -20,7 +21,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests' / 'diff'))
 from common import MSYS_BIN, compiler  # noqa: E402
 
-MODES = ('main', 'full', 'skip', 'header', 'toolong', 'window', 'field', 'newgame', 'edits', 'write', 'styles', 'plan', 'pictures', 'values')
+MODES = ('main', 'full', 'skip', 'header', 'toolong', 'window', 'field', 'newgame', 'edits', 'write', 'styles', 'plan', 'pictures', 'values',
+         'switch-other', 'switch-edit', 'switch-new', 'switch-base', 'switch-same', 'switch-female', 'switch-femaleon',
+         'switch-unwritten', 'switch-stale', 'switch-loader',
+         'switch-pick', 'switch-grid',
+         'switch-gridother', 'switch-undo', 'switch-undorow', 'switch-reopen')
 IOERR_MODES = ('ioerr',)
 
 

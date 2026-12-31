@@ -933,12 +933,27 @@ void mem_alias_runs(uint64_t lo, uint64_t hi, void (*fn)(void *ctx, uint64_t a, 
     }
 }
 
-int mem_alias_read(uint64_t a, void *out, size_t n) {
+static int alias_mapped(uint64_t a, size_t n) {     // under the lock
     if (!alias_pages || !n || !inside(a, n, L.alias)) return 0;
     uint64_t first = (a - L.alias.base) / PAGE, last = (a + n - 1 - L.alias.base) / PAGE, resume;
-    plat_mutex_lock(&lock);
     int ok = stack_cut(a, a + n, &resume) == a + n;
     for (uint64_t p = first; ok && p <= last; p++) ok = alias_pages[p];
+    return ok;
+}
+
+int mem_alias_or32_if(uint64_t a, uint32_t bits, uint64_t guard, uint32_t mask, uint32_t value) {
+    if ((a | guard) & 3) return 0;
+    plat_mutex_lock(&lock);
+    int ok = alias_mapped(guard, 4) && alias_mapped(a, 4) &&
+             (__atomic_load_n((const uint32_t *)(uintptr_t)guard, __ATOMIC_RELAXED) & mask) == value;
+    if (ok) __atomic_fetch_or((uint32_t *)(uintptr_t)a, bits, __ATOMIC_RELAXED);
+    plat_mutex_unlock(&lock);
+    return ok;
+}
+
+int mem_alias_read(uint64_t a, void *out, size_t n) {
+    plat_mutex_lock(&lock);
+    int ok = alias_mapped(a, n);
     if (ok) memcpy(out, (const void *)(uintptr_t)a, n);
     plat_mutex_unlock(&lock);
     return ok;

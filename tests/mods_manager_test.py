@@ -38,6 +38,7 @@ HAND_PLACED = ('Unburger Patch/romfs/bdat/a.bdat',
                'Loader Mod/Loader Mod/Mod.JSON', 'Loader Mod/Loader Mod/Cheats/EC4ED46BBC4A9EBB.txt',   # any case
                'Loader Mod/Loader Mod/Minimap/1_2.dds', 'Loader Mod/Loader Mod/MapScreen/1_2.dds',
                'Loader Mod/Loader Mod/Collectopedia/items/a.dds', 'Loader Mod/Loader Mod/Card/cover.webp',
+               'Loader Mod/Loader Mod/Collections/shelf.json',
                # its page, two languages of one file, and a name that is no language's
                'Loader Mod/Loader Mod/README.md', 'Loader Mod/Loader Mod/README.fr.md',
                'Loader Mod/Loader Mod/README.zh-Hans.md', 'Loader Mod/Loader Mod/CHANGELOG.md',
@@ -304,7 +305,7 @@ class ModsTest(unittest.TestCase):
         mods_dir = self.dest / 'mods'
         for rel in ('uncensor/mod.json', 'loader-mod/mod.json', 'loader-mod/cheats/EC4ED46BBC4A9EBB.txt',
                     'loader-mod/minimap/1_2.dds', 'loader-mod/mapscreen/1_2.dds',
-                    'loader-mod/collectopedia/items/a.dds', 'loader-mod/card/cover.webp',
+                    'loader-mod/collectopedia/items/a.dds', 'loader-mod/card/cover.webp', 'loader-mod/collections/shelf.json',
                     'loader-mod/README.md', 'loader-mod/README.fr.md', 'loader-mod/README.zh-Hans.md',
                     'loader-mod/CHANGELOG.md', 'loader-mod/pictures/1.png',
                     'loader-mod/Loader Mod/README.example.md', 'romfs-mod-2/mod.json', 'good/mod.json'):
@@ -312,7 +313,7 @@ class ModsTest(unittest.TestCase):
         self.assertFalse((mods_dir / 'loader-mod' / 'Loader Mod' / 'mod.json').exists())
         self.assertEqual((mods_dir / 'keep-top' / 'mod.json').read_bytes(), b'top')
         self.assertTrue((mods_dir / 'keep-top' / 'Keep Top' / 'mod.json').is_file())
-        self.assertLessEqual({'card', 'cheats', 'collectopedia', 'mapscreen', 'minimap', 'mod.json'},
+        self.assertLessEqual({'card', 'cheats', 'collections', 'collectopedia', 'mapscreen', 'minimap', 'mod.json'},
                              {q.name for q in (mods_dir / 'loader-mod').iterdir()})
         self.assertEqual(have['unburger-patch']['name'], 'Unburger Patch')
         self.assertFalse(have['unburger-patch']['enabled'])
@@ -548,7 +549,7 @@ class ModsTest(unittest.TestCase):
         self.assertFalse(long.endswith(',...'))
 
     def test_index_texts_are_what_they_look_like(self):
-        # runtime/text_clean.h: a name or an author of the list is one line, without the characters that show nothing
+        # runtime/text_clean.h: a name, an author or a file of the list is one line, without the characters that show nothing
         # and turn the writing direction around; a description keeps its line breaks. Other scripts, accents, joiners and
         # emoji stay as they are
         exe = self.scan_exe()
@@ -569,7 +570,8 @@ class ModsTest(unittest.TestCase):
         out = subprocess.run([str(exe)], env=env, capture_output=True, text=True, encoding='utf-8',
                              check=True).stdout.split('\n')
         texts = [line[6:] for line in out if line.startswith('texts ')]
-        self.assertEqual(texts[0], '|'.join(['bad', 'Two Lines txt.exe', 'carol x y z', '1.2', 'One//Two ']))
+        self.assertEqual(texts[0], '|'.join(['bad', 'Two Lines txt.exe', 'carol x y z', '1.2', 'One//Two ', 'Parts ', 'modgpj.zip', 'x/y',
+                                             *good[:2], '']))
         self.assertEqual([t.split('|')[1:3] for t in texts[1:]], [[n, n] for n in good])
 
     def served(self, folder, script=' '):
@@ -821,7 +823,7 @@ class ModsTest(unittest.TestCase):
 
     INSTALLED, UPDATED, REMOVED, FAILED = 1, 2, 3, 4
     (NONE, OFFLINE, CHECKSUM, SPACE, IN_USE, NEEDS_GAME, NOT_LISTED, OTHER_SITE, LIST_TOO_NEW, KEPT_YOURS, SAME_ID, BAD_FILE,
-     CANT_WRITE, LUA_LIMIT, OTHER, STOPPED, FILES_LIMIT) = range(17)
+     CANT_WRITE, LUA_LIMIT, OTHER, STOPPED, FILES_LIMIT, COOP_ROOM, SCRIPT) = range(19)
 
     def last(self, entries, script, **env):
         """[(id, outcome, reason)] after each step of script, the steps run on their own library."""
@@ -829,10 +831,24 @@ class ModsTest(unittest.TestCase):
             out = self.library(entries, script)
         return [(i, int(o), int(r)) for i, o, r in (line.split()[1:] for line in out if line.startswith('last '))]
 
+    def test_a_linked_zip_whose_mod_json_names_a_program(self):
+        """Not installed without it (mod_zip_test.py has the scripts found by their names). Here the lines mod_library_scan.c reads instead of a zip."""
+        game = {'romfs/bdat/a.bdat': b'x'}
+        for i, (card, said) in enumerate(((b'{}', (self.INSTALLED, self.NONE)), (b'{"script": "gone.lua"}', (self.FAILED, self.SCRIPT)),
+                                          (b'{"draw": "a.wasm"}', (self.FAILED, self.SCRIPT)), (b'{"menu": {"screen": "a.wasm"}}', (self.FAILED, self.SCRIPT)))):
+            data = b''.join(b'%d %s\n' % (len(d), n.encode()) + d for n, d in {**game, 'mod.json': card}.items())
+            path = Path(self.tmp.name) / f'z{i}.zip'
+            path.write_bytes(data)
+            e = dict(id=f'z{i}', kind='romfs', name='Z', author='a', version='1', homepage='https://example.invalid', url='file:' + path.as_posix(),
+                     size=len(data), sha256=hashlib.sha256(data).hexdigest(), install=1, needs=[])
+            with self.subTest(card):
+                self.assertEqual(self.last([e], f'install z{i}'), [(f'z{i}', *said)])
+                self.assertEqual((Path(self.tmp.name) / 'game' / f'z{i}').exists(), said[0] == self.INSTALLED)
+
     def test_the_header_numbers_the_reasons_as_these_tests_do(self):
         text = (ROOT / 'runtime' / 'mod_library.h').read_text(encoding='utf-8')
         names = re.findall(r'MODLIB_WHY_(\w+)(?: = 0)?,? *(?://.*)?\n', text[text.index('MODLIB_WHY_NONE = 0'):text.index('};', text.index('MODLIB_WHY_NONE = 0'))])
-        self.assertEqual([getattr(self, n) for n in names], list(range(17)))
+        self.assertEqual([getattr(self, n) for n in names], list(range(19)))
 
     def test_why_an_install_failed(self):
         good, files = self.hosted('good', {'mod.ini': self.INI % b'good', 'main.lua': b'x=1'})
@@ -1231,6 +1247,21 @@ class ModsTest(unittest.TestCase):
         out = subprocess.run([str(self.scan_exe())], env=dict(os.environ, XCX_MOD_DIR=str(game)), capture_output=True,
                              text=True, encoding='utf-8', check=True).stdout.splitlines()
         self.assertEqual(dict(line.split(' ', 3)[1:3] for line in out if line.startswith('row ')), want)
+
+    def test_saves_need_is_read_from_a_large_mod_json(self):
+        # the game reads the data of a mod without a script from a file past the Lua host's 64 KB
+        folder = self.dest / 'mods' / 'large'
+        folder.mkdir(parents=True)
+
+        def need(size, **more):
+            data = json.dumps({'saves_need': {'which': 'every'}, **more}).encode()
+            (folder / 'mod.json').write_bytes(data.ljust(size))
+            return mods.saves_need(folder)
+        self.assertEqual(need(70000), ('every', ''))
+        self.assertEqual(need(1 << 20), ('every', ''))
+        self.assertIsNone(need((1 << 20) + 1))
+        self.assertEqual(need(65536, script='main.lua'), ('every', ''))
+        self.assertIsNone(need(70000, script='main.lua'))   # its script is refused, so the mod doesn't run
 
     def test_no_more_than_256_mods_of_game_files_are_on(self):
         # the game loads the first 256 lines of romfs-enabled.txt (ROMFS_MODS_MAX, runtime/romfs_mods.h)

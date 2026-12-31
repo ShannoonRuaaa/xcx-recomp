@@ -6,7 +6,10 @@
 // link, a path of more than 128 parts or a folder above romfs named with another game's title id refuses the whole
 // zip, as do two files whose paths differ only in (ASCII) case. A zip without a romfs folder is a mod too when it holds
 // one mod.json and nothing but that folder's MOD_ROOT entries, and texts and pictures beside or above them: a mod of
-// settings or rules (from_data). Its caller sees that the mod.json names no script.
+// settings, rules or collections (from_data). Its caller sees that the mod.json names no script. A zip whose mod runs a
+// script, a drawing or a page beside its game files is refused, since that would be left out: a main.lua beside a
+// mod.ini, or a .lua or .wasm beside a mod.json that names one, in a folder with a romfs folder or one above it
+// (refuse_script_mod).
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -26,6 +29,7 @@ static const char *const MOD_ROOT[] = {"mod.json",    // its names for data tabl
                                        "collectopedia/",   // collectible pictures, region banners (collect_sheets.c)
                                        "variants/",    // file sets its settings page picks (romfs_mods.c, mod_state.c)
                                        "card/",       // its card's pictures (mod_catalog_card.c)
+                                       "collections/",   // its collections of mods (mod_catalog_collections.c)
                                        // its page, also per language (mod_catalog_docs.h), and the page's pictures
                                        "README.md", "README.*.md", "CHANGELOG.md", "CHANGELOG.*.md", "pictures/",
                                        // docs/tutorials.md, docs/mod-folders.md: a mod's or a feature's texts (folder_text.c), tutorial pictures
@@ -92,6 +96,7 @@ const char *mod_zip_unpack_romfs(const uint8_t *zip, size_t size, const char *fo
 #define MOD_ZIP_STOPPED "the unpack was stopped"
 #define MOD_ZIP_NOT_WRITTEN "a file could not be written to the mods folder"   // mod_zip_unpack_romfs's
 #define MOD_ZIP_NO_MEMORY "out of memory"
+#define MOD_ZIP_SCRIPT "the zip has a script beside its game files, which can't be installed from a zip"
 #define MOD_ZIP_WRITE_FAILED "a file could not be written (is the disk full?)"
 const char *mod_zip_unpack_all(const uint8_t *zip, size_t size, const char *folder, int strip_top,
                                int (*tick)(uint32_t done, uint32_t total, void *ctx), void *ctx);

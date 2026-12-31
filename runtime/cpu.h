@@ -109,6 +109,7 @@ int rt_coop_member_free(Cpu *c);
 void rt_coop_map_travel(Cpu *c);       // main+0x128bc0: a fast travel, noted when the map asks for it (coop_world.c)
 void rt_coop_lift(Cpu *c);             // main+0x38fdc8: a lift platform's update (coop_lift.c)
 int rt_coop_boss_condition(Cpu *c);    // main+0x383cd0: a spawner's condition method (coop_bosses.c)
+void rt_coop_boss_requested(Cpu *c);   // main+0x3835a4: a spawner is asked for its enemies (coop_bosses.c)
 void rt_coop_enemy_spawners(Cpu *c);  // main+0x382a10: a placement's update of one spawner (coop_enemies.c)
 int rt_coop_enemy_placement(Cpu *c);   // main+0x383e40: a placement's spawning update (coop_enemies.c)
 int rt_coop_enemy_spawn(Cpu *c);       // main+0x384c60: an enemy's spawn (coop_enemies.c)
@@ -116,9 +117,16 @@ void rt_coop_enemy_body(Cpu *c);       // main+0xfcc90: an enemy body's factory
 void rt_coop_enemy_placed(Cpu *c);     // main+0x384f70: a placement's set-up of the body it spawned
 void rt_coop_enemy_counted(Cpu *c);   // main+0x1f0a30: an actor's battle counter changes
 void rt_coop_enemy_defeated(Cpu *c);  // after main+0x1a426c's call: a copy this game fought, defeated
+int rt_coop_spoils_hold(Cpu *c);      // main+0x41e638 from the Battle Spoils window: its pause of the enemies
+void rt_coop_record_station(Cpu *c);   // after main+0x45eb50 for a character: the station a record about it goes to (coop_players.c)
+void rt_coop_spoils_asked(Cpu *c);     // after main+0x6984c's call: a battle's end has asked for that window
+void rt_coop_spoils_closing(Cpu *c);   // before main+0x79f238's call: that window's closing clears the list of spoils
+void rt_coop_spoils_due(Cpu *c);       // main+0x40a58c: a battle's end asks for that window when the list has spoils
+int rt_coop_battle_over(Cpu *c);       // main+0xf30e0 from main+0x698a8: a battle's end gives its pause back
 int rt_coop_enemy_engage(Cpu *c);     // main+0x52050 from main+0x4cd10: the owner's player beside who it fights
 void rt_coop_enemy_read(Cpu *c);       // main+0x43b77c: an enemy object's step after a read
 int rt_coop_member_pick(Cpu *c);       // main+0x89d2bc: a press on the Active Members screen (coop_players.c)
+int rt_coop_member_place(Cpu *c);      // main+0x123890: the command that places a party member (coop_players.c)
 void rt_tutorials_tables(void);                // tutorials.c: our tips in the game's tip tables
 int rt_tutorial_mark(Cpu *c, uint32_t bits, int set);
 int rt_session_test(Cpu *c);            // session_answers.c: 1 = answered the game's session test (x0) for its caller

@@ -185,7 +185,12 @@ class Journal(keep.Game):
 
     def test_the_one_that_ran_in_the_last_good_start_stays_the_version_before(self):
         self.have('1.0')
-        good = [line for line in self.run_game('mark core') if line.startswith('mark ')][0].split()[-1]
+        for name in ('mod.json', 'README.md'):   # written at the same moment, both have the same mark: only core ran in the good start
+            at = (self.root / 'core' / name).stat()
+            os.utime(self.root / 'pack' / name, ns=(at.st_atime_ns, at.st_mtime_ns))
+        marks = dict(line.split()[1:] for line in self.run_game('mark core;mark pack') if line.startswith('mark '))
+        self.assertEqual(marks['core'], marks['pack'])
+        good = 'core ' + marks['core']
         for version in ('1.1', '1.2'):
             self.lib_has(version)
             self.start_with(steps='start-set core,pack', XCX_TEST_GOOD=good)

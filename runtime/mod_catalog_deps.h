@@ -40,8 +40,11 @@ static inline int cat_dep_clashes(const CatDep *c, const char *version) {
 // needs[].state and conflicts[].state (and the entry's name) from the rows, and each row's health and health_why from
 // its dependencies, on top of the health the row came with (kept in own_health / own_why, so calling again is safe).
 // A version or range that can't be read leaves a need unmet and makes a conflict. Reasons are in the menu language. A
-// freshly built row must have dep_applied = 0 (memset does it). At most CAT_MODS_MAX rows, one caller at a time.
-void cat_deps_apply(CatRow *rows, int n);
+// freshly built row must have dep_applied = 0 (memset does it). At most CAT_MODS_MAX rows; any thread, on its own rows.
+// 0, or -1 when there is no memory for it: the rows are as they were, a new row's needs not looked at yet.
+int cat_deps_apply(CatRow *rows, int n);
+// Can't the mods of these two rows be on together? By what both cards say, for the versions the next start has.
+int cat_rows_clash(int a, int b);
 
 // The installed mods that need row, itself or through another mod, on or off: each once, the ones that are on first, then by
 // name. Their rows go into out (at most cap); returns how many there are. cat_plan_toggle lists only those that are on.

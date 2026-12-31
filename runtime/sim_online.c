@@ -348,7 +348,7 @@ unsigned online_ext_generation(void) { return GET(ext_generation); }
 void online_ext_session(int on) {
     // Counted before the flag goes up, so a reader that sees the session on sees its number.
     if (on && !GET(ext_session)) __atomic_add_fetch(&ext_generation, 1, __ATOMIC_RELAXED);
-    int was = __atomic_exchange_n(&ext_session, !!on, __ATOMIC_RELAXED);
+    int was = __atomic_exchange_n(&ext_session, !!on, __ATOMIC_SEQ_CST);   // mod_room.h: seen before the add-on asks about mods
     if (was != !!on) rt_log("sim online: external session %s", on ? "began" : "ended");
     if (on && !was) session_answers_log();   // who answers the game's session test from now on
 }

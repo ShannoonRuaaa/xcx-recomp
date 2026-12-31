@@ -20,7 +20,7 @@ KINDS = ('any', 'text', 'word', 'first-word', 'category', 'id', 'name', 'tag', '
          'versions', 'script', 'bool', 'whole', 'option', 'list', 'object', 'map', 'settings')
 # as mod_note_effect_name (runtime/mod_notes.c), and the C name where it is another
 EFFECTS = {'none': 'NONE', 'cut': 'CUT', 'default': 'DEFAULT', 'value': 'VALUE', 'entry': 'ENTRY',
-           'settings': 'PAGE', 'rules': 'RULES', 'names': 'STATE', 'script': 'SCRIPT', 'file': 'FILE', 'mod': 'MOD'}
+           'saves': 'SAVES', 'settings': 'PAGE', 'rules': 'RULES', 'names': 'STATE', 'script': 'SCRIPT', 'file': 'FILE', 'mod': 'MOD'}
 TYPE_KEYS = {'x-note', 'kind', 'wrong', 'over', 'unknown', 'x-keys', 'languages', 'names', 'min', 'max', 'words', 'item', 'text',
              'object', 'keys'}
 KEY_FLAGS = {'need': 'KEY_NEED', 'number': 'KEY_NUMBER', 'once': 'KEY_ONCE'}

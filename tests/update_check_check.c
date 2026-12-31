@@ -34,12 +34,14 @@ static void *cnt_realloc(void *p, size_t n) { g_alloc_bytes += n; return g_fail_
 const char rt_port_version[] = "0.2.0+973c626";
 
 // ---- stubs for what update_check.c reaches
-static char cfg_check[16], cfg_wn[4];
+static char cfg_check[16], cfg_wn[4], cfg_tests[4];
 const char *cfg_value(const char *name) {
     if (!strcmp(name, "XCX_UPDATE_CHECK")) return cfg_check[0] ? cfg_check : "daily";
     if (!strcmp(name, "XCX_WHATS_NEW")) return cfg_wn[0] ? cfg_wn : "1";
+    if (!strcmp(name, "XCX_UPDATE_TEST_BUILDS")) return cfg_tests[0] ? cfg_tests : "0";
     return "";
 }
+int cfg_bool(const char *name) { return strcmp(cfg_value(name), "0") != 0; }   // as cfg.c
 // XCX_UPDATE_FEED is read from the environment (plat_getenv), as in the game; NULL or "" unsets it.
 static void set_feed(const char *v) {
     if (v && *v) setenv("XCX_UPDATE_FEED", v, 1);
@@ -107,7 +109,7 @@ static void wait_writer(void) {   // the state file's writer and reader threads 
     }
 }
 
-static void new_session(void) {
+static void start_session(const char *own) {   // own: the installed version, NULL for rt_port_version
     wait_writer();
     g_launcher = -1;
     plat_mutex_lock(&g_mu);
@@ -115,12 +117,13 @@ static void new_session(void) {
     g_inited = g_checking = g_failed = g_loaded = g_loading = false;
     g_checked_at = g_fail_at = g_attempt_at = g_saved_attempt = 0;
     g_fail_kind = UPD_FAIL_NONE;
-    g_error[0] = g_skipped[0] = g_card[0] = 0;
-    upd_installed_override = NULL;
+    g_error[0] = g_skipped[0][0] = g_skipped[1][0] = g_card[0][0] = g_card[1][0] = 0;
+    upd_installed_override = own;
     g_gen++;
     plat_mutex_unlock(&g_mu);
     upd_init();
 }
+static void new_session(void) { start_session(NULL); }
 
 static bool loaded_now(void) {
     plat_mutex_lock(&g_mu);
@@ -165,7 +168,20 @@ static void test_versions(void) {
     CHECK(upd_version_cmp("0.2.0", "0.2.0") == 0);
     CHECK(upd_version_cmp("0.2.0+973c626", "0.2.0") == 0);
     CHECK(upd_version_cmp("v0.2.0", "0.2.0+abc") == 0);
-    CHECK(upd_version_cmp("0.2.0-rc1", "0.2.0") == 0);
+    // a candidate comes before its release and after the release before it; its number is a number, not text
+    CHECK(upd_version_cmp("0.3.0-rc1", "0.3.0") < 0 && upd_version_cmp("0.3.0", "0.3.0-rc9") > 0);
+    CHECK(upd_version_cmp("0.3.0-rc2", "0.3.0-rc1") > 0 && upd_version_cmp("0.3.0-rc10", "0.3.0-rc9") > 0);
+    CHECK(upd_version_cmp("0.3.0-rc1", "0.2.9") > 0 && upd_version_cmp("0.3.0-rc1+973c626", "0.3.0-rc1") == 0);
+    CHECK(upd_version_cmp("test-0.3.0-rc2", "0.3.0-rc2") == 0 && upd_version_cmp("test-0.3.0-rc2", "v0.3.0") < 0);
+    CHECK(upd_version_cmp("0.3.0-dev+973c626", "0.3.0") == 0 && upd_version_cmp("0.3.0-rcx", "0.3.0") == 0);
+    static const char *const trims[][2] = {{"0.3.0-rc1+973c626", "0.3.0-rc1"}, {"0.3.0+973c626", "0.3.0"},
+                                           {"0.3.0-dev+973c626", "0.3.0"}, {"0.3.0-rc1", "0.3.0-rc1"}, {"unknown", "unknown"}};
+    for (int i = 0; i < 5; i++) {
+        char v[32];
+        snprintf(v, sizeof v, "%s", trims[i][0]);
+        upd_version_trim(v);
+        CHECK(!strcmp(v, trims[i][1]));
+    }
     CHECK(upd_version_cmp("0.2.1", "0.2.0") > 0);
     CHECK(upd_version_cmp("0.2.0", "0.10.0") < 0);          // numeric, not text
     CHECK(upd_version_cmp("0.10.0", "0.9.9") > 0);
@@ -175,6 +191,39 @@ static void test_versions(void) {
     CHECK(upd_version_cmp("junk", "0.0.0") == 0);
     CHECK(tag_is_stable("v0.2.1") && tag_is_stable("0.2.1"));
     CHECK(!tag_is_stable("test-0.2.0-rc3") && !tag_is_stable("v0.2.1-rc1") && !tag_is_stable("v0.2.x") && !tag_is_stable(""));
+}
+
+// Which releases a game takes, by its own version and Offer test builds: "tag tag ..." newest first.
+static void sees(const char *own, const char *feed, const char *want) {
+    char got[256] = "";
+    upd_installed_override = own;
+    JNode *root = j_parse(feed, strlen(feed));
+    RelList l = {0};
+    CHECK(root && list_from_json(root, &l));
+    for (int i = 0; i < l.n; i++) if (upd_takes(l.v[i].tag)) snprintf(got + strlen(got), sizeof got - strlen(got), "%s%s", got[0] ? " " : "", l.v[i].tag);
+    CHECK(!strcmp(got, want));
+    if (strcmp(got, want)) printf("  %s sees [%s], not [%s]\n", own, got, want);
+    list_free(&l);
+    j_free(root);
+    upd_installed_override = NULL;
+}
+static void test_candidates(void) {
+#define REL(tag, pre) "{\"tag_name\":\"" tag "\",\"prerelease\":" pre "}"
+    const char *before = "[" REL("test-0.3.0-rc2", "true") "," REL("test-0.3.0-rc1", "true") "," REL("test-0.4.0-rc1", "true") ","
+        REL("test-0.3.0-fix7", "true") "," REL("v0.2.2", "true") "," REL("v0.2.1", "false") "]";
+    sees("0.3.0-rc1+973c626", before, "test-0.3.0-rc2 test-0.3.0-rc1 v0.2.1");
+    sees("0.2.1+973c626", before, "v0.2.1");      // a player on a release never sees a candidate
+    sees("0.3.0-dev+973c626", before, "v0.2.1");
+    sees("unknown", before, "v0.2.1");
+    const char *after = "[" REL("test-0.3.0-rc2", "true") "," REL("v0.3.0", "false") "," REL("v0.2.1", "false") "]";
+    sees("0.3.0-rc1", after, "v0.3.0 v0.2.1");    // the release replaces its candidates
+    sees("0.3.0", after, "v0.3.0 v0.2.1");
+    snprintf(cfg_tests, sizeof cfg_tests, "1");   // Offer test builds: every candidate no release has replaced
+    sees("0.2.1+973c626", before, "test-0.4.0-rc1 test-0.3.0-rc2 test-0.3.0-rc1 v0.2.1");
+    sees("0.3.0-rc1", before, "test-0.4.0-rc1 test-0.3.0-rc2 test-0.3.0-rc1 v0.2.1");
+    sees("0.2.1", after, "v0.3.0 v0.2.1");
+    cfg_tests[0] = 0;
+#undef REL
 }
 
 static void test_json(void) {
@@ -453,8 +502,8 @@ static void test_outcomes(const char *feed, const char *scratch) {
 
 // ---- What's new: the install's notes, the version match and the once-per-version record
 static void wn_reset(void) {
-    free(g_wn.notes);
-    memset(&g_wn, 0, sizeof g_wn);
+    wn_free(&g_wn);
+    wn_earlier_drop();
     g_wn_loaded = false;
     g_wn_due = 0;
 }
@@ -496,6 +545,7 @@ static void test_whats_new(const char *root) {
     upd_whats_new_init(false);
     const UpdWhatsNew *wn = upd_whats_new();
     CHECK(wn && !strcmp(wn->version, "0.2.0"));
+    CHECK(wn && !wn->notice.title[0] && !wn->also_count);   // notes without the two
     CHECK(wn && wn->highlight_count == 3);
     CHECK(wn && !strcmp(wn->highlight[1].setting, "XCX_HDR"));
     CHECK(wn && wn->highlight[2].setting[0] == 0);   // not a settings key: no Try it
@@ -509,6 +559,87 @@ static void test_whats_new(const char *root) {
     upd_whats_new_seen();
     CHECK(!upd_whats_new_due());
     CHECK(seen_is("whats-new-seen.txt", "0.2.0"));
+
+    // a notice (its setting is dropped, it has no button), many small items and mods, and nothing else
+    {
+        char many[8192];
+        int k = snprintf(many, sizeof many, "{\"version\":\"0.2.0\",\"notice\":{\"title\":\"Keep it\",\"text\":\"Your folder.\","
+                                            "\"setting\":\"XCX_HDR\"},\"also\":[");
+        for (int i = 0; i < 60; i++)
+            k += snprintf(many + k, sizeof many - k, "%s{\"title\":\"A%d\",\"text\":\"t\",\"setting\":\"XCX_HDR\",\"opens\":\"catalog\"}", i ? "," : "", i);
+        // a mod among them goes with the mods, unless they have it; one with no id, no name or a repeated one is left out
+        k += snprintf(many + k, sizeof many - k, ",{\"title\":\"Old\",\"text\":\"line\",\"opens\":\"mod:old\"},{\"title\":\"Again\",\"text\":\"x\",\"opens\":\"mod:a\"},"
+                                                "{\"title\":\"Last\",\"text\":\"t\"}],\"mods\":[{\"id\":\"a\",\"name\":\"A\",\"tagline\":\"does\",\"author\":\"Me\",\"cover\":\"p/c.jpg\","
+                                                "\"text\":{\"de\":{\"name\":\"D\",\"tagline\":\"tut\"},\"xx\":7}},{\"id\":\"b\"},{\"name\":\"B\"},7,{\"id\":\"a\",\"name\":\"A2\"}");
+        for (int i = 0; i < 40; i++) k += snprintf(many + k, sizeof many - k, ",{\"id\":\"m%d\",\"name\":\"M%d\"}", i, i);
+        snprintf(many + k, sizeof many - k, "]}");
+        write_text(notes, many);
+        wn_reset();
+        upd_whats_new_init(false);
+        const UpdWhatsNew *w = upd_whats_new();
+        CHECK(w && !strcmp(w->notice.title, "Keep it") && !strcmp(w->notice.text, "Your folder.") && !w->notice.setting[0]);
+        CHECK(w && w->also_count == 61 && !strcmp(w->also[59].title, "A59") && !strcmp(w->also[60].title, "Last") && !w->also[60].opens[0] && !w->highlight_count);
+        CHECK(w && !strcmp(w->also[0].setting, "XCX_HDR") && !strcmp(w->also[0].opens, "catalog"));
+        CHECK(w && w->mod_count == 42 && !strcmp(w->mod[0].name, "A") && !strcmp(w->mod[0].author, "Me") && !strcmp(w->mod[0].cover, "p/c.jpg"));
+        CHECK(w && w->mod[0].text_count == 1 && !strcmp(w->mod[0].text[0].lang, "de") && !strcmp(w->mod[0].text[0].tagline, "tut"));
+        CHECK(w && !strcmp(w->mod[40].id, "m39") && !strcmp(w->mod[41].id, "old") && !strcmp(w->mod[41].name, "Old") && !strcmp(w->mod[41].tagline, "line"));
+        write_text(notes, "{\"version\":\"0.2.0\",\"mods\":[{\"id\":\"a\",\"name\":\"A\"}]}");
+        wn_reset();
+        upd_whats_new_init(false);
+        CHECK(upd_whats_new() && upd_whats_new()->mod_count == 1);   // new mods alone are something to show
+        write_text(notes, "{\"version\":\"0.2.0\",\"notice\":{\"title\":\"Keep it\",\"text\":\"t\"}}");
+        wn_reset();
+        upd_whats_new_init(false);
+        CHECK(upd_whats_new() && upd_whats_new()->notice.title[0]);   // a notice alone is something to show
+        write_text(notes, good);
+    }
+
+    // earlier releases' notes: newest first whatever their order in the file; a broken one, a candidate, a repeated one,
+    // one with nothing in it and one that isn't older are each left out alone; skipped counts those after the record
+    {
+        #define WN_ONE(v) "{\"version\":\"" v "\",\"highlights\":[{\"title\":\"T" v "\",\"text\":\"t\"}]}"
+        const char *with = "{\"version\":\"0.2.0\",\"highlights\":[{\"title\":\"T\",\"text\":\"t\"}],\"earlier\":["
+                           WN_ONE("0.1.8") "," WN_ONE("0.1.10") ",7,{\"version\":3},{\"version\":\"0.1.7\"}," WN_ONE("0.1.10") ","
+                           WN_ONE("0.1.9-rc1") "," WN_ONE("0.2.0") "," WN_ONE("0.3.0") "," WN_ONE("0.1.9") "]}";
+        const struct { const char *seen; int skipped; } starts[] = {{"0.1.8\n", 2}, {"0.1.10\n", 0}, {"0.1.0\n", 3}, {"0.2.0\n", 0},
+                                                                    {"0.4.0\n", 0}, {"what\n", 0}, {NULL, 0}};
+        write_text(notes, with);
+        for (size_t i = 0; i < sizeof starts / sizeof *starts; i++) {
+            if (starts[i].seen) write_text(seen, starts[i].seen);
+            else remove(seen);
+            wn_reset();
+            upd_whats_new_init(false);
+            CHECK(upd_whats_new_at(0) == upd_whats_new() && upd_whats_new() && !strcmp(upd_whats_new()->version, "0.2.0"));
+            CHECK(upd_whats_new_at(1) && !strcmp(upd_whats_new_at(1)->version, "0.1.10"));
+            CHECK(upd_whats_new_at(2) && !strcmp(upd_whats_new_at(2)->version, "0.1.9"));
+            CHECK(upd_whats_new_at(3) && !strcmp(upd_whats_new_at(3)->highlight[0].title, "T0.1.8") && !upd_whats_new_at(4));
+            CHECK(upd_whats_new_skipped() == starts[i].skipped);
+        }
+        char many[4096];
+        int k = snprintf(many, sizeof many, "{\"version\":\"0.2.0\",\"highlights\":[{\"title\":\"T\",\"text\":\"t\"}],\"earlier\":[");
+        for (int i = 1; i <= UPD_WN_EARLIER + 2; i++)   // oldest first: the newest eight stay
+            k += snprintf(many + k, sizeof many - k, "%s{\"version\":\"0.1.%d\",\"sections\":[{\"name\":\"A\",\"lines\":[\"x\"]}]}", i > 1 ? "," : "", i);
+        snprintf(many + k, sizeof many - k, "]}");
+        write_text(notes, many);
+        wn_reset();
+        upd_whats_new_init(false);
+        CHECK(upd_whats_new_at(1) && !strcmp(upd_whats_new_at(1)->version, "0.1.10") && upd_whats_new_at(1)->notes);
+        CHECK(upd_whats_new_at(UPD_WN_EARLIER) && !strcmp(upd_whats_new_at(UPD_WN_EARLIER)->version, "0.1.3") && !upd_whats_new_at(UPD_WN_EARLIER + 1));
+        // with nothing for the installed version the window doesn't open by itself, but the earlier notes can be read
+        write_text(notes, "{\"version\":\"0.2.0\",\"earlier\":[" WN_ONE("0.1.9") "]}");
+        remove(seen);
+        wn_reset();
+        upd_whats_new_init(false);
+        CHECK(!upd_whats_new() && !upd_whats_new_due() && seen_is("whats-new-seen.txt", "0.2.0"));
+        CHECK(upd_whats_new_at(0) && !strcmp(upd_whats_new_at(0)->version, "0.1.9") && !upd_whats_new_at(1) && !upd_whats_new_at(-1));
+        // a file of another version is left alone whole
+        write_text(notes, "{\"version\":\"0.1.99\",\"earlier\":[" WN_ONE("0.1.9") "]}");
+        wn_reset();
+        upd_whats_new_init(false);
+        CHECK(!upd_whats_new() && !upd_whats_new_at(0));
+        write_text(notes, good);
+        write_text(seen, "0.2.0\n");
+    }
 
     // the next start of the same version: not due
     wn_reset();
@@ -663,7 +794,7 @@ int main(int argc, char **argv) {
     unsetenv("RECOMPLAUNCHER");
     set_feed(NULL);
 
-    test_versions();
+    test_versions(); test_candidates();
     test_json();
     test_filtering_and_fields(argv[1]);
 
@@ -762,9 +893,9 @@ int main(int argc, char **argv) {
     new_session();
     CHECK(upd_is_skipped("v0.3.0") && upd_status().state == UPD_CURRENT);
     // a newer release than the skipped one shows again
-    plat_mutex_lock(&g_mu); copy_str(g_skipped, sizeof g_skipped, "v0.2.5"); g_gen++; plat_mutex_unlock(&g_mu);
+    plat_mutex_lock(&g_mu); copy_str(g_skipped[0], sizeof g_skipped[0], "v0.2.5"); g_gen++; plat_mutex_unlock(&g_mu);
     CHECK(upd_status().state == UPD_AVAILABLE);
-    plat_mutex_lock(&g_mu); g_skipped[0] = 0; g_gen++; g_dirty = true; plat_mutex_unlock(&g_mu); state_flush();
+    plat_mutex_lock(&g_mu); g_skipped[0][0] = 0; g_gen++; g_dirty = true; plat_mutex_unlock(&g_mu); state_flush();
 
     // The title card: once per version, a newer tag is due again, kept in the state file.
     CHECK(upd_card_due("v0.3.0"));
@@ -1055,6 +1186,103 @@ int main(int argc, char **argv) {
         list_free(&l);
         j_free(r);
         free(big.p);
+    }
+
+    // A candidate's list and its skips through the state file; the next version reads the list a candidate wrote.
+    {
+        const char *rc = "[{\"tag_name\":\"test-0.3.0-rc2\",\"prerelease\":true},"
+                         "{\"tag_name\":\"v0.2.1\",\"prerelease\":false}]";
+        char list[1100];
+        snprintf(list, sizeof list, "%s/candidates.json", argv[2]);
+        write_text(list, rc);
+        set_feed(list);
+        start_session("0.3.0-rc1+973c626");
+        upd_check_now(); wait_done();
+        for (int i = 0; i < 2; i++) {                         // as checked, then as read back from the file
+            st = upd_status();
+            CHECK(st.state == UPD_AVAILABLE && st.count == 1 && st.newer && !strcmp(st.newer->tag, "test-0.3.0-rc2"));
+            start_session("0.3.0-rc1+973c626");
+        }
+        static const char *const others[] = {"0.3.0-rc2+def5678", "0.3.0", "0.2.1"};
+        for (int i = 0; i < 3; i++) {
+            start_session(others[i]);
+            CHECK(upd_status().state == UPD_CURRENT && upd_status().count == 0);
+        }
+        start_session("0.3.0-rc1+973c626");
+        upd_skip("test-0.3.0-rc2");
+        start_session("0.3.0-rc1+973c626");
+        CHECK(upd_is_skipped("test-0.3.0-rc2") && !upd_is_skipped("test-0.3.0-rc3") && !upd_is_skipped("v0.3.0"));
+        CHECK(upd_status().state == UPD_CURRENT);
+        set_feed(NULL);
+        new_session();
+    }
+
+    // Offer test builds on a release: it acts at once on the list already read, and a skipped or shown candidate never
+    // quiets the release under it, nor the other way round.
+    {
+        char list[1100];
+        snprintf(list, sizeof list, "%s/test-builds.json", argv[2]);
+        write_text(list, "[{\"tag_name\":\"test-0.4.0-rc1\",\"prerelease\":true,\"body\":\"rc\"},"
+                         "{\"tag_name\":\"v0.3.1\",\"prerelease\":false,\"body\":\"fix\"}]");
+        set_feed(list);
+        char state[1200];
+        path_of(state, sizeof state, "state-test.json");
+        plat_file_delete(state);
+        start_session("0.3.0");
+        upd_check_now(); wait_done();
+        st = upd_status();
+        CHECK(st.state == UPD_AVAILABLE && st.count == 1 && !strcmp(st.newer->tag, "v0.3.1"));
+        const uint32_t off_gen = st.list_gen;
+        const int calls = fetch_calls;
+        snprintf(cfg_tests, sizeof cfg_tests, "1"); cfg_ver++;
+        st = upd_status();
+        CHECK(st.state == UPD_AVAILABLE && st.count == 2 && !strcmp(st.newer[0].tag, "test-0.4.0-rc1") && !strcmp(st.newer[1].tag, "v0.3.1"));
+        CHECK(st.count == 2 && !strcmp(st.newer[0].notes, "rc") && !strcmp(st.newer[1].notes, "fix"));
+        CHECK(st.list_gen != off_gen && fetch_calls == calls);
+        upd_card_shown("test-0.4.0-rc1");
+        CHECK(!upd_card_due("test-0.4.0-rc1") && upd_card_due("v0.3.1") && upd_card_due("test-0.4.0-rc2"));
+        upd_skip("test-0.4.0-rc1");
+        for (int i = 0; i < 2; i++) {                         // at once, then as read back from the file
+            st = upd_status();
+            CHECK(st.state == UPD_AVAILABLE && st.count == 1 && !strcmp(st.newer->tag, "v0.3.1") && !st.skipped[0]);
+            CHECK(upd_is_skipped("test-0.4.0-rc1") && !upd_is_skipped("v0.3.1") && !upd_is_skipped("v0.4.0"));
+            CHECK(!upd_card_due("test-0.4.0-rc1") && upd_card_due("v0.3.1"));
+            start_session("0.3.0");
+        }
+        // the title card: the candidate's takes the release under it along; a release that comes out later has its own
+        wait_writer();
+        plat_file_delete(state);
+        write_text(list, "[{\"tag_name\":\"test-0.4.0-rc1\",\"prerelease\":true},{\"tag_name\":\"v0.3.1\",\"prerelease\":false}]");
+        start_session("0.3.0");
+        upd_check_now(); wait_done();
+        st = upd_status();
+        const UpdRelease *card = upd_card_take(&st);
+        CHECK(card && !strcmp(card->tag, "test-0.4.0-rc1") && !upd_card_take(&st));
+        write_text(list, "[{\"tag_name\":\"test-0.4.0-rc1\",\"prerelease\":true},{\"tag_name\":\"v0.3.2\",\"prerelease\":false},"
+                         "{\"tag_name\":\"v0.3.1\",\"prerelease\":false}]");
+        start_session("0.3.0");
+        upd_check_now(); wait_done();
+        st = upd_status();
+        card = upd_card_take(&st);
+        CHECK(st.count == 3 && !strcmp(st.newer->tag, "test-0.4.0-rc1") && card && !strcmp(card->tag, "v0.3.2") && !upd_card_take(&st));
+        upd_skip("test-0.4.0-rc1");
+        upd_skip("v0.3.2");
+        g_card[0][0] = 0;                                     // a skipped release has no card under a later candidate
+        write_text(list, "[{\"tag_name\":\"test-0.4.0-rc2\",\"prerelease\":true},{\"tag_name\":\"v0.3.2\",\"prerelease\":false}]");
+        fake_now += UPD_CHECK_NOW_GAP;
+        CHECK(upd_check_now()); wait_done();
+        upd_card_shown("test-0.4.0-rc2");
+        st = upd_status();
+        CHECK(st.count == 2 && upd_card_due("v0.3.2") && !upd_card_take(&st));
+        upd_skip("test-0.4.0-rc2");
+        CHECK(upd_skip_covers("v0.3.2", "0.3.1") && upd_skip_covers("v0.4.0", "0.4.0-rc1") && !upd_skip_covers("test-0.4.0-rc1", "0.3.1"));
+        st = upd_status();
+        CHECK(st.state == UPD_CURRENT && !strcmp(st.skipped, "0.4.0-rc2"));
+        cfg_tests[0] = 0; cfg_ver++;
+        st = upd_status();
+        CHECK(st.state == UPD_CURRENT && !strcmp(st.skipped, "0.3.2"));   // off: the candidate is not even named
+        set_feed(NULL);
+        new_session();
     }
 
     test_outcomes(feed, argv[2]);

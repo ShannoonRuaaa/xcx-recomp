@@ -19,7 +19,7 @@ still there when they are turned on again.
 - **Survey rewards:** a `SEG_ExploreReward` row whose `flag_index` is `0x8000` (32768) or more keeps its claimed mark
   in the mod state. The game's rows use 1 to 260.
 - **mod.json**, at the top of the mod's folder (`mods/<id>/mod.json`, next to `romfs/`; in an archive, beside its
-  `romfs/` folder, where Setup and the game's Mods tab take it from: [installer.md](installer.md)), names what the mod
+  `romfs/` folder, where Setup and the Mod Catalog take it from: [installer.md](installer.md)), names what the mod
   uses:
 
   ```json
@@ -53,6 +53,7 @@ still there when they are turned on again.
   build with the hand-out: an older one reads it as not JSON and uses none of it. An older build skips rows and sites,
   and leaves out, one by one, flags and rewards, which have no number. Flags and rewards in the mods' ranges that no
   enabled mod declares still work and are kept, under the owner `_undeclared`.
+- `saves_need` says which saves need the mod ("Saves that need a mod" below).
 - The mod state never changes the game's own flags or marks.
 
 ## The file
@@ -64,7 +65,7 @@ game loads a slot, the file is used only once the loaded game holds that same ti
 that slot (one made without the recomp, or with mod state off) is never applied.
 
 The file is JSON with keys in a fixed order: `format` (1), `mods` (one section per mod: `flags`, `rewards`,
-`version`, and `values` when there are some), `player`, `save_time`, `sites` (when there are some), `slot`, any
+`version`, and `values` when there are some), `needs` (when the save needs a mod), `player`, `save_time`, `sites` (when there are some), `slot`, any
 top-level parts this version doesn't know, `written_by`, and a `checksum`: FNV-1a 64-bit, as 16 hex digits, over every
 byte before the line that holds it. A file whose checksum doesn't match (a hand edit voids it), or whose `format` is newer
 than this version writes, is not used; the log says so. It stays in place until a save is made in that slot: then it is
@@ -122,6 +123,95 @@ renamed to `state-<slot>.json.bad`, so it is never overwritten.
   they are not used, as they may be older than the save. The game reads its site table once, at start-up: a mod
   switched while the game runs brings or takes its sites at the next start, and until then the sites of this start stay
   in play and are recorded.
+
+## Saves that need a mod
+
+A mod can say that a save made with it must not be played without it. Its `mod.json` names which saves:
+
+```json
+"saves_need": { "which": "marked", "flag": "own-camp", "text": "The camps in this save only work with the mod on." }
+```
+
+- **`which`** (required): `every`, each save written while the mod runs; `new`, the saves of a New Game started while the
+  mod runs; `marked`, a save written while the flag named by **`flag`** is set. `none` says that no save needs the mod: nothing below
+  happens, and the mod catalog shows its **Save safe** badge ([mod-catalog-cards.md](mod-catalog-cards.md#saves-that-need-your-mod)).
+- **`flag`**: one of the mod's own `flags`, for `marked` only. The mod sets it from its tables or its code. A flag with an
+  `answer` can't mark a save, as no save keeps it.
+- **`text`** (optional): why, in a sentence or two, at most 399 bytes. A longer one is left out, with a log line.
+
+A `saves_need` that breaks these rules is left out with a log line, and the rest of the `mod.json` counts. Without one, a
+mod's saves need nothing. Before a save loads whose mod isn't running, the game asks ("The question before a load" below).
+
+The slot's state file lists the mods, and a save that needs none has no such part:
+
+```json
+"needs": {
+  "mods": { "quiet-camps": { "name": "Quiet Camps", "version": "1.0.0" } },
+  "save_time": 1797025283,
+  "slot_file": "696832-0123456789abcdef"
+}
+```
+
+- The list is worked out as a save is written: what the save needed already, plus each running mod whose `which`
+  applies. It only grows. A save that is only loaded stays as it is.
+- The mod's id decides. `name` (the `mod.json`'s `name`, or the id) and `version` are for messages, also once the mod is
+  deleted; they are those of the last save written while the mod ran.
+- The list stays while a mod is off, and when a mod's saved data is forgotten (`mod_state_forget`). Another save or a New
+  Game replaces it with its own.
+- **Another file in the slot.** `slot_file` is the size and the FNV-1a 64 of the slot's data file. When the list's save
+  time is the state file's own but the data file is another, something else replaced the slot, and the list doesn't count.
+  When the save time is another one, an older build wrote the file: it copies the list along as a part it doesn't know,
+  and the list counts. Once this version writes a save that needs nothing over that slot, the list no longer counts: the
+  old state file is deleted when the new save has nothing of any mod, and gets no successor.
+- **A New Game** is told by the save time: 0 in the world for the first 40 seconds or so, and never for a loaded save. A
+  time of 0 at the title screen doesn't count. The New Game's mods are noted once the state of the save before is
+  emptied, about two seconds into it, and they stay when the game stamps the first real time.
+- **A mod runs** when it is on, was on when the game started, and wasn't left out by the loader (a capability, the game's
+  version, all or nothing). One turned on later runs from the next start, unless it is a mod that switches in play, which
+  runs as soon as it is on. A mod whose `mod.json` names a Lua `script`
+  needs that script to run too. A Lua mod with a `mod.ini` runs until the game closes; its `mod.json` may use `every` and
+  `new`, but not `marked`, since the flags of such a mod are not kept.
+- **At the start.** The game looks at its saves about two seconds after it starts. The list of mods the game started with
+  stays open until the title's first file, so a mod whose capability the boot registers late still counts. Until the Lua
+  host has listed its mods, a mod with a script counts as running while it is on, so no save is said to miss it then.
+- A feature built into the recomp has no mod folder, so nothing here answers for it.
+
+`mod_state.h` has the calls: `mod_state_slot_needs` (a slot's list, without loading the save), `mod_state_mod_running` and
+`mod_state_needed` (the save in play).
+
+### The question before a load
+
+A save whose mod isn't running stays where it is, in Continue and in Load Game. The rows of the Save and Load screens name
+the mod ("Needs Quiet Camps", [save-slots.md](save-slots.md)), and picking the save asks first (game version 2.0.0):
+
+- **Turn it on and restart** turns on every mod the save needs, and what those need, and names what else goes on or off. A
+  mod starts with the game, so the game restarts, and the player picks the save again. A mod that is on and only waits for
+  the next start needs the restart alone. The choice is missing when a restart can't help: a mod isn't installed, is on and
+  still doesn't run, or two of them conflict. The box then says which.
+- **Load anyway** loads the save as it is. Nothing is remembered: the next load asks again.
+- **Cancel** (B, Esc, or closing the menu) goes back to the same row.
+
+From the main menu's Load, in the world, the box also says that what was played since the last save is lost, as with any
+load and with the restart.
+
+How it works (`runtime/saves_need.c`, the hooks in `recomp/saves_ask.py`, the box in `runtime/ui/saves_ask.cpp`):
+
+- The hooks sit where the game reads the confirm button: in the title's row of choices (`main+0x9070ac`, and the choice at
+  `main+0x9070c0`) and in the Load screen (`main+0x666294`). A fourth (`main+0x907034`) keeps the title's cursor where it is until
+  the answer: the game reads it again after the press, and one on New Game would start a new game. A pick whose save needs a missing mod is held back, and the
+  screen gets no presses until the answer, nor any other press of that frame (B with A would close the Load screen under the
+  question). A pick whose screen is gone all the same is dropped when a Save or Load screen opens. "Load anyway" gives the same press to the game again, so the game does all the
+  loading, and its own "Load this save?" question comes as always.
+- **Continue's save** is the one the title has read: the save time in the game data, looked up in the state files of all
+  slots, as the Load screen may have shown another page since.
+- The box is ours, in the F1 menu, because the game's own message box takes none of our choices. If the menu can't draw,
+  the save loads as picked.
+- A slot's files are looked at only after a save or a change of the save's folder, and read only when they changed. Whether
+  a mod runs is asked each time. No save file is changed by any of this.
+
+The mod's page and the confirms ([mod-catalog-cards.md](mod-catalog-cards.md), "Saves that need your mod") say the rest: the
+mod's sentence before it goes on, also when another mod, a profile or a collection turns it
+on; how many saves need it before it goes off, the save in play included, and then the cursor starts on **Cancel**. "Forget this save's data" is greyed on a save that needs the mod.
 
 ## Features of the runtime that mods switch on
 
@@ -183,21 +273,22 @@ may lack, or has switched off. Such a mod says so in its `mod.json`:
   its section of the mod state stays dormant like any turned-off mod's. It stays in `romfs-enabled.txt` in its place,
   so the player's order is kept. Its cheats follow their own list (`cheats-enabled.txt`), as a turned-off mod's do.
 - **The log** says so at each change of the enabled mods (`romfs mods: ice-shelf left out: needs globe (unknown to
-  this build, or off)`). **The Load order tab** (F1 > Mods) shows it on but not loaded, with what
-  it needs: its line is greyed and reads "On, not loaded: needs globe".
-- **Switching a capability applies at the next look at the list** (the next file the game opens, or the Mods tab's
+  this build, or off)`). **The Load order tab** of the Mod Catalog shows it on but not loaded,
+  with what it needs: "On, not loaded: needs globe". **The mod's page** says the same for a capability that is switched
+  off, and "On, not loaded. It needs a newer XCX Recomp." for one this build doesn't have.
+- **Switching a capability applies at the next look at the list** (the next file the game opens, or the F1 menu's
   next look). The mods are read again, so a mod that needs it comes in or goes out
   as if the player had switched it, and its saved state comes back with it. As for any mod switched while the game
-  runs, its data tables and map pieces follow at the next start (the Mods tab shows the restart line).
+  runs, its data tables and map pieces follow at the next start (the Load order tab says so).
 - A `requires` that is there but not a list of names (a single string, a number in the list, a name outside the mod
   id rule; a name is compared as written, so one with an escape in it is outside the rule) leaves the mod out as well,
-  and the Mods tab and the log say that its list is not a list of names: a mistake there never loads the mod where it
+  and the mod's page and the log say that its list is not a list of names: a mistake there never loads the mod where it
   doesn't belong. So does a `mod.json` that is not JSON before its `requires` but names one anywhere. A `mod.json` that
   is not JSON and names no `requires` counts as having none; the mod state reports the file. A UTF-8 byte order mark
   at the start is skipped.
 - A `requires` edited by hand while the game runs counts from the next change of the enabled mods.
-- Cost: each change of the enabled mods reads each enabled mod's `mod.json` once more. The other readers and the Mods
-  tab ask the kept answers (a mod listed since the last change is asked directly until the next one). Nothing per
+- Cost: each change of the enabled mods reads each enabled mod's `mod.json` once more. The other readers and the F1
+  menu ask the kept answers (a mod listed since the last change is asked directly until the next one). Nothing per
   frame or per file the game opens.
 - **XCX Setup's Mods tab** says the same. Setup can't know what a build has, so the game writes what it
   registered to `mods/capabilities.txt` at boot, after the boot's own registrations (`mod_capabilities_publish`,
@@ -306,6 +397,8 @@ when the in-game menu's Data > Load loads a save. `runtime/boot.c` calls it once
 - Each of the 17 Collectopedia adds: a call and one comparison for a game row; for a mod row, the mod flag cost above.
   A change of a mod row's mark is logged, one line.
 - Each save with mods: one small JSON file per slot written, without a flush of its own (the Commit flushes the save).
+- Each save that needs a mod: each slot's data file (about 700 KB) is read once more for its checksum. Measured on a busy
+  PC: 4 to 5 ms, nearly all of it the read. Other saves read nothing.
 - While a save loads: eight positions of the game data are compared with the edge of the game's own land each frame;
   only one past it has the map's headers looked at, once.
 - With no game-file mod that has a `mod.json`, and no mod flag ever set, nothing is written, and nothing logged unless a

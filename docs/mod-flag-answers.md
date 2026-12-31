@@ -12,17 +12,17 @@ is the same flag test and set hook the mod state uses (`recomp/mod_state.py`).
 ## Answered flags in mod.json
 
 A flag the mod declares with an `answer` is never stored. Every test of it gets the answer, and a set of it goes to
-the feature behind the answer (or nowhere):
+the feature behind the answer (or nowhere). The mod and the feature here are made up:
 
 ```json
 {
-  "id": "classic-ending",
+  "id": "traveling-cook",
   "version": "1",
-  "features": ["classic-ending"],
+  "features": ["example.cook"],
   "requires": ["flag-answers"],
   "flags": [
     { "name": "never-shown", "type": 1, "answer": "never" },
-    { "name": "hide-act1",   "type": 1, "answer": "classic-ending.hide" }
+    { "name": "hide-stall",  "type": 1, "answer": "example.cook.hide" }
   ]
 }
 ```
@@ -38,7 +38,7 @@ the feature behind the answer (or nowhere):
 - A flag named like a region's discovery flag (`discovered/<region>`) gives its answer to the region's own discovery
   flag too, as the two share one value ([mod-state.md](mod-state.md)).
 - The flag still gets its number from the mods' flags ([mod-ids.md](mod-ids.md)) and is used in tables by name
-  (`"@flag:hide-act1"`), so the game's own flags stay untouched.
+  (`"@flag:hide-stall"`), so the game's own flags stay untouched.
 
 **Why an answered flag, not a flag that is just never set.** A flag the mod never sets reads 0 only as long as
 nothing is stored at its name or number. Numbers are handed out per install and an off mod's numbers can go to
@@ -48,8 +48,8 @@ name or number.
 
 **Say `"requires": ["flag-answers"]`.** A build without answered flags doesn't know the `answer` key, so it would keep
 such a flag as a plain flag, with every set stored and read back. A mod that uses `answer` or `options` names the
-capability `flag-answers` ([mod-state.md](mod-state.md), "Mods that need a capability"): a build without it leaves the
-mod out and says why in the Mods tab.
+capability `flag-answers` ([mod-state.md](mod-state.md), "Mods that need a capability"): a build without it, 0.2.0 and
+0.2.1 among them, leaves the mod out and says why in its list of mods.
 
 The game's conditions (`FLD_ConditionList_Flag`, checked through `FLD_GameCondition`) read flags at every check, so
 a condition on an answered flag follows the answer at its next check, without a restart. A mission already taken

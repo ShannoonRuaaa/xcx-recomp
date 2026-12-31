@@ -22,6 +22,7 @@
 // its instruction writes landing in a shadow of the words it writes (code_store), and after each pass the patch set
 // whose state the shadow holds is on (apply_mixed): the setup made one set per state of those words.
 #include "cheats.h"
+#include "mod_boot.h"
 #include <ctype.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -213,7 +214,7 @@ static void state_set(const Source *src, int k, int on) {
 // The first load of a run: the cheats switched on until the next start only start off (their lines go). Later loads
 // (Reload cheats) keep what was switched on in this run, marks included.
 static void state_drop_session(void) {
-    if (session_dropped) return;
+    if (session_dropped || mod_boot_without_mods()) return;   // without mods: they stay for the next start
     session_dropped = 1;
     int n = 0;
     for (int i = nstate - 1; i >= 0; i--)
@@ -779,7 +780,7 @@ static void cheat_thread(void *arg) {
     for (;;) {
         plat_sleep_ms(PERIOD_MS);
         env.keys = keys;
-        int on = cfg_bool("XCX_CHEATS");   // a live setting: the F1 menu's Game tab
+        int on = cfg_bool("XCX_CHEATS") && !mod_boot_without_mods();   // a live setting: the F1 menu's Game tab
         plat_mutex_lock(&lock);
         if (on != allowed) {
             allowed = on;
@@ -806,7 +807,7 @@ void cheats_start(void) {
     started = 1;
     read_build_id();
     code_end = ldr_module(0)->data_off;   // .text and .rodata: the lifted C holds the code, and rodata is sealed
-    allowed = cfg_bool("XCX_CHEATS");
+    allowed = cfg_bool("XCX_CHEATS") && !mod_boot_without_mods();
     plat_mutex_lock(&lock);
     load_all();
     plat_mutex_unlock(&lock);

@@ -69,18 +69,43 @@ The row under *GPU frame prep on its own thread*, *Snapshot GPU data at submit* 
 Deck: it snapshots the device-local mirrors a discrete GPU gets of the game's memory pools, and the Deck's integrated
 GPU gets none.
 
+## Mods on the Deck
+
+- **In Game Mode**, press View and Menu together to open the F1 menu, then **Mods** > **Open the Mod Catalog**. Mods from the
+  library install and turn on right there.
+- **For a mod from another site**, switch to Desktop Mode to download it, then go back to Game Mode: the catalog finds the
+  file in your Downloads folder.
+- **To copy a mod in by hand, or your saves out**, use Desktop Mode. F1 > **Mods** shows where the folder is.
+
+[Installing a mod](installing-a-mod.md) has every step.
+
 ## What we measured
 
 On 2026-11-27 and 2026-11-28 on a Steam Deck OLED (SteamOS 3.9.5, build 20261023.100; Mesa 26.2 RADV) with commit
 2fafc91 built as the release builds it, no mods and no `xcx.ini`: every setting is the device profile's except the
 ones named, and `vk_recorder` off except in its own section. The game ran in gamescope's headless backend at
-1280x800, with the screen off. The LCD model was measured for water reflections only, at the end of
-[Graphics rows](#graphics-rows).
+1280x800, with the screen off. The LCD model has [its own section](#the-lcd-model), and was measured for water
+reflections at the end of [Graphics rows](#graphics-rows).
 
 Two places in clear daylight: an open field in Primordia and New Los Angeles' commercial district. Each value is the
 mean of three boots, over 1800 frames from about 40 s after the save loaded (45 s at 40 fps), after a warm-up boot for
 the shader caches. p99 is the 99th percentile frame time, and power is the APU's package power (amdgpu's hwmon
 `power1_average`, read outside the game).
+
+### The LCD model
+
+On 2026-12-27 on a Steam Deck LCD (SteamOS 3.9.5, build 20261023.100; Mesa 26.2 RADV) with the released 0.2.1, a clean
+install with its shaders prepared, no mods and every setting the device profile's (which turns `replay_async` and
+`vk_recorder` on), in gamescope's headless backend at 1280x800 as above, in clear daylight. Three boots in each place
+after a warm-up boot, 45 s each from about a minute after the save loaded:
+
+| Place | Frame rate, `fps_limit` 40 | Longest frame | GPU time |
+|---|---|---|---|
+| Field | 40.0 fps in all three | 28 ms | 11.3 ms |
+| New Los Angeles, commercial district | 40.0 fps in all three | 29 ms | 11.6 ms |
+| New Los Angeles, Administrative District | 40.0 fps in all three | 42 ms in one boot, 28 ms in the others | 13.3 ms |
+
+So the LCD model holds the limit as the OLED does. Its headroom above 40 is not measured in these places.
 
 ### `replay_async`
 
@@ -250,9 +275,8 @@ variants). If it ran that way, run `xcx --warm-shaders` once after turning them 
    named.
 2. A long session on battery in Game Mode: the frame rate and temperatures after half an hour, and the battery drain.
    The overlay's full panel shows the APU's power, temperature and graphics clock (from amdgpu's hwmon files).
-3. An LCD Deck's numbers in the open field and in New Los Angeles.
-4. LCD or OLED, the SteamOS version (Settings > System, or `/etc/os-release`), and the game update.
-5. Anything that looks stretched or cut off: the game draws 16:9 only, so the profile keeps black bars above and
+3. LCD or OLED, the SteamOS version (Settings > System, or `/etc/os-release`), and the game update.
+4. Anything that looks stretched or cut off: the game draws 16:9 only, so the profile keeps black bars above and
    below; `picture_fit = stretch` fills the screen instead.
 
 `device_profile = desktop` in `xcx.ini` turns the profile off; `deck` turns it on elsewhere, to try the Deck's

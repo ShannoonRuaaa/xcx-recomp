@@ -87,6 +87,7 @@ typedef enum {
     MOD_NOTE_WASM_FILE,         // the check the game makes before it uses a .wasm refused it; a: its reason (English), cut
     MOD_NOTE_DRAW_NAME,         // "draw" is no .wasm file's name; a: as written, "" when it is no text
     MOD_NOTE_DRAW_REQUIRES,     // "requires" doesn't have the "wasm-draw" a mod with "draw" needs
+    MOD_NOTE_DRAW_NONE,         // the .wasm file "draw" names exports no draw
     MOD_NOTE_MENU,              // the reader of "menu" refused it; a: its reason (English), cut
     MOD_NOTE_INI_LINE,          // a line of mod.ini without "="
     MOD_NOTE_CODES
@@ -99,6 +100,7 @@ typedef enum {
     MOD_EFFECT_DEFAULT,    // the usual value is used
     MOD_EFFECT_VALUE,      // this value is not used
     MOD_EFFECT_ENTRY,      // this entry of the list is left out
+    MOD_EFFECT_SAVES,      // no save is marked as needing the mod
     MOD_EFFECT_PAGE,       // the mod has no settings page
     MOD_EFFECT_RULES,      // all of "logic" is left out
     MOD_EFFECT_STATE,      // the mod's features, flags, regions and its other names are left out

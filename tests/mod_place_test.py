@@ -125,6 +125,10 @@ class Place(keep.Game):
                             entry, files = self.with_files(after) if 'romfs' in new else hosted('shelf', '2.0', after)
                             self.library((dict(entry, kind='lua' if new in ('ini', 'json') else 'romfs'), files))
                             out = self.run_game('install shelf;replace shelf')
+                            if new == 'json, romfs':   # no zip brings a script: the copy before it stays, on as it was
+                                self.assertEqual(tree(self.root / 'shelf'), before, out)
+                                self.assertEqual(self.on_in(), [] if how == 'off' else was)
+                                continue
                             self.assertEqual(tree(self.root / 'shelf'), after, [x for x in out if x.startswith('message')])
                         else:   # the game ended between the renames and the lists
                             put(self.root / 'shelf', after)
@@ -344,6 +348,58 @@ class Place(keep.Game):
                     for i in now:
                         self.assertEqual(len(tree(self.root / i)), 2)
                     self.assertEqual((self.kept(), self.leftovers()), ([], []))
+
+    # ---- mods whose files the caller has (modlib_install_files): no library entry, no download
+
+    def files(self, ids, *more, **env):
+        self.out = self.run_game(';'.join((f'start-files {ids}',) + more), **env)
+        return [line for line in self.out if line.startswith('set ') and ' at ' in line]
+
+    def test_files_of_the_caller(self):
+        self.assertEqual(self.files('core,kit.all'), ['set 3 at 1 of 2 kit.all 0'])
+        self.assertEqual([line for line in self.out if line.startswith(('fetched mods/', 'fill'))], ['fill core', 'fill kit.all'])
+        self.assertEqual(tree(self.root / 'core')['romfs/file.txt'], b'core')
+        self.assertEqual(self.leftovers(), [])
+
+        def ini(mod):
+            return dict(line.split(' = ', 1) for line in (self.root / mod / 'library.ini').read_text('utf-8').splitlines())
+        self.assertEqual({k: v for k, v in ini('core').items() if k != 'content'},
+                         {'name': 'The core', 'author': '', 'version': '3', 'kind': 'romfs', 'source': 'archive'})
+        part = ini('kit.all')
+        self.assertEqual([part[k] for k in ('group', 'group_name', 'part', 'includes')], ['kit', 'An entry', 'all', 'i' * 399])
+        self.assertEqual(len(part['content']), 64)   # the last line of all is whole too
+        # the same files again: an update of our own copy, which nobody is asked about
+        self.assertEqual(self.files('core,kit.all'), ['set 3 at 1 of 2 kit.all 0'])
+        self.assertEqual((self.kept(), self.leftovers()), ([], []))
+
+    def test_files_all_or_none(self):
+        for last, state, why in (('bad', 4, 11), ('odd', 4, 11), ('stop', 5, 15)):
+            with self.subTest(last=last):
+                self.assertEqual(self.files(f'core,{last}'), [f'set {state} at 1 of 2 {last} {why}'])
+                self.assertEqual(list(self.root.iterdir()), [])
+        self.assertEqual(self.files('core,core'), ['set 0 at 0 of 0  0'])   # no set
+        self.assertIn('files started 0', self.out)
+
+    def test_files_ask_first(self):
+        put(self.root / 'core', WORK)
+        self.assertEqual(self.files('core', 'start-yes x'), ['set 2 at 0 of 1 core 0', 'set 3 at 0 of 1 core 0'])
+        self.assertEqual(self.out.count('fill core'), 1)
+        self.assertEqual((tree(self.root / 'core')['romfs/file.txt'], self.kept(), self.leftovers()), (b'core', [WORK], []))
+        shutil.rmtree(self.root / 'core')
+        put(self.root / 'core', WORK)
+        self.assertEqual(self.files('core', 'start-no x', 'start-files shelf', 'start-files more')[2:],
+                         ['set 3 at 0 of 1 shelf 0', 'set 3 at 0 of 1 more 0'])   # one after the other
+        self.assertEqual(tree(self.root / 'core'), WORK)
+
+    def test_files_killed_anywhere(self):
+        for n in self.killed_everywhere(lambda: None, 'start-files core,pack'):
+            with self.subTest(kill=n):
+                here = [i for i in ('core', 'pack') if (self.root / i).exists()]
+                self.assertIn(here, ([], ['core'], ['core', 'pack']))
+                for i in here:
+                    self.assertEqual(tree(self.root / i), {'romfs/file.txt': i.encode()})
+                    self.assertIn('\ncontent = ', (self.root / i / 'library.ini').read_text('utf-8'))
+                self.assertEqual((self.kept(), self.leftovers()), ([], []))
 
     def test_no_room(self):
         self.chain()

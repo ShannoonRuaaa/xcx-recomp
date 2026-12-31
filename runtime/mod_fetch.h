@@ -22,7 +22,7 @@ const char *mod_fetch(const char *url, const char *path, uint64_t max, FetchProg
 // One download's extra parts, for callers that stop it or tell failures apart: the in-game update's download
 // (runtime/update_get.c) and its release-list check (runtime/update_check.c).
 typedef struct FetchJob {
-    const volatile int *stop;   // in, may be NULL: nonzero (read between reads) ends it: MOD_FETCH_STOPPED, no file
+    const volatile int *stop;   // in, may be NULL: nonzero ends it within a moment, also while it waits: MOD_FETCH_STOPPED, no file
     int status;                 // out: the final answer's HTTP status; 0 when no server answered
     int ratelimit_left;         // out: X-RateLimit-Remaining (GitHub's requests left this hour), -1 when the answer has none
     bool local;                 // out: the failure was on this computer: the file could not be made or written, no curl

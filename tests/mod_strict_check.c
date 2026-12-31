@@ -55,6 +55,7 @@ int romfs_mods_at_title(void) { return 1; }
 uint32_t romfs_mods_world_loads(void) { return 0; }
 uint32_t romfs_mods_scene(void) { return 1; }
 void romfs_mods_load_started(void) {}
+void mod_safestart_save_loads(void) {}   // no crash to count here
 int romfs_mods_set_folders(uint32_t *out, int cap) { (void)out; (void)cap; return 0; }
 
 int main(int argc, char **argv) {

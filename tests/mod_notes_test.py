@@ -172,7 +172,11 @@ class NotesTest(unittest.TestCase):
         self.assertEqual((n.code, n.effect), ('key-missing', 'entry'))
         self.assertEqual(self.one({'credits': [{'group': 'art', 'names': ['A'] * 17}]}).effect, 'cut')
         n = self.one({'saves_need': {'which': 'never'}})
-        self.assertEqual((n.code, n.effect), ('unknown-word', 'value'))
+        self.assertEqual((n.code, n.effect), ('unknown-word', 'saves'))
+        self.assertEqual(self.notes({'flags': [{'name': 'camp-save', 'type': 1}],
+                                     'saves_need': {'which': 'marked', 'flag': 'camp-save', 'text': 'a' * 399},
+                                     'card': {'text': {'fr': {'saves_need': 'b' * 399}}}}), [])
+        self.assertEqual(self.one({'saves_need': {'which': 'every', 'text': 'a' * 400}}).effect, 'value')
         # a word of our own folders (docs/mod-folders.md): the page shows nothing of it for another mod, and the author hears it
         self.assertEqual(self.one({'card': {'perf_deck': '0.1 ms'}}).code, 'unknown-key')
         self.assertEqual(self.notes({'tutorial': {'tab': 'menu'}}), [])   # any mod may have one; the game's log says what is wrong in it

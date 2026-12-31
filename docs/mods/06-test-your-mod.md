@@ -50,16 +50,16 @@ a file in it. The same goes when `mods` itself is a link, and the check doesn't 
 | Check | How |
 | --- | --- |
 | The check finds nothing | [Check the files](#check-the-files). |
-| It is listed | Find it on F1/Esc → Mods. A mod without a script is there by its folder's name. Not there? The folder has to be right inside `mods`, with a name of `a-z`, `0-9`, `.`, `_` and `-` that starts with a letter, and `mod.json` or `mod.ini` right inside it. For a mod with a script, see also [04 · Compatibility and troubleshooting](04-compatibility.md#troubleshoot). |
-| It runs | Turn it on, restart the game if its row says so, and look at the row. A mod that isn't loaded or applied has the reason there. |
+| It is listed | Find it in the Mod Catalog (F1 > **Mods** > **Open the Mod Catalog**). Not there? The folder has to be right inside `mods`, with a name of `a-z`, `0-9`, `.`, `_` and `-` that starts with a letter, and `mod.json` or `mod.ini` right inside it. For a mod with a script, see also [04 · Compatibility and troubleshooting](04-compatibility.md#troubleshoot). |
+| It runs | Turn it on, restart the game if its card says **Next start**, and look at its page. A mod that isn't loaded or applied has the reason there, under **Compatibility**. |
 | It does what you say it does | Play it. Try each setting at both ends. |
 | It survives a save | Save, quit, load, and look again. |
-| It can be turned off | Turn it off, restart if its row says so, and load a save made with it. |
+| It can be turned off | Turn it off, restart if its card says **Next start**, and load a save made with it. |
 | It lives with others | Turn on another mod that changes the same thing, and swap the two on the **Load order** tab. |
 
 ## Where to look when something is wrong
 
-- **The mod's row** on F1/Esc → Mods gives the reason in a sentence.
+- **The mod's page** in the Mod Catalog gives the reason in a sentence, under **Compatibility**.
 - **`logs/xcx.log`** has everything, with the mod's id in the line. Older runs are `xcx.1.log` to `xcx.4.log`. Search for
   your mod's id first.
 - **`mods/mod-status.txt`** lists the mods that aren't applied, and why.
@@ -77,3 +77,5 @@ gets a line when the game hasn't made it ready yet or can't use it. It doesn't l
 
 For a Lua mod, turn on F1 > **Advanced** > **Diagnostics** > **Script mod author mode** while you test. It runs your script under
 the harshest conditions the game allows, so what survives there survives on other people's computers.
+
+When it all holds, [publish your mod](07-publish-your-mod.md).

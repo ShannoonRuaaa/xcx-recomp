@@ -5,9 +5,9 @@ members: the one it opens for an online mission, on a network backend of ours in
 game's session, packet builder, reliable channel and shared clock are the game's own code. This is the first piece of
 step 4b of jmars125/xcx-recomp#396.
 
-**What a room shares so far.** The session itself, with each member as a station in it, and the members' characters
-([players.md](players.md)). Enemies, quests and time are each game's own. Without `coop_addon = 1` and a room, nothing here
-runs.
+**What a room shares.** The session itself, with each member as a station in it. The members' characters
+([players.md](players.md)) and the owner's enemies ([enemies.md](enemies.md)) are built on it. Without a room, or with
+`coop_addon = 0`, nothing here runs.
 
 ## The parts
 
@@ -70,15 +70,21 @@ value as it is then.
 | 0x3bb5f0, 0x3bbe90 | build a session around the library's backend, as host or joining | the same building steps around ours |
 | 0x4df2a0 | the online service's configuration | an answer during our own start |
 | 0x3b5fbc | "is the network there?" | yes for our session |
+| 0x820ec | which station a record about another game's character goes to, looked up by player number | the call, then `rt_coop_record_station`: the station whose character stands in that party entry ([enemies.md](enemies.md)) |
 | 0x1017e50, 0x1017ce0, 0xbef940 | a messaging topic's allocator, subscribe and publish | answered for our topic |
 | 0x43ebbc | the step after a player's object was read | the player gets its party entry; left out until the entry is ready |
 | 0x44663c, 0x446664 | a station left: its character and Skell are looked up by party entry, to be removed | the lookup gets a number without an entry |
 | 0x446e78 | the session is over: a part of the world is told | left out when there is no world, after a return to the title |
+| 0x6984c, 0x698a8 | a battle's end asks for the Battle Spoils window, then waits for it and lets the enemies go | let go right after the first ([enemies.md](enemies.md), "While someone takes their spoils") |
+| 0x79c8b4, 0x79f26c | the window pauses the enemies too, until it closes | left out |
+| 0x79f238 | the window's closing clears the list of spoils | those that came while it was open are kept first |
+| 0x40a58c | a battle's end asks for the window when the list has spoils | the kept ones go into the list before |
 | 0x4568d0 | queues a record for the other games | left out for an online mission's own state |
 | 0x128bc0 | a fast travel to a skip travel id | noted when the map asks for it (the call at 0x562bcc), for the others to make too ([world.md](world.md)) |
 | 0x38fdc8 | a lift platform's update | the platform follows the other games' platforms of its lift ([world.md](world.md), "Lifts") |
 | 0x383e40 | a placement's spawning update | held on a game that joined while the session is up, so its waiting spawns stay queued; a boss's spawner runs once the owner's copy of its enemy is near ([enemies.md](enemies.md)) |
 | 0x384c60 | an enemy's spawn | from a placement: a network enemy on the owner's game; a joined game's boss is answered with the owner's copy ([enemies.md](enemies.md), "Bosses") |
+| 0x3835a4 | a spawner is asked for its enemies | the owner's own script asks for a boss that was placed for another game: its end counts in the owner's quest too ([enemies.md](enemies.md), "Bosses") |
 | 0x383cd0 | a spawner's condition method | "passes" on the owner's game for a spawner it asked for another game's boss, while that request stands ([enemies.md](enemies.md), "Bosses") |
 | 0xfcc90, 0x384f70 | an enemy body's factory, and a placement's set-up of the body it spawned | noted, so that an enemy from before the session can get its object |
 | 0x43b77c | the step after an enemy's object was read | the owner's enemy is noted, to be built as a copy |
@@ -91,7 +97,8 @@ answer table for the game's online checks"), by the caller's return address:
 |---|---|
 | a defeated enemy gives experience, class points, and has its base experience | 0x6aa04, 0x6b5a8, 0xfec64 |
 | the quest manager | 0xcff80 |
-| a story member's character model, Skell model and stand-in for scenes, for a party entry that is a story member | 0xc3b70, 0xc3fd8, 0xc5b20 |
+| a character model, a Skell model and a stand-in for scenes, for an entry of this game's own party, the leader's too | 0xc3b70, 0xc3fd8, 0xc5b20 |
+| which party entry is Cross's, whoever leads | 0xc3da4 |
 | fast travel, when the map (0x562cb8) or the map's state (0x4162dc) asks whether it is possible now | 0xf0c14 |
 | the gauge of a field action that is held, such as a probe's | 0xe5358, 0xe5848, 0xe55f0, 0xe6768, 0xe6af4, 0xe56b0, 0xe639c, 0xe64f4 |
 

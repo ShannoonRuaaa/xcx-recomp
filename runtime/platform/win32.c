@@ -771,6 +771,10 @@ int64_t plat_file_size(const char *path) {
     return (int64_t)(((uint64_t)d.nFileSizeHigh << 32) | d.nFileSizeLow);
 }
 
+int64_t plat_file_time_unix(int64_t mtime_ns) {   // ns since 1601, which take all 64 bits
+    return (int64_t)((uint64_t)mtime_ns - 11644473600000000000ull) / 1000000000;
+}
+
 int plat_file_stat(const char *path, int64_t *size, int64_t *mtime_ns) {
     wchar_t w[WPATH];
     WIN32_FILE_ATTRIBUTE_DATA d;
@@ -1927,6 +1931,27 @@ void plat_file_unlock(PlatFile *f) {
     UnlockFileEx((HANDLE)f, 0, 1, 0, &ov);
 }
 
+int plat_downloads_dir(char *out, size_t cap) {
+    static const GUID downloads = {0x374de290, 0x123f, 0x4565, {0x91, 0x64, 0x39, 0xc4, 0x92, 0x5e, 0x46, 0x7b}};   // FOLDERID_Downloads
+    typedef HRESULT(WINAPI *KnownFolderFn)(const GUID *, DWORD, HANDLE, PWSTR *);
+    typedef void(WINAPI *TaskMemFreeFn)(LPVOID);
+    if (cap) out[0] = 0;
+    HMODULE shell = LoadLibraryExW(L"shell32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32), ole = LoadLibraryExW(L"ole32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    KnownFolderFn get = shell ? (KnownFolderFn)(void *)GetProcAddress(shell, "SHGetKnownFolderPath") : NULL;
+    TaskMemFreeFn give_back = ole ? (TaskMemFreeFn)(void *)GetProcAddress(ole, "CoTaskMemFree") : NULL;
+    PWSTR w = NULL;
+    int ok = 0;
+    if (get && give_back) {
+        // 0x4000: KF_FLAG_DONT_VERIFY, no wait for a network drive that is away
+        ok = SUCCEEDED(get(&downloads, 0x4000, NULL, &w)) && w && WideCharToMultiByte(CP_UTF8, 0, w, -1, out, (int)cap, NULL, NULL) > 1;
+        give_back(w);
+    }
+    if (!ok && cap) out[0] = 0;
+    if (ole) FreeLibrary(ole);
+    if (shell) FreeLibrary(shell);
+    return ok;
+}
+
 int plat_temp_dir(char *out, size_t cap) {
     wchar_t w[MAX_PATH + 1];
     DWORD n = GetTempPathW(MAX_PATH + 1, w);
@@ -2136,6 +2161,8 @@ int plat_open_folder(const char *path) {
     CloseHandle(t);
     return 1;
 }
+
+int plat_left_shift_down(void) { return (GetAsyncKeyState(VK_LSHIFT) & 0x8000) != 0; }
 
 // A link the menu offers (the update window's Release page): https only, opened by the shell on a thread of its own
 // as the folder is.

@@ -144,7 +144,7 @@ static void close_script(void *script) {
     for (int i = 0; i < MOD_LIMIT; i++)
         if (scripts[i] == s) scripts[i] = NULL;
     show(s->id, "", 0);   // its drawing gets nothing from a script that is gone
-    s->api->end(WASM_MOD_SCRIPT), plat_lib_close(s->lib);
+    s->api->end(WASM_MOD_SCRIPT), wasm_lib_close(s->lib, s->id);
     mod_store_close(s->store);
     free(s);
 }
@@ -183,7 +183,7 @@ static void *open_script(const ModPackage *p, ModEngineAsk ask, void *mod, char 
                 free(s);
                 return NULL;
             }
-        s->lib = wasm_lib_open(s->sha, &s->api, &no);
+        s->lib = wasm_lib_open(s->sha, s->id, &s->api, &no);
     }
     if (!s || !s->lib) {
         char reason[ROMFS_MOD_WHY];

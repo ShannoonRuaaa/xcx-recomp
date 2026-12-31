@@ -125,6 +125,7 @@ int rt_world_loaded(void) { return 0; }
 uint32_t romfs_mods_world_loads(void) { return 0; }
 uint32_t romfs_mods_scene(void) { return 1; }
 void romfs_mods_load_started(void) {}
+void mod_safestart_save_loads(void) {}   // no crash to count here
 int romfs_mods_set_folders(uint32_t *out, int cap) { (void)out; (void)cap; return 0; }
 // the enabled list (romfs-enabled.txt as it is) and the rebuild's verdicts, for the notice
 int romfs_mods_priority(char (*ids)[65], int cap) {
