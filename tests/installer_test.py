@@ -1148,7 +1148,15 @@ class WholeTest(unittest.TestCase):
     def run_setup(self, *args):
         r = subprocess.run([sys.executable, '-B', '-m', 'installer', '--dest', str(self.root.parent / 'game'), *args],
                            cwd=self.root, capture_output=True, text=True, encoding='utf-8', timeout=120)
+        if not r.stdout and not r.stderr:
+            self.fail(f'Setup ended without a word, exit code {r.returncode:#x}')
         return r.returncode, r.stdout, r.stderr
+
+    def error_event(self):
+        """The one error event of a run that found the folder incomplete."""
+        code, out, err = self.run_setup()
+        self.assertEqual((code, err), (1, ''))
+        return json.loads(out)
 
     def check(self):
         """The error of the Check step on the folder, its tools (python, llvm) taken as there."""
@@ -1172,9 +1180,7 @@ class WholeTest(unittest.TestCase):
 
     def test_missing_tools_end_in_the_message_not_a_traceback(self):
         shutil.rmtree(self.root / 'tools')
-        code, out, err = self.run_setup()
-        self.assertEqual((code, err), (1, ''))
-        event = json.loads(out)
+        event = self.error_event()
         self.assertEqual((event['type'], event['id']), ('error', 'check.release_incomplete'))
         self.assertIn('tools/', event['params']['paths'])
         code, out, err = self.run_setup('--progress-lines')
@@ -1185,9 +1191,7 @@ class WholeTest(unittest.TestCase):
         p = self.root / 'installer' / 'steps.py'
         for size in (0, 700, 9000):
             p.write_bytes((ROOT / 'installer' / 'steps.py').read_bytes()[:size])
-            code, out, err = self.run_setup()
-            self.assertEqual((code, err), (1, ''))
-            self.assertEqual(json.loads(out)['params']['paths'], 'installer/steps.py')
+            self.assertEqual(self.error_event()['params']['paths'], 'installer/steps.py')
 
     def test_a_message_when_its_own_files_are_the_missing_ones(self):
         for name in ('text/en.json', 'events.py', 'layout.py'):
@@ -1258,7 +1262,7 @@ class WholeTest(unittest.TestCase):
         from installer import guilogic
         shutil.rmtree(self.root / 'tools')
         model = guilogic.Model()
-        model.apply(json.loads(self.run_setup()[1]))
+        model.apply(self.error_event())
         model.finish(1)
         self.assertEqual(model.error[0], 'check.release_incomplete')
 
