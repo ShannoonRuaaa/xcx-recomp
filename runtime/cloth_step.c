@@ -19,6 +19,7 @@
 #include "cloth_step.h"
 #ifndef CLOTH_STEP_TEST
 #include "host.h"
+#include "platform/platform.h"
 #endif
 #include <math.h>
 #include <stdint.h>
@@ -27,12 +28,14 @@
 
 #ifdef CLOTH_STEP_TEST
 int cloth_step_test_xcx60_on = 1;
+uint64_t cloth_step_test_ns = 1;
+#define NOW_NS() cloth_step_test_ns
+#else
+#define NOW_NS() plat_now_ns()
 #endif
 
 enum {
     CLOTH_MAX_MANAGERS = 512,
-    CLOTH_STALE_EPOCHS = 2 * CLOTH_MAX_MANAGERS,
-    CLOTH_SWEEP_MASK = 255,
     CLOTH_MAX_COUNT = 256,
     CLOTH_MAX_BONES = 4096,
     CLOTH_MAX_STEPS_PER_FRAME = 4,
@@ -73,7 +76,7 @@ static const float DT_MIN = 1e-6f;
 typedef struct {
     uint64_t mgr;
     uint64_t bones_begin;
-    uint64_t last_epoch;
+    uint64_t last_ns;
     uint32_t bone_count;
     uint32_t cloth_count;
     uint32_t n_sim_bones;
@@ -81,7 +84,6 @@ typedef struct {
     uint16_t last_age;
     uint8_t valid;
     uint8_t busy;
-    uint8_t reset_pending;
     double acc;
     uint64_t live[CLOTH_MAX_COUNT / 64];   // the cloths that follow the animation, a bit each
     uint32_t *bone_idx;
@@ -95,7 +97,13 @@ typedef struct {
 static ClothMgrEntry entries[CLOTH_MAX_MANAGERS];
 static int lock_word;
 static uint32_t active_count;
-static uint64_t epoch_ctr;
+static int used;              // entries[used] and up were never taken
+static uint64_t swept_ns;     // when the table was last cleared of stale entries
+static uint64_t called_ns;    // the last call
+
+// An entry whose manager has not been updated for a second is stale. Time, not calls: a model that appears makes hundreds
+// of calls in one frame.
+static const uint64_t STALE_NS = 1000000000ull;
 
 static int cloth_step_xcx60_enabled(void) {
 #ifdef CLOTH_STEP_TEST
@@ -360,7 +368,7 @@ static void invalidate_locked(ClothMgrEntry *e) {
 static void invalidate_mgr(uint64_t mgr) {
     if (__atomic_load_n(&active_count, __ATOMIC_RELAXED) == 0) return;
     lock();
-    for (int i = 0; i < CLOTH_MAX_MANAGERS; i++) {
+    for (int i = 0; i < used; i++) {
         if (entries[i].mgr == mgr && entries[i].valid && !entries[i].busy) {
             invalidate_locked(&entries[i]);
             break;
@@ -370,14 +378,17 @@ static void invalidate_mgr(uint64_t mgr) {
 }
 
 static ClothMgrEntry *acquire_entry(uint64_t mgr, int allow_alloc) {
+    uint64_t now = NOW_NS();
     ClothMgrEntry *hit = NULL;
     ClothMgrEntry *empty = NULL;
     ClothMgrEntry *victim = NULL;
 
     lock();
-    uint64_t now = ++epoch_ctr;
-    int do_sweep = (!allow_alloc || (now & (uint64_t)CLOTH_SWEEP_MASK) == 0);
-    for (int i = 0; i < CLOTH_MAX_MANAGERS; i++) {
+    if (now > called_ns + STALE_NS / 4) swept_ns = now;   // after a break every entry is old: wait for the next second
+    called_ns = now;
+    int do_sweep = now > swept_ns + STALE_NS;
+    if (do_sweep) swept_ns = now;
+    for (int i = 0; i < used; i++) {
         ClothMgrEntry *e = &entries[i];
         if (e->mgr == mgr) {
             hit = e;
@@ -385,12 +396,12 @@ static ClothMgrEntry *acquire_entry(uint64_t mgr, int allow_alloc) {
             continue;
         }
         if (!e->busy) {
-            if (do_sweep && e->valid && (now - e->last_epoch) > (uint64_t)CLOTH_STALE_EPOCHS) {
+            if (do_sweep && e->valid && now > e->last_ns + STALE_NS) {
                 invalidate_locked(e);
             }
             if (!e->valid && !empty) {
                 empty = e;
-            } else if (e->valid && (!victim || e->last_epoch < victim->last_epoch)) {
+            } else if (e->valid && (!victim || e->last_ns < victim->last_ns)) {
                 victim = e;
             }
         }
@@ -402,7 +413,7 @@ static ClothMgrEntry *acquire_entry(uint64_t mgr, int allow_alloc) {
             return NULL;
         }
         hit->busy = 1;
-        hit->last_epoch = now;
+        hit->last_ns = now;
         unlock();
         return hit;
     }
@@ -413,8 +424,9 @@ static ClothMgrEntry *acquire_entry(uint64_t mgr, int allow_alloc) {
     }
 
     ClothMgrEntry *slot = empty;
+    if (!slot && used < CLOTH_MAX_MANAGERS) slot = &entries[used++];
     if (!slot) {
-        if (!victim || (now - victim->last_epoch) <= (uint64_t)CLOTH_STALE_EPOCHS) {
+        if (!victim || now <= victim->last_ns + STALE_NS) {
             unlock();
             return NULL;
         }
@@ -430,23 +442,15 @@ static ClothMgrEntry *acquire_entry(uint64_t mgr, int allow_alloc) {
     slot->cloth_count = 0;
     slot->n_sim_bones = 0;
     slot->last_age = 0;
-    slot->reset_pending = 0;
     slot->acc = 0.0;
     slot->busy = 1;
-    slot->last_epoch = now;
+    slot->last_ns = now;
     unlock();
     return slot;
 }
 
 static void release_entry(ClothMgrEntry *e, int make_valid, int force_invalidate) {
     lock();
-    if (e->reset_pending) {
-        invalidate_locked(e);
-        free_entry_buffers(e);
-        memset(e, 0, sizeof(*e));
-        unlock();
-        return;
-    }
     if (force_invalidate) {
         invalidate_locked(e);
     } else if (make_valid && !e->valid) {
@@ -457,25 +461,16 @@ static void release_entry(ClothMgrEntry *e, int make_valid, int force_invalidate
     unlock();
 }
 
+#ifdef CLOTH_STEP_TEST
 void cloth_step_reset_all(void) {
-    lock();
-    int any_busy = 0;
-    for (int i = 0; i < CLOTH_MAX_MANAGERS; i++) {
-        if (entries[i].busy) {
-            entries[i].reset_pending = 1;
-            any_busy = 1;
-        } else {
-            invalidate_locked(&entries[i]);
-            free_entry_buffers(&entries[i]);
-            memset(&entries[i], 0, sizeof(entries[i]));
-        }
-    }
-    if (!any_busy) {
-        __atomic_store_n(&active_count, 0u, __ATOMIC_RELAXED);
-        epoch_ctr = 0;
-    }
-    unlock();
+    for (int i = 0; i < CLOTH_MAX_MANAGERS; i++) free_entry_buffers(&entries[i]);
+    memset(entries, 0, sizeof entries);
+    active_count = 0;
+    used = 0;
+    swept_ns = 0;
+    called_ns = 0;
 }
+#endif
 
 static int root_mtx_changed(uint64_t mgr, uint64_t root_mtx) {
     for (int i = 0; i < 16; i++) {

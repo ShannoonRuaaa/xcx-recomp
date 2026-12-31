@@ -623,34 +623,13 @@ static void test_detached_child_not_written(void) {
     assert((ld32(bone_ptr(5), BONE_FLAGS) & BONE_FLAG_DIRTY) == 0);
 }
 
-static void mock_sim_calls_reset(Cpu *c) {
-    mock_sim(c);
-    cloth_step_reset_all();
-}
-
-static void test_reset_all_during_busy_is_deferred(void) {
-    init_world(4);
-    // Prime 3 frames so the 4th frame invokes mock_sim_calls_reset while entry is busy.
-    for (int f = 0; f < 3; f++) assert(call_step(1.0f / 120.0f, 0x45ull) == 1);
-    Cpu c;
-    memset(&c, 0, sizeof(c));
-    c.x[0] = (uint64_t)(uintptr_t)world.mgr;
-    c.x[1] = (uint64_t)(uintptr_t)world.root_mtx;
-    c.v[0] = (__uint128_t)f2u(1.0f / 120.0f);
-    c.x[30] = 0x45ull;
-    assert(rt_cloth_step(&c, mock_dba0, mock_sim_calls_reset, mock_writeback) == 1);
-    assert(sim_calls == 1);
-    // Entry was freed and invalidated upon release, so a 30 fps frame bypasses natively.
-    assert(call_step(1.0f / 30.0f, 0x45ull) == 0);
-}
-
 static void test_stale_entries_swept_for_30fps_fast_path(void) {
     cloth_step_reset_all();
     init_world(4);
     // Activate world.mgr at 120 fps, then abandon it.
     assert(call_step(1.0f / 120.0f, 0x46ull) == 1);
 
-    // Run a different slow manager until epoch_ctr passes CLOTH_STALE_EPOCHS (1024); stale world.mgr is swept.
+    // Two seconds later another manager's 30 fps frames clear it away.
     MockWorld other;
     memset(&other, 0, sizeof(other));
     mat_identity(other.root_mtx);
@@ -664,7 +643,8 @@ static void test_stale_entries_swept_for_30fps_fast_path(void) {
     st64(other.skel, SKEL_BONES_BEGIN, (uint64_t)(uintptr_t)other.bones);
     st64(other.skel, SKEL_BONES_END, (uint64_t)(uintptr_t)(other.bones + 2 * BONE_STRIDE));
     st32(other.bones + BONE_STRIDE, BONE_FLAGS, BONE_FLAG_CLOTH);
-    for (int k = 0; k < 1030; k++) {
+    for (int k = 0; k < 60; k++) {
+        cloth_step_test_ns += 33333333ull;
         Cpu c;
         memset(&c, 0, sizeof(c));
         c.x[0] = (uint64_t)(uintptr_t)other.mgr;
@@ -710,6 +690,56 @@ static int call_overflow_step(int idx, float dt) {
     return rt_cloth_step(&c, overflow_dba0, overflow_sim, overflow_wb);
 }
 
+// After a pause the first model updated doesn't clear the others away.
+static void test_pause_keeps_every_entry(void) {
+    cloth_step_reset_all();
+    for (int i = 0; i < 3; i++) st16(overflow_worlds[i].mgr, MGR_AGE, 10);
+    memset(overflow_sim_counts, 0, sizeof overflow_sim_counts);
+    for (int f = 0; f < 3; f++)
+        for (int i = 0; i < 3; i++) assert(call_overflow_step(i, 1.0f / 120.0f) == 1);
+    cloth_step_test_ns += 60000000000ull;
+    for (int i = 0; i < 3; i++) {
+        assert(call_overflow_step(i, 1.0f / 120.0f) == 1);
+        assert(overflow_sim_counts[i] == 1);   // the fourth frame, as without the pause
+    }
+    cloth_step_reset_all();
+}
+
+static void overflow_nop(Cpu *c) { (void)c; }
+
+// Twelve models that appear in one frame make 1440 settling calls: another model's clock and poses go on.
+static void test_settling_models_leave_others_alone(void) {
+    cloth_step_reset_all();
+    init_world(4);
+    for (int f = 0; f < 3; f++) assert(call_step(1.0f / 120.0f, 0x47ull) == 1);
+    assert(sim_calls == 0);
+    static MockWorld others[12];
+    for (int m = 0; m < 12; m++) {
+        MockWorld *w = &others[m];
+        memset(w, 0, sizeof *w);
+        w->cloth_ptrs[0] = (uint64_t)(uintptr_t)w->cloth;
+        st32(w->cloth, CLOTH_ENABLED, 1);
+        st64(w->mgr, MGR_SKEL_WRAP, (uint64_t)(uintptr_t)w->skel);
+        st64(w->mgr, MGR_CLOTHES, (uint64_t)(uintptr_t)w->cloth_ptrs);
+        st32(w->mgr, MGR_CLOTH_COUNT, 1);
+        st64(w->skel, SKEL_BONES_BEGIN, (uint64_t)(uintptr_t)w->bones);
+        st64(w->skel, SKEL_BONES_END, (uint64_t)(uintptr_t)(w->bones + 2 * BONE_STRIDE));
+        st32(w->bones + BONE_STRIDE, BONE_FLAGS, BONE_FLAG_CLOTH);
+        for (int k = 0; k < 120; k++) {
+            st16(w->mgr, MGR_AGE, (uint16_t)k);
+            Cpu c;
+            memset(&c, 0, sizeof c);
+            c.x[0] = (uint64_t)(uintptr_t)w->mgr;
+            c.x[1] = (uint64_t)(uintptr_t)w->root_mtx;
+            c.v[0] = f2u(k < 104 ? 1.0f / 30.0f : 1.0f / 120.0f);
+            rt_cloth_step(&c, overflow_nop, overflow_nop, overflow_nop);
+        }
+    }
+    assert(call_step(1.0f / 120.0f, 0x47ull) == 1);
+    assert(sim_calls == 1);   // the fourth frame, as without them
+}
+
+
 static void test_cache_overflow_and_stale_reclaim(void) {
     cloth_step_reset_all();
     memset(overflow_sim_counts, 0, sizeof(overflow_sim_counts));
@@ -749,15 +779,10 @@ static void test_cache_overflow_and_stale_reclaim(void) {
     }
     assert(overflow_sim_counts[512] == 0);
 
-    // Stop updating old managers and advance epoch counter past 2 * 512 stale threshold so #513 reclaims a slot.
-    int reclaimed = 0;
-    for (int k = 0; k < 1030; k++) {
-        if (call_overflow_step(512, 1.0f / 120.0f) == 1) {
-            reclaimed = 1;
-            break;
-        }
-    }
-    assert(reclaimed == 1);
+    // However often #513 asks, the others keep their entries. Once they have been idle for a second, it gets one.
+    for (int k = 0; k < 2000; k++) assert(call_overflow_step(512, 1.0f / 120.0f) == 0);
+    cloth_step_test_ns += 2000000000ull;
+    assert(call_overflow_step(512, 1.0f / 120.0f) == 1);
     cloth_step_reset_all();
 }
 
@@ -841,9 +866,10 @@ int main(void) {
     test_xcx60_disabled_bypass();
     test_switched_off_cloth_follows_animation();
     test_detached_child_not_written();
-    test_reset_all_during_busy_is_deferred();
+    test_settling_models_leave_others_alone();
     test_stale_entries_swept_for_30fps_fast_path();
     test_cache_overflow_and_stale_reclaim();
+    test_pause_keeps_every_entry();
     test_pause_and_reset_and_reuse();
     test_lod_culled_bone_stays_bind();
     printf("cloth_step_test: all assertions passed\n");
