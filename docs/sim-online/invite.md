@@ -20,7 +20,9 @@ and `U` are not used. Reading takes either case, hyphens and spaces anywhere, `O
 first character is a letter, so an invite is never taken for a port. The other letters are free for kinds to come: a
 room at a relay has a room id in place of the addresses (issue #396, step 13).
 
-**The addresses.** Those of the setting `coop_address`, then this computer's own on its network. The joining game says
+**The addresses.** Those of the setting `coop_address`, then this computer's own on its network: the one the system would
+send from to reach the internet, so with a VPN that carries all traffic it is the VPN's. An invite holds three, and three
+in `coop_address` leave no room for the computer's own. All are IPv4. The joining game says
 `HELLO` at all of them and stays with the first that answers ([transport.md](transport.md)), so one invite serves a
 friend in the same house and one across the internet.
 
@@ -34,12 +36,14 @@ again ([addon.md](addon.md), "The room starts again"). So that the others can fi
 them its own addresses, the ones an invite of its room would hold, over the room's links. They are kept until the
 session ends and never logged.
 
-**The internet.** The creator's port has to be reachable: the router passes the UDP port `coop_port` on to the
-computer, and `coop_address` is the router's public address. On a private network (a VPN), `coop_address` is the
-computer's address there. Nothing here asks a router or another server for anything yet.
+**The internet.** The creator's port has to be reachable: the router passes the UDP port `coop_port` (24872 for a room
+open to other computers when the setting is unset) on to the computer, and `coop_address` is the router's public
+address. On a private network (a VPN), `coop_address` is the computer's address there. Nothing here asks a router or
+another server for anything. The F1 menu has rows for all of it ([playing co-op with friends](../coop-with-friends.md)).
 
-Whoever is next in line to make the room again needs the same, a reachable `coop_port` and a `coop_address` of their
-own, or an internet room does not start again: the others give up after 30 seconds and the squad ends.
+Whoever is next in line to make the room again needs the same, a reachable port and a `coop_address` of their
+own, or an internet room does not start again: the others give up after 30 seconds and the squad ends. It doesn't need
+`coop_network`: the room stays one between computers.
 
 ## Test
 

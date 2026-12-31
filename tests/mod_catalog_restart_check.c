@@ -28,18 +28,21 @@ int rt_restart_game(void) { return 0; }
 int32_t fs_save_commits(void) { return 0; }
 int fs_save_busy(void) { return 0; }
 int romfs_game_in_world(void) { return 0; }
+int mod_boot_wish(int wish) { (void)wish; return 0; }
 
 // ---- the fake seams
 static int restarts, restart_ok = 1, watches, watch_ok = 1;
 static int32_t commits;
 static int busy, world = 1;
-static int f_restart(void) { restarts++; return restart_ok; }
+static int wish, wish_ok = 1, wish_at_restart;   // the next start's wish as mod-start.txt would have it
+static int f_wish(int w) { if (wish_ok) wish = w; return wish_ok; }
+static int f_restart(void) { restarts++, wish_at_restart = wish; return restart_ok; }
 static int cancel_at_look;   // the player cancels between the look at the saves and the restart
 static int32_t f_commits(void) { if (cancel_at_look) cat_restart_cancel(); return commits; }
 static int f_busy(void) { return busy; }
 static int f_world(void) { return world; }
 static int f_watch(void) { watches++; return watch_ok; }
-static const CatRestartSeams fakes = {f_restart, f_commits, f_busy, f_world, f_watch};
+static const CatRestartSeams fakes = {f_restart, f_commits, f_busy, f_world, f_watch, f_wish};
 
 static int failures;
 #define CHECK(c, what) do { if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, what); failures++; } } while (0)
@@ -47,6 +50,7 @@ static int failures;
 static void reset(void) {
     plat_xchg32(&g_state, CAT_RESTART_IDLE);
     plat_xchg32(&g_watching, 0);
+    wish = wish_at_restart = 0, wish_ok = 1;
     restarts = watches = 0, restart_ok = watch_ok = 1, commits = 0, busy = 0, world = 1, cancel_at_look = 0;
 }
 
@@ -133,6 +137,30 @@ int main(void) {
     CHECK(cat_restart_after_save() == CAT_RESTART_FAILED && restarts == 0, "no thread: failed, no restart");
     cat_restart_cancel();
     CHECK(cat_restart_state() == CAT_RESTART_IDLE, "a failure clears on cancel");
+
+    // into a start without mods, or back into one with them: the wish is written as the restart begins, never before
+    reset();
+    CHECK(cat_restart_now_into(-1) == CAT_RESTART_STARTED && wish_at_restart == -1, "back into a start with mods");
+    reset();
+    CHECK(cat_restart_after_save_into(1) == CAT_RESTART_WAIT_SAVE && cat_restart_into() == 1 && wish == 0, "waits, nothing written");
+    commits = 1;
+    CHECK(cat_restart_watch_step() == 0 && restarts == 1 && wish_at_restart == 1, "after the save: without mods");
+    reset();
+    CHECK(cat_restart_after_save_into(1) == CAT_RESTART_WAIT_SAVE, "armed without mods");
+    cat_restart_cancel();   // "Don't restart"
+    CHECK(wish == 0, "canceled: the next start is the usual one");
+    CHECK(cat_restart_after_save() == CAT_RESTART_WAIT_SAVE && cat_restart_into() == 0, "a usual restart after it");
+    commits = 2;
+    CHECK(cat_restart_watch_step() == 0 && restarts == 1 && wish_at_restart == 0, "it has the mods");
+    reset();
+    CHECK(cat_restart_after_save() == CAT_RESTART_WAIT_SAVE && cat_restart_after_save_into(1) == CAT_RESTART_WAIT_SAVE && watches == 1 &&
+              cat_restart_into() == 1, "a wait goes into what was asked for last");
+    reset();
+    restart_ok = 0;
+    CHECK(cat_restart_now_into(1) == CAT_RESTART_FAILED && wish_at_restart == 1 && wish == 0, "a failed restart takes the wish back");
+    reset();
+    wish_ok = 0;
+    CHECK(cat_restart_now_into(1) == CAT_RESTART_FAILED && restarts == 0, "no wish written: no restart, which would have the mods");
 
     // the rule alone
     CHECK(!cat_restart_due(1, 1, 0, 1), "no new save");

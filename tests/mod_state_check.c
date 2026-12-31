@@ -34,12 +34,32 @@
 //   vget <owner> <name>      a runtime value: "vget <found> <value>"
 //   has <owner>              "has <n>": entries the held save keeps for the owner (mod_state_has)
 //   forget <owner>           "forget <n>": drops them (mod_state_forget)
+//   data <slot> <text>       the slot's data file in the working copy (sts/game/<slot>) as the game has written it
+//   slotneeds <slot | ->     "slotneeds <how many>" and a line "need <id> <version or -> <name>" for each
+//                            (mod_state_slot_needs; -: the save in play)
+//   running <id>             "running <id> <mod_state_mod_running>"
+//   needed <id>              "needed <id> <mod_state_needed>"
+//   luahost                  the Lua host starts (mod_ui_reset); before it, or a "lua" line, it hasn't
+//   lua <id> <status>        the Lua host, started with the first of these, publishes the mod with this status
+//                            (MOD_LOADED 1, ...)
+//   missing <slot number>    "missing <slot> <needed> <not running>" and the ids of those (saves_need_of)
+//   label <slot>             "label <slot> <text>" (saves_need_label)
+//   count <id>...            "count <saves>" that need one of them (saves_need_count)
+//   page <page>              the page of slots, 0-based
+//   newest <time>            "newest <slot number>" (saves_need_continue_slot)
+//   screenopens              a Save or Load screen opens
+//   titlepad <pad> <choice> <1 when Continue is usable>   one frame of the title's row: "titlepad <pad> <choice, or - without a confirm>"
+//   loadpad <row> <pad> [used] [Save screen]           one frame of the Load screen: "loadpad <pad>"
+//   asking                   "asking <slot number or ->" (saves_need_asking)
+//   reply <0|1>              saves_need_answer
+//   begun                    "begun <n>": how often the safe start heard that a save loads (mod_safestart_save_loads)
 //   feature <name>           "feature <found> <owner>" (mod_state_feature)
 //   cap <name> <0|1>         registers or switches a capability: "cap <name> <on>" (mod_capability_set)
 //   needs <folder>           "needs <unmet> <what it lacks, or ->" (mod_requires_unmet)
 //   ready                    "ready <mod_capabilities_ready()>"
 //   publish                  writes mods/capabilities.txt (mod_capabilities_publish): "publish"
 //   loads                    "loads <mod_state_loads()> <mod_state_current()>"
+//   saveloads                "saveloads <mod_state_save_loads()> <mod_state_switches()>"
 //   play                     "play <mod_state_current()> <mod_state_same_play()>"
 //   loadscreen <0|1>         the in-game menu's Load screen opens or ends (mod_state_load_screen)
 //   option <feature> <key>   "option <count> <numbers...>" (mod_state_option: -1 not given, 0 null)
@@ -50,6 +70,7 @@
 //                            take its sets ("heard hook ..."); hook2 the same with a second registration ("heard hook2")
 //   hookn <k>                registers k more hooks that answer and take nothing: "hookn <1 or 0 each>"
 //   gamehook <type> <id> <v|->  a game flag hook (mod_state_game_flag_hook) answering v ('-': listens only)
+//   fset <owner> <name> <v>  "fset <declared>" (mod_state_set_flag)
 //   site <n> <b0> <b1> <b2>  a FrontierNav site's 3 bytes in the game data (as the game's save holds them)
 //   sites                    "sites <n>:<b0>.<b1>.<b2> ..." of every mod site number (110-143) not at fe.0.0
 //   newgame                  the FrontierNav sites as a New Game has them (fe 00 00 each)
@@ -94,11 +115,22 @@ static void *moving_realloc(void *p, size_t n) {
 #define plat_now_ns test_now_ns
 static uint64_t fake_ns = 1000000000ull, step_ns = 16666667ull;
 uint64_t test_now_ns(void) { return fake_ns; }
+#define plat_sleep_ms test_sleep_ms   // a wait for a file: letgo's countdown
+void test_sleep_ms(uint32_t ms);
+#define plat_file_read test_file_read   // holdfile's can't be read
+#define plat_file_size test_file_size   // emptyfile's is empty
+#include "saves_need.h"
 #include "../runtime/mod_state.c"
 #include "../runtime/mod_ids.c"
 #include "../runtime/ui_text.h"
+#define lock needs_lock   // each has its own
+#include "../runtime/saves_need.c"
+#undef lock
 #undef realloc
 #undef plat_now_ns
+#undef plat_sleep_ms
+#undef plat_file_read
+#undef plat_file_size
 
 #ifdef _WIN32
 #include <windows.h>
@@ -113,6 +145,9 @@ void *mem_kernel_alloc(uint64_t size, uint64_t align) {   // the runtime's guest
     return calloc(1, size);
 }
 static int busy;
+static int t_page;
+int save_pages_current(void) { return t_page; }
+const char *ui_text(UiTextId id) { return id == UI_SAVE_NEEDS_MOD ? "Needs %s" : ""; }
 const char *menu_text(UiTextId id) { (void)id; return ""; }   // mod_data_pages.c, notes about stored settings: then in English
 static char committed[1100], working[1100];
 // runtime/map_overlay.c's answer for a spot past the game's own land: "land <0|1>" (1: the map has it)
@@ -120,6 +155,7 @@ static int map_land, map_asked, game_asked = 1;
 int map_overlay_asked(void) { return game_asked; }
 int map_overlay_can_load(float x, float z) { (void)x, (void)z, map_asked++; return map_land; }
 
+static int spy;   // spywrite: say whether a slot still counts as being written when its file is
 void rt_log(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -127,6 +163,28 @@ void rt_log(const char *fmt, ...) {
     vprintf(fmt, ap);
     printf("\n");
     va_end(ap);
+    if (spy && !strncmp(fmt, "mods: state of %s (save", 23)) {
+        va_start(ap, fmt);
+        const char *slot = va_arg(ap, const char *);
+        printf("spywrite %d\n", mod_state_slot_writing(slot));
+        if (spy > 1) mod_state_slot_written(slot);   // the game writes it again meanwhile
+        va_end(ap);
+    }
+}
+static char held_file[1300];   // holdfile: another program has this file open and shares it with nobody ("": none)
+static int letgo;              // ... and closes it in the wait with this number (0: never)
+static int held_empty;         // emptyfile: ... and has just made it empty, to write it
+uint8_t *plat_file_read(const char *path, uint64_t *size);
+int64_t plat_file_size(const char *path);
+static int is_held(const char *path) {
+    const size_t n = strlen(path), k = strlen(held_file);
+    return k && n >= k && !strcmp(path + n - k, held_file);
+}
+uint8_t *test_file_read(const char *path, uint64_t *size) { return is_held(path) ? NULL : plat_file_read(path, size); }
+int64_t test_file_size(const char *path) { return held_empty && is_held(path) ? 0 : plat_file_size(path); }
+void test_sleep_ms(uint32_t ms) {
+    (void)ms;
+    if (letgo && !--letgo) held_file[0] = 0;
 }
 void rt_fatal(const char *fmt, ...) {
     va_list ap;
@@ -137,6 +195,8 @@ void rt_fatal(const char *fmt, ...) {
     va_end(ap);
     exit(3);
 }
+static int saves_begun;
+void mod_safestart_save_loads(void) { saves_begun++; }   // mod_safestart.c: a save loads
 void rt_mods_shutdown(void) {}   // the platform layer's exit path
 const char *cfg_get(const char *name) { return getenv(name); }
 int fs_save_busy(void) { return busy; }
@@ -362,6 +422,12 @@ static int t_game_get(uint32_t type, uint32_t id, uint32_t *v) {
         }
     return 0;
 }
+static int t_wanted(const char *id, void *ctx) {
+    const char (*ids)[65] = ctx;
+    for (int i = 0; i < 8; i++)
+        if (!strcmp(ids[i], id) || !strcmp(ids[i], "*")) return 1;
+    return 0;
+}
 static void t_game_set(uint32_t type, uint32_t id, uint32_t v) { printf("heard game %u:%u %u\n", type, id, v); }
 
 // ---- a mod's store and what its parts share (runtime/mod_store.c)
@@ -449,6 +515,8 @@ int main(int argc, char **argv) {
             memcpy(gamedata + GD_SAVE_TIME, &(uint32_t){(uint32_t)u1}, 4);
         } else if (!strcmp(cmd, "menuload")) {   // the in-game menu's Load request ended with a save loaded
             mod_state_menu_load();
+        } else if (!strcmp(cmd, "begun")) {   // how often the safe start heard that a save loads
+            printf("begun %d\n", saves_begun);
         } else if (!strcmp(cmd, "title")) {
             at_title = 1;
         } else if (!strcmp(cmd, "fresh")) {   // the game just started: no title or world file read yet
@@ -582,6 +650,81 @@ int main(int argc, char **argv) {
             const uint32_t before = mod_state_forgets();
             printf("forget %d\n", mod_state_forget(a));
             printf("forgets %u\n", mod_state_forgets() - before);
+        } else if (!strcmp(cmd, "data") && sscanf(line, "%*s %23s %127s", a, b) == 2) {
+            char path[1300];
+            snprintf(path, sizeof path, "%s/sts/game", working);
+            plat_file_mkdir_p(path);
+            snprintf(path, sizeof path, "%s/sts/game/%s", working, a);
+            plat_file_write(path, b, strlen(b));
+        } else if (!strcmp(cmd, "slotneeds") && sscanf(line, "%*s %127s", a) == 1) {
+            ModNeed list[8];
+            int n = mod_state_slot_needs(strcmp(a, "-") ? a : NULL, list, 8);
+            printf("slotneeds %d\n", n);
+            for (int i = 0; i < n && i < 8; i++)
+                printf("need %s %s %s\n", list[i].id, list[i].version[0] ? list[i].version : "-", list[i].name);
+        } else if (!strcmp(cmd, "running") && sscanf(line, "%*s %127s", a) == 1) {
+            printf("running %s %d\n", a, mod_state_mod_running(a));
+        } else if (!strcmp(cmd, "needed") && sscanf(line, "%*s %127s", a) == 1) {
+            printf("needed %s %d\n", a, mod_state_needed(a));
+        } else if (!strcmp(cmd, "luahost")) {
+            mod_ui_reset("");
+        } else if (!strcmp(cmd, "missing") && sscanf(line, "%*s %lu", &u1) == 1) {
+            ModNeed list[8];
+            int all = saves_need_of((int)u1, 0, list, 8), n = saves_need_of((int)u1, 1, list, 8);
+            printf("missing %lu %d %d", u1, all, n);
+            for (int i = 0; i < n && i < 8; i++) printf(" %s", list[i].id);
+            printf("\n");
+        } else if (!strcmp(cmd, "count")) {   // saves that need one of the mods named ("*": any)
+            char ids[8][65] = {{0}};
+            sscanf(line, "%*s %64s %64s %64s", ids[0], ids[1], ids[2]);
+            printf("count %d\n", saves_need_count(t_wanted, ids));
+        } else if (!strcmp(cmd, "label") && sscanf(line, "%*s %127s", a) == 1) {
+            char text[160];
+            saves_need_label(a, text, sizeof text);
+            printf("label %s %s\n", a, text);
+        } else if (!strcmp(cmd, "page") && sscanf(line, "%*s %lu", &u1) == 1) {
+            t_page = (int)u1;
+        } else if (!strcmp(cmd, "newest") && sscanf(line, "%*s %lu", &u1) == 1) {
+            printf("newest %d\n", saves_need_continue_slot((uint32_t)u1));
+        } else if (!strcmp(cmd, "titlepad") && sscanf(line, "%*s %lu %lu %lu", &u1, &u2, &u3) == 3) {
+            static uint8_t menu[0x200];
+            menu[0x151] = (uint8_t)u3;
+            const uint32_t pad = rt_saves_ask_title_pad((uint32_t)u1);   // the game looks at the choice after a confirm only
+            if (pad & 4) printf("titlepad %u %u\n", pad, rt_saves_ask_title_choice((uint64_t)(uintptr_t)menu, (uint32_t)u2));
+            else printf("titlepad %u -\n", pad);
+        } else if (!strcmp(cmd, "loadpad")) {
+            static uint8_t scene[0x438 + 4 * 0xc5b0];
+            unsigned long row = 0, pad = 0, used = 1, saves = 0;
+            sscanf(line, "%*s %lu %lu %lu %lu", &row, &pad, &used, &saves);
+            scene[0] = (uint8_t)saves;
+            *(int32_t *)(scene + 0x168) = (int32_t)row;
+            scene[0x438 + row * 0xc5b0 + 9] = (uint8_t)used;
+            printf("loadpad %u\n", rt_saves_ask_load((uint64_t)(uintptr_t)scene, (uint32_t)pad));
+        } else if (!strcmp(cmd, "asking")) {
+            int slot;
+            if (saves_need_asking(&slot)) printf("asking %d\n", slot);
+            else printf("asking -\n");
+        } else if (!strcmp(cmd, "letgo") && sscanf(line, "%*s %lu", &u1) == 1) {
+            letgo = (int)u1;
+        } else if (!strcmp(cmd, "spywrite")) {
+            spy = strstr(line, "again") ? 2 : 1;
+        } else if (!strcmp(cmd, "slotwriting") && sscanf(line, "%*s %127s", a) == 1) {
+            printf("slotwriting %d\n", mod_state_slot_writing(a));
+        } else if (!strcmp(cmd, "holdfile") || !strcmp(cmd, "emptyfile")) {   // the end of its path; none: let go
+            held_empty = cmd[0] == 'e';
+            if (sscanf(line, "%*s %1299s", held_file) != 1) held_file[0] = 0;
+        } else if (!strcmp(cmd, "screenopens")) {
+            saves_need_screen_opens();
+        } else if (!strcmp(cmd, "titlemove") && sscanf(line, "%*s %lu", &u1) == 1) {
+            printf("titlemove %u\n", rt_saves_ask_title_move((uint32_t)u1));
+        } else if (!strcmp(cmd, "reply") && sscanf(line, "%*s %lu", &u1) == 1) {
+            saves_need_answer((int)u1);
+        } else if (!strcmp(cmd, "lua") && sscanf(line, "%*s %64s %lu", a, &u1) == 2) {
+            if (!mod_ui_host_started()) mod_ui_reset("");
+            static ModView v;
+            snprintf(v.id, sizeof v.id, "%s", a);
+            v.status = (int)u1;
+            mod_ui_publish(&v);
         } else if (!strcmp(cmd, "cap") && sscanf(line, "%*s %127s %lu", a, &u1) == 2) {
             mod_capability_set(a, (int)u1);
             printf("cap %s %d\n", a, mod_capability_on(a));
@@ -637,6 +780,8 @@ int main(int argc, char **argv) {
             int ok = mod_state_game_flag_hook((uint32_t)u1, (uint32_t)u2, t_game_get, t_game_set);
             if (ok) t_ngame++;
             printf("gamehook %d\n", ok);
+        } else if (!strcmp(cmd, "fset") && sscanf(line, "%*s %127s %127s %lu", a, b, &u1) == 3) {
+            printf("fset %d\n", mod_state_set_flag(a, b, (uint32_t)u1));
         } else if (!strcmp(cmd, "feature") && sscanf(line, "%*s %127s", a) == 1) {
             char o[64] = "-";
             int ok = mod_state_feature(a, o, sizeof o);
@@ -735,6 +880,8 @@ int main(int argc, char **argv) {
             box_print("block", BOX_BLOCK, 300);
         } else if (!strcmp(cmd, "loads")) {
             printf("loads %u %d\n", mod_state_loads(), mod_state_current());
+        } else if (!strcmp(cmd, "saveloads")) {
+            printf("saveloads %u %u\n", mod_state_save_loads(), mod_state_switches());
         } else if (!strcmp(cmd, "play")) {
             printf("play %d %d\n", mod_state_current(), mod_state_same_play());
         } else if (!strcmp(cmd, "loadscreen") && sscanf(line, "%*s %lu", &u1) == 1) {

@@ -53,11 +53,15 @@ void title_tab(ImDrawList *dl, ImVec2 a, ImVec2 b, float s, ImU32 col);
 float group_head(ImDrawList *dl, ImVec2 p, float w, const char *name, float scale);
 // A button cap with text t, its left edge at x, centred on cy; returns its width. round: a pad's face button (a disc);
 // else a key or a shoulder button (a rounded box).
+// With a pad in use the player's own icon of the button is drawn instead where there is one, two for a pair ("LB/RB").
 float cap(ImDrawList *dl, float x, float cy, const char *t, float scale, bool round);
 float cap_width(const char *t, float scale, bool round);
-// A stick moved up and down: a disc as cap's with the stick's letter t, an arrowhead over and under it.
-float stick_cap(ImDrawList *dl, float x, float cy, const char *t, float scale);
-float stick_cap_width(const char *t, float scale);
+// Who draws those icons (button_caps.h): the button named t into [a, b], or with dl NULL only whether it has one.
+typedef bool (*ButtonArt)(ImDrawList *dl, const char *t, ImVec2 a, ImVec2 b);
+void button_art(ButtonArt draw);
+// The right stick moved up and down: the player's icon as in cap, else a disc with R, an arrowhead over and under it.
+float right_stick_cap(ImDrawList *dl, float x, float cy, float scale);
+float right_stick_cap_width(float scale);
 
 // A small slanted button with label t in text size fs and an arrowhead after it, for a card or strip that is itself the
 // item (Try it, Credits); on: its card has the cursor or the mouse. The label and its arrowhead sit in the middle, with

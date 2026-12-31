@@ -3,7 +3,7 @@
 // same answers. Three differences, all on purpose: this never guesses (Setup, which may not know the game's files, reads an
 // archive by its folder names and asks), it refuses a file where another file needs a folder, and it does not refuse a
 // script mod (Setup does, refuse_script_mod): the script is left out, or placed below romfs/ as a file the game does not have, so
-// whoever unpacks the archive has to look for one among all its entries.
+// whoever unpacks the archive has to look for one among all its entries (mod_files.c, holds_script).
 #pragma once
 #include "mod_archive.h"
 

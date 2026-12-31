@@ -33,6 +33,11 @@ int cat_restart_state(void);
 
 // Restart now: rt_restart_game. Returns CAT_RESTART_STARTED or CAT_RESTART_FAILED.
 int cat_restart_now(void);
+// The same into what the next start is asked for (mod_boot.h MOD_WISH_*). The wish is written as the restart begins and
+// not before, so a wait that is canceled, or a game closed meanwhile, leaves the next start as it is.
+int cat_restart_now_into(int into);
+int cat_restart_after_save_into(int into);
+int cat_restart_into(void);   // what the last one asked for goes into; 0 the usual start
 // Restart after the next save: arms the wait (or restarts at once when no save is loaded: at the title). Returns the
 // state after the call.
 int cat_restart_after_save(void);
@@ -51,6 +56,7 @@ typedef struct {
     int (*save_busy)(void);          // fs_save_busy
     int (*in_world)(void);           // romfs_game_in_world (romfs_mods.c): not known yet counts as in the world
     int (*start_watch)(void);        // starts the thread that calls cat_restart_watch_step: 1 started
+    int (*wish)(int into);           // mod_boot_wish (mod_boot.c): 1 written
 } CatRestartSeams;
 void cat_restart_set_seams(const CatRestartSeams *s);   // NULL: the real ones
 // The watch thread's body for one look: restarts when due. 0 when the wait is over (started, failed or canceled).

@@ -354,6 +354,24 @@ class ModCatalogAvailTest(unittest.TestCase):
                              'order:reverse', 'order', 'switch:potato:0', 'rows', 'order', 'switch:potato:1', 'rows', 'order')
         self.assertEqual([l[-1] for l in out.splitlines() if l.startswith('order waits=')], list('01000'))
 
+    def test_the_load_order_is_read_and_set(self):
+        loads = lambda out: [l.split()[1:] for l in out.splitlines() if l.startswith('load')]
+        out = self.run_check('en', 'switch:pack.a:1', 'switch:pack.b:1', 'order:start', 'load', 'place:pack.b,by-hand,no-such,pack.a',
+                             'load', 'order', 'place:pack.a,pack.b', 'load', 'order')
+        first, turned, back = loads(out)
+        # the parts of a folded row have places of their own; what is off or not there is passed over, the others stay put
+        self.assertLess(first.index('pack.a'), first.index('pack.b'))
+        self.assertEqual(turned, [{'pack.a': 'pack.b', 'pack.b': 'pack.a'}.get(i, i) for i in first])
+        self.assertEqual(back, first)
+        self.assertEqual(out.count('placed 1\n'), 2)
+        self.assertEqual([l[-1] for l in out.splitlines() if l.startswith('order waits=')], list('10'))   # as it was: nothing waits
+
+    def test_a_mods_settings_page_is_given(self):
+        (self.mods / 'potato/mod.json').write_text(json.dumps({'settings': self.PAGE}), encoding='utf-8')
+        out = self.run_check('en', 'rows', 'settings:potato', 'settings:by-hand')
+        self.assertIn('settings potato 1 2\n', out)
+        self.assertIn('settings by-hand 0 0\n', out)
+
     def test_an_update_taken_back_waits_for_nothing(self):
         (self.mods / 'potato' / 'library.ini').write_text('version=0.9\n', encoding='utf-8', newline='\n')
         out = self.run_check('en', 'rows', 'update:potato:1', 'rows', 'update:potato:0.9', 'rows')
@@ -458,6 +476,22 @@ class ModCatalogAvailTest(unittest.TestCase):
         self.assertEqual({r[0]: rows[r[0]]['src'] for r in more},
                          {'ours': '4', 'listed': '4', 'copied': '0', 'to-get': '4', 'bare': '4'})
 
+    def test_a_mod_from_its_own_page_keeps_naming_it(self):
+        """The library only lists it: installed, it is still from that page. A mod the library has the files of is the library's."""
+        site = 'https://example.org/camera'
+        more = [['camera', 'romfs', '0', '0', '0', '', 'Camera', '', '1', '', '', '', site, '', '', site, 'L'],
+                ['lamp', 'romfs', '0', '0', '0', '', 'Lamp', '', '1', '', '', '', site, '', '', site, 'L'],
+                ['by-me', 'romfs', '0', '0', '0', '', 'By Me', '', '1', '', '', '', 'folder', '', '', site, 'L']]
+        with open(self.mods / 'lib.tsv', 'a', encoding='utf-8', newline='\n') as f:
+            for r in more:
+                f.write('\t'.join(r) + '\n')
+                (self.mods / r[0] / 'romfs').mkdir(parents=True)
+        for name in ('camera', 'by-me', 'other-pack', 'potato'):
+            (self.mods / f'{name}.listed').write_text('')
+        rows = self.rows(self.run_check('en', 'rows'))
+        self.assertEqual({k for k, r in rows.items() if 'O' in r['flags']}, {'camera', 'other-pack'})
+        self.assertEqual(rows['camera']['home'], site)
+
     def test_a_part_in_cheats_puts_its_entry_there(self):
         (self.mods / 'pack.b' / 'mod.json').write_text('{"card": {"category": ["gear", "cheats"]}}', encoding='utf-8')
         out = self.run_check('en', 'rows')
@@ -545,6 +579,12 @@ class ModCatalogAvailTest(unittest.TestCase):
         (self.mods / 'look-alike' / 'library.ini').write_text('coop = never\n', encoding='utf-8')
         rows = self.rows(self.run_check('en', 'rows'))
         self.assertEqual([rows[m]['coop'] for m in ('by-hand', 'look-alike', 'potato')], ['3', '3', '2'])
+
+    def test_coop_of_a_mod_from_a_file(self):
+        """Nobody said how it does in co-op, so neither does its row: 2, unknown, and never 0, fine for everyone."""
+        for source in ('zip', 'rar', '7z', 'archive'):
+            (self.mods / 'by-hand' / 'library.ini').write_text(f'name = By hand\nkind = romfs\nsource = {source}\n', encoding='utf-8')
+            self.assertEqual(self.rows(self.run_check('en', 'rows'))['by-hand']['coop'], '2', source)
 
 
 if __name__ == '__main__':

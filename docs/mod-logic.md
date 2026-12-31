@@ -49,7 +49,7 @@ Code: `runtime/mod_events.c` (events and the action queue), `runtime/mod_rules.c
 - `chest.dropped` and `own` came after the rest: a mod that uses either names the capability `chest-events` in
   `"requires"`, so an older build leaves the mod out and says why. A script can also ask `host.has('game.chest.dropped')`
   and `host.has('enemy.defeated.own')`.
-- `save.loaded` fires once the world is up with that save (a New Game counts as a load; switching mods in the Mods tab
+- `save.loaded` fires once the world is up with that save (a New Game counts as a load; turning mods on or off
   does not). Whatever a mod keeps for one save is reset here. A mod turned on while a save is up hears its first one at
   the next load.
 - `zone.entered` fires when the party is in another zone than the last one it saw, on foot or not; `zone.moved` only
@@ -72,8 +72,8 @@ Every action is checked and queued (today 32 at most; a full queue refuses), the
 frame, today at most 8 a frame and at most 8 items added a frame (a give of more goes on over the next frames, and what is queued
 after it waits), only while a save is up and settled: for about 2 seconds after a load or a fast travel they wait.
 Actions asked for before a save load are dropped. Every action is refused on a game build without the frame hook
-(anything but 2.0.0) and with `XCX_MOD_STATE=0`, since nothing would carry it out. A mod that was turned
-off in the Mods tab stops at once; one that waits for the next start to stop hears no event and is refused until then.
+(anything but 2.0.0) and with `XCX_MOD_STATE=0`, since nothing would carry it out. A mod that is turned
+off stops at once; one that waits for the next start to stop hears no event and is refused until then.
 
 | Action | Does |
 |---|---|
@@ -147,10 +147,10 @@ the rules load but no event fires.
 
 The rules are the mod's by its `mod.json` `"id"`, as the mod state counts it: their kept values and flags are that
 mod's, and a Lua package with that id reads them. A mod whose id the mod state refuses, or one a mod above it in the
-list already has, gets no rules (and a line under its row).
+list already has, gets no rules (and a line on its page).
 
 A mistake leaves all of that mod's rules out, and the log says where, for example
-`rule 1, if 1 "chain >> 0": ...` followed by what is wrong. The F1 Mods tab says so under the mod's row ("Its rules are
+`rule 1, if 1 "chain >> 0": ...` followed by what is wrong. The mod's page in the Mod Catalog says so ("Its rules are
 off: rule 1 in its mod.json has an error"), a status line (`docs/mod-status.md`) that stays until the mod is fixed or
 turned off; the line points to the log for the details. The rules are read again whenever the enabled mods change
 (each enabled mod's `mod.json` read whole, on the present thread, at that change only); a mod whose `"logic"` is
@@ -250,7 +250,7 @@ A mod answers in its rules, with one of its values (or a sum) as it is or throug
   build older than rules (0.2) ignores them without a word.
 - **A Lua mod** answers with `host.answer.set(question, number)` ([lua-mods.md](lua-mods.md)). It runs a moment after the
   event, so that enemy's chests may be rolled with its answer from before. Where the exact defeat matters, use rules.
-- **A mod that is off answers nothing.** Its number is out of the sum as soon as it is switched off in the Mods tab, its
+- **A mod that is off answers nothing.** Its number is out of the sum as soon as it is turned off, its
   rules break, or its script stops with an error. A Lua mod that isn't in the list of game-file mods
   (`romfs-enabled.txt`) is the exception: it runs, and answers, until the next start. With no mod answering, the game rolls exactly as it does without mods.
 - **After a load** the rules answer with the new save's values, as soon as those are in place, never with the last save's.
@@ -292,7 +292,7 @@ skills add is not in `ask.bonus`: the game adds it later, inside the roll.
 A script's answer stays one number given ahead (`host.answer.set`).
 
 `examples/mods/kill-chain-rules/mod.json` is the chain through a table above, with notices: Kill Chain in its simplest form, with no counter on
-the screen. Copy its folder into `mods/` and turn on `kill-chain-rules` in the Mods tab, with Kill Chain itself off: together
+the screen. Copy its folder into `mods/` and turn on `kill-chain-rules` in the Mod Catalog, with Kill Chain itself off: together
 their points add up. A mod of rules alone needs no `romfs` folder.
 `examples/mods/gold-chests/mod.json` counts the player's own defeats since the last gold chest and says so when the next one drops.
 
@@ -341,7 +341,7 @@ not promises: a handler may hear an event later (during a load, or with many mod
 
 ### How many Lua mods
 
-64 script mods run at once ([lua-mods.md](lua-mods.md)); the first 64 in `enabled.txt` start and the Mods tab and XCX
+64 script mods run at once ([lua-mods.md](lua-mods.md)); the first 64 in `enabled.txt` start and the Mod Catalog and XCX
 Setup refuse a 65th. Measured on the Steam Deck LCD (mod thread alone, the game not running; 3 runs each):
 
 | Mods hearing a defeat | Start-up, light mods | Start-up, 160 KiB mods | Lua memory | Per event, light handlers | Per event, every mod near its floor |
@@ -356,11 +356,11 @@ listener can't take its 1,000: a mod within that floor never misses an event, ho
 one event can cost grows with the listeners: at 64, 88,000 steps, about 0.35 ms on the Deck (64 heavy mods measured
 250 µs). Lua memory has a cap for all mods together (32 MiB) besides each mod's 1 MiB.
 
-Why 64 and not 128: 128 measured fine on the mod thread, but each Lua mod also has a row of about 15 KiB in the Mods
-tab's views (a megabyte at 64), the worst event doubles, and the other limits a Lua mod meets (mod.json pages, status lines, the data merges) are 64 too.
+Why 64 and not 128: 128 measured fine on the mod thread, but each Lua mod also has a row of about 15 KiB in the F1
+menu's views (a megabyte at 64), the worst event doubles, and the other limits a Lua mod meets (mod.json pages, status lines, the data merges) are 64 too.
 A mod.json that names a script is a game-file mod as well, and 256 game-file mods are on at once: past them its data
 half is left out, and its script then hears no game event (the log says why). Raising `MOD_LIMIT`
-(runtime/mod_settings.h) also needs XCX Setup's `LUA_ON_MAX` (installer/mods.py), the Mods tab's text and
+(runtime/mod_settings.h) also needs XCX Setup's `LUA_ON_MAX` (installer/mods.py), the catalog's text and
 `MOD_GAME_OWNERS` (runtime/mod_game.h) to follow.
 
 ## Test keys

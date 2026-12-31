@@ -1,6 +1,7 @@
 // runtime/mod_fetch.c's header reading (fetch_parse_headers), for tests/update_check_test.py: the status and rate
 // limit of the last answer in a dump of response headers as curl -D writes it on Linux (redirects included). With
-// <url> <path> <max> it downloads instead, and prints "saved" or why not.
+// <url> <path> <max> it downloads instead, and prints "saved" or why not; with a fourth argument, <ms>, somebody stops the download after that
+// time, and it also prints the milliseconds that took to end it and whether the server counts as out of reach.
 // Prints "FAIL file:line: expr" per failed check and "ok <n> checks" at the end; exit 1 on any failure.
 #include "../runtime/mod_fetch.c"
 
@@ -9,7 +10,24 @@ void rt_mods_shutdown(void) {}   // the platform layer reaches it; nothing to sh
 static int fails, checks;
 #define CHECK(c) do { checks++; if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
 
+static volatile int stop;
+static uint64_t stopped_at;
+static void stopper(void *ms) {
+    plat_sleep_ms((unsigned)atoi(ms));
+    stopped_at = plat_now_ms();
+    stop = 1;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 5) {
+        FetchJob job = {.stop = &stop};
+        PlatThread *t = plat_thread_new(stopper, argv[4], "stopper");
+        const char *err = mod_fetch_ex(argv[1], argv[2], strtoull(argv[3], NULL, 10), NULL, NULL, &job);
+        const uint64_t now = plat_now_ms();
+        plat_thread_join(t);
+        printf("%s|%lld|%d\n", err ? err : "saved", (long long)(now - stopped_at), job.unreachable);
+        return 0;
+    }
     if (argc == 4) {   // <url> <path> <max>: one download, through whatever curl is on the PATH
         const char *err = mod_fetch(argv[1], argv[2], strtoull(argv[3], NULL, 10), NULL, NULL);
         printf("%s\n", err ? err : "saved");

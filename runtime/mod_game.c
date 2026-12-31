@@ -92,7 +92,7 @@ int mod_game_there(const char *owner) {
     if (!romfs_mods_settled()) return 0;
     const uint32_t gen = romfs_mods_generation();   // the answers below may be of the mod before a switch or an update until all three have read it
     const int unmet = romfs_mods_unmet(owner, why, sizeof why);
-    if (unmet == ROMFS_MOD_BUILDING) return -1;
+    if (unmet == ROMFS_MOD_BUILDING || unmet == ROMFS_MOD_ROOM) return -1;
     return mod_state_read(gen) && mod_rules_read(gen) && (unmet || mod_state_owner_on(owner));
 }
 

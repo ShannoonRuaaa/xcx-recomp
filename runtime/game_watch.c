@@ -90,14 +90,15 @@ void game_watch_stats(uint32_t fast_travels, uint32_t wiped) {
 // The zone id alone doesn't tell: it also changes on foot, with no load (at New LA's edge, 1001 to 1501, and between
 // its districts). Every move the game makes itself ends in one of its two map jump functions, so a jump is noted with
 // the zone it started in. The party is away once its leader is missing or the zone reads 0 (a frame or two in game) or
-// the leader is suddenly GW_LEAP_M from where they were; the zone id follows the party by a frame, so the zones are
-// compared as soon as it differs, and GW_SETTLE_MS after the landing the jump is over: the same zone is no move. A jump
-// that never moves the party (GW_JUMP_MS) is dropped, so a border walked across later is not taken for its end, and so is
-// one from before a save load. A warp that leads straight into another, the party still away, is one move from the zone
-// the first started in, and a jump from the open sea (zone 0) starts from the last real zone. Nothing is read while no
-// jump is under way.
-enum { GW_JUMP_MS = 15000, GW_SETTLE_MS = 1000, GW_LEAP_M = 50 };
-static struct { int on, away, had; uint32_t from, loads; uint64_t ms, landed; float at[3]; } gw_jump;
+// the leader is suddenly GW_LEAP_M from where they were. The zone id follows the party by a number of frames, 30 behind
+// a door in New LA whether they take half a second (60 fps) or a whole one (30 fps), so the zones are compared as soon
+// as it differs, and only GW_SETTLE_FRAMES presents and GW_SETTLE_MS after the landing, whichever comes last, the jump
+// is over: the same zone is no move. A jump that never moves the party (GW_JUMP_MS) is dropped, so a border walked
+// across later is not taken for its end, and so is one from before a save load. A warp that leads straight into
+// another, the party still away, is one move from the zone the first started in, and a jump from the open sea (zone
+// 0) starts from the last real zone. Nothing is read while no jump is under way.
+enum { GW_JUMP_MS = 15000, GW_SETTLE_MS = 1000, GW_SETTLE_FRAMES = 60, GW_LEAP_M = 50 };
+static struct { int on, away, had; uint32_t from, loads, frames; uint64_t ms, landed; float at[3]; } gw_jump;
 static int gw_jump_asked;   // a map jump was asked for (the game thread's hook), from zone gw_jump_from
 static uint32_t gw_jump_from;
 static uint32_t gw_city_last;   // the last real zone the party was in (game_watch_zone)
@@ -131,12 +132,12 @@ void game_watch_landed(uint32_t zone, const float *at, uint64_t now_ms) {
         if (now_ms - gw_jump.ms > GW_JUMP_MS) gw_jump.on = 0;
         return;
     }
-    if (!gw_jump.landed) gw_jump.landed = now_ms;
+    if (!gw_jump.landed) gw_jump.landed = now_ms, gw_jump.frames = 0;
     if (zone != gw_jump.from) {
         gw_jump.on = 0;
         const uint32_t moved[2] = {zone, gw_jump.from};
         mod_event_fire(MOD_EV_ZONE_MOVED, moved, 2);
-    } else if (now_ms - gw_jump.landed >= GW_SETTLE_MS) {
+    } else if (++gw_jump.frames >= GW_SETTLE_FRAMES && now_ms - gw_jump.landed >= GW_SETTLE_MS) {
         gw_jump.on = 0;
     }
 }

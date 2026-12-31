@@ -142,7 +142,7 @@ CatalogUpdates catalog_updates_draw(const int *rows, int n, int *focus, float he
 
 void catalog_updates_all(char *note, size_t cap) {
     refresh();
-    const int taken = cat_get_many_add(&g_all);
+    const int taken = cat_get_many_add(&g_all, NULL);
     rt_log("catalog: Update all: %d to the queue, %d left out", taken, g_left_n);
     note[0] = 0;
     size_t k = 0;

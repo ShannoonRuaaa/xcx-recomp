@@ -423,6 +423,13 @@ int input_pad_layout_pick(const char *setting, int east_labelled_a) {
     return east_labelled_a ? PAD_LAYOUT_NINTENDO : PAD_LAYOUT_XBOX;
 }
 
+// Ported from TotK Recomp's runtime/input_map.c @ a08476d1.
+int input_pad_background_pick(const char *setting, int under_steam) {
+    if (setting && !strcmp(setting, "1")) return 1;
+    if (setting && !strcmp(setting, "0")) return 0;
+    return !under_steam;
+}
+
 uint64_t input_map_pad_buttons(const uint8_t down[PAD_COUNT], int layout) {
     const PadBinding *t = input_map.pads[layout];
     uint64_t b = 0;

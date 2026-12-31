@@ -844,6 +844,8 @@ int64_t plat_file_size(const char *path) {
     return stat(path, &st) ? -1 : (int64_t)st.st_size;
 }
 
+int64_t plat_file_time_unix(int64_t mtime_ns) { return mtime_ns / 1000000000; }
+
 int plat_file_stat(const char *path, int64_t *size, int64_t *mtime_ns) {
     struct stat st;
     if (stat(path, &st)) return 0;
@@ -1490,6 +1492,30 @@ int plat_file_lock(PlatFile *f, uint32_t timeout_ms) {
 
 void plat_file_unlock(PlatFile *f) { flock(fd_of(f), LOCK_UN); }
 
+// xdg-user-dirs' file: XDG_DOWNLOAD_DIR="$HOME/Downloads", or an absolute path; without it the usual name.
+int plat_downloads_dir(char *out, size_t cap) {
+    const char *home = getenv("HOME"), *config = getenv("XDG_CONFIG_HOME");
+    if (cap) out[0] = 0;
+    if (!home || home[0] != '/') return 0;
+    char path[4096], line[4096];
+    if (config && config[0] == '/') snprintf(path, sizeof path, "%s/user-dirs.dirs", config);
+    else snprintf(path, sizeof path, "%s/.config/user-dirs.dirs", home);
+    int n = snprintf(out, cap, "%s/Downloads", home);
+    FILE *f = fopen(path, "re");
+    while (f && fgets(line, sizeof line, f)) {
+        static const char key[] = "XDG_DOWNLOAD_DIR=\"";
+        char *value = line + strspn(line, " \t"), *end;
+        if (strncmp(value, key, sizeof key - 1) || !(end = strrchr(value += sizeof key - 1, '"'))) continue;
+        *end = 0;
+        if (!strncmp(value, "$HOME/", 6) && value[6]) n = snprintf(out, cap, "%s/%s", home, value + 6);
+        else if (value[0] == '/') n = snprintf(out, cap, "%s", value);
+    }
+    if (f) fclose(f);
+    if (n > 0 && (size_t)n < cap) return 1;
+    if (cap) out[0] = 0;
+    return 0;
+}
+
 int plat_temp_dir(char *out, size_t cap) {
     const char *t = getenv("TMPDIR");
     if (!t || !*t) t = "/tmp";
@@ -1844,6 +1870,8 @@ int plat_open_folder(const char *path) {
     if (stat(path, &st) || !S_ISDIR(st.st_mode)) return 0;
     return xdg_open(path);
 }
+
+int plat_left_shift_down(void) { return 0; }   // only a window's own events tell, and there is no window yet
 
 // A link the menu offers (the update window's Release page): https only, to the desktop's browser through xdg-open.
 int plat_open_url(const char *url) { return strncmp(url, "https://", 8) ? 0 : xdg_open(url); }

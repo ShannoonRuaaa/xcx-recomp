@@ -16,7 +16,7 @@ void cat_card_defaults(CatRow *r, const char *id);
 // Reads a mod.json into r: the "card" block (its "text" in lang, English per string where lang has none; a
 // name there goes over r->name, the one before it into r->name_en), "scope", "coop", "applies", "depends", "conflicts" and
 // "name", and "version" where r has none of its own yet (r->version ""). Bad values are dropped with one warn line each,
-// never the row. 1 read; 0 not JSON (or not an object), r unchanged. warn may be NULL. One caller at a time.
+// never the row. 1 read; 0 not JSON (or not an object) or no memory, r unchanged. warn may be NULL. Several threads may read at once.
 int cat_card_json(CatRow *r, const char *json, size_t n, const char *lang, CatWarn warn, void *ctx);
 // A Lua mod's mod.ini: "name", "version" and "coop" where r has none of its own yet, "requires=a,b" as depends on any
 // version. What is dropped gets a line, as above.

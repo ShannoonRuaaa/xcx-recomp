@@ -12,7 +12,7 @@ holds paths as the log does; the bug report masks the user's own folders in it, 
 
 | Kind | Written when | What it holds |
 |---|---|---|
-| `crash` | an access violation, stack overflow, illegal instruction, device loss, an exception in another module, `abort` or a fatal runtime error | the exception, the guest thread's registers and place, the host stack, the log tail; the process then ends |
+| `crash` | an access violation, stack overflow, illegal instruction, device loss, an exception in another module, `abort` or a fatal runtime error | the exception, the mod whose code it was in when that is a [WebAssembly mod](wasm-mods.md)'s, the guest thread's registers and place, the host stack, the log tail; the process then ends |
 | `freeze` | no frame was presented for `freeze_report` seconds (default 15) while the window was visible and in focus | every guest thread (its wait object, pc, lr, entry), every host thread the runtime started with its stack, the log tail; the game keeps running |
 | `ended without a report` | at start-up, when the run before this one ended without a report and without a normal exit, and Windows recorded that end or the run had frozen | what Windows recorded about that process, and the last lines of that run's log (`xcx.1.log`) |
 
@@ -35,7 +35,7 @@ presents nothing of its own then, and the entry keeps the window's focus. Once t
 - the log's last 80 lines from before the report.
 
 The game is never ended. When frames come back, the report gets the line `Recovered after N s`. At most one freeze
-report is written per run.
+report is written per run; a later freeze adds the line `Frozen again later`, and counts when the run ends in it.
 
 Setting: `freeze_report` in `[diagnostics]` of `xcx.ini`, or F1 > Advanced > Diagnostics > Freeze report: seconds
 without a frame, 0 to 120, default 15, 0 turns it off. It applies at the next start.
@@ -60,11 +60,11 @@ SIGTERM (Steam's Exit game) or SIGINT once the window is up. If the file is stil
 - it froze and was ended from Task Manager, or Windows closed it as not responding (the run's freeze report, if it
   wrote one, is then `crash.1.txt`, and the start-up report says whether it had recovered from that freeze).
 
-A report is written only with a sign of a crash: a record in the event log (below), or a freeze report from that run.
-Without one, another program ended the game on purpose (a launcher's Stop or Close, Task Manager), so the start writes
-no `crash.txt`, only a log line (`crash: the run before this one (process N) ended without a report or a normal exit,
+A report is written only with a sign of a crash: a record in the event log (below), or a freeze that run had not
+recovered from. Without one, also after a freeze it had recovered from, another program ended the game on purpose (a
+launcher's Stop or Close, Task Manager), so the start writes no `crash.txt`, only a log line (`crash: the run before this one (process N) ended without a report or a normal exit,
 and ...: taken as ended by another program`). A launcher that asks the game to close first (closing its window, or
-SIGTERM on Linux) leaves no file at all.
+SIGTERM on Linux) leaves no file at all, unless the game was frozen (below).
 
 The start-up report lists what the Windows Application event log holds about that process, between its start and
 this start: Application Error (event 1000: the exception code, faulting module and offset) and Application Hang (event
@@ -76,6 +76,16 @@ process; a run that wrote its log elsewhere (a tool's run) gets a line saying th
 When the process named in the file is still running and started when the file says (a second copy started in the same
 folder), the check leaves the file alone and writes nothing. A process id that another program has taken since is
 not mistaken for it.
+
+**A start that hung.** Before its first frame a run has no freeze watch. In a normal start with mods, a second thread looks
+instead (`runtime/boot.c`, `start_watch`): when no frame has come and the start has been in the same part for 15 s (the mods)
+or 60 s (any other part; waiting for the shaders isn't counted), it adds `start stopped` to `logs\running`, and takes that
+back when a frame comes after all. No report is written. A run that ended with that note, or in a freeze it had not
+recovered from, or that Windows closed as not responding, counts as hung and not as crashed: the next start asks whether to
+run without mods ([when something goes wrong with a mod](mod-catalog/problems.md#if-the-game-stops-responding-as-it-starts)).
+The mods' safe start leaves its `ended without a report` report out of its count of crashes. A run that is closed normally at
+such a moment (the window's X, Steam's Stop on Linux) moves the file to `logs\running-frozen` instead of deleting it: the
+next start asks as well, takes the file away, and writes no report.
 
 Cost: one small file write at start and one delete at exit. After a run that ended without a report, the next start
 also queries the event log once (well under a second as a rule). There is no setting.
@@ -92,5 +102,5 @@ On Linux an abort or a fault raises a signal the crash handler catches, so few c
 `write` (default), `null`, `foreign`, `abort`, `fatal`, `freeze` (no present for 25 s, counted out of focus too: the
 freeze report and its `Recovered` line) and `failfast` (ends the process the way Windows ends a corrupted one, so no
 report now and the `ended without a report` one at the next start; SIGKILL on Linux, where the next start only logs
-it) and `kill` (ends the process the way another program would, `TerminateProcess`: no report now or at the next
-start, only its log line).
+it), `hang` (no present ever again, counted out of focus too: a freeze that lasts until something ends the game) and `kill`
+(ends the process the way another program would, `TerminateProcess`: no report now or at the next start, only its log line).

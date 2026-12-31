@@ -53,6 +53,18 @@ void avatar_beard_fit_dressed(uint64_t ctl, uint32_t face, const uint32_t style[
     plat_mutex_unlock(&fit_lock);
 }
 
+void avatar_beard_fit_undressed(uint64_t ctl) {
+    plat_mutex_lock(&fit_lock);
+    for (int i = 0; i < n_models; i++) {
+        if (models[i].ctl != ctl) continue;
+        memmove(models + i, models + i + 1, sizeof models[0] * (size_t)(n_models - i - 1));
+        n_models--;
+        __atomic_fetch_add(&dressed, 1, __ATOMIC_RELEASE);
+        break;
+    }
+    plat_mutex_unlock(&fit_lock);
+}
+
 // The values as a change of the model's space: scaled and tilted (about the left-right axis) about the style's own point,
 // which lies at its front, then shifted; another size also brings it forward a little (SIZE_FORWARD).
 static void piece_matrix(Piece *p, const CreatorFit *v, const AvatarBeardBones *b) {

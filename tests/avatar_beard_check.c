@@ -21,6 +21,8 @@
 //              the cell of each id
 //     values   the player's own values (runtime/avatar_beard_fit.c): which bones of which head's skin move, and how; the
 //              manifest's fit lines, and a mod without them
+//     switch-* the feature off, the creator's avatar changed or not, and the feature on again: what is worn and the whole
+//              picks file
 //     ioerr    a picks file with a read error partway is left as it is (only with tests/avatar_beard_ioerr.h, which
 //              avatar_beard_check.py builds runtime/avatar_beard.c with for this mode)
 #include <math.h>
@@ -41,6 +43,7 @@
 #include "avatar_beard_icons.h"
 #include "avatar_hair.h"
 #include "collect_sheets.h"
+#include "coop_facial.h"
 #include "creator_fit.h"
 #include "creator_ui.h"
 #include "flag_store.h"
@@ -170,6 +173,15 @@ int player_model_is_players(uint64_t c) {
         if (answers[i].ctl && (uint64_t)(uintptr_t)answers[i].ctl == c) return answers[i].answer;
     return PLAYER_MODEL_UNKNOWN;
 }
+// coop_facial.c's answers: one controller is a co-op partner's
+static struct { const void *ctl; uint32_t style[2]; int loops, questions; } partner;
+void coop_facial_loop(uint64_t c) { partner.loops += c == (uint64_t)(uintptr_t)partner.ctl; }
+int coop_facial_worn(uint64_t c, int can, uint32_t style[2]) {
+    partner.questions++;
+    if (!can || !partner.ctl || c != (uint64_t)(uintptr_t)partner.ctl) return 0;
+    style[0] = partner.style[0], style[1] = partner.style[1];
+    return 1;
+}
 // runtime/avatar_hair.c learns the player's models from the facial-hair loop (tests/avatar_hair_check.c covers it)
 static uint64_t hair_field_ctl;
 void avatar_hair_field_ctl(uint64_t ctl) { hair_field_ctl = ctl; }
@@ -199,7 +211,15 @@ PlayerModelCounts player_model_counts(void) {
     return c;
 }
 
-// runtime/memory.c: the test hooks' plan line reads a controller only while its page is mapped; here every one is
+// runtime/memory.c: here every address is mapped
+int mem_alias_or32_if(uint64_t a, uint32_t bits, uint64_t guard, uint32_t mask, uint32_t value) {
+    uint32_t v;
+    memcpy(&v, (const void *)(uintptr_t)guard, 4);
+    if ((v & mask) != value) return 0;
+    memcpy(&v, (const void *)(uintptr_t)a, 4), v |= bits, memcpy((void *)(uintptr_t)a, &v, 4);
+    return 1;
+}
+// The test hooks' plan line reads a controller only while its page is mapped.
 int mem_alias_read(uint64_t a, void *out, size_t n) {
     memcpy(out, (const void *)(uintptr_t)a, n);
     return 1;
@@ -1003,6 +1023,25 @@ static void check_field(void) {
     set_comp(players, C_UA, 1.0f);
     CHECK(questions == 4 && comp(C_U2) == 1.0f, "a new loop: %d questions", questions);
 
+    // a co-op partner's model draws what the partner told, the game's own off; the player's and the others do not
+    partner.ctl = copy, partner.style[0] = 1, partner.style[1] = 2, partner.loops = 0;
+    CHECK(set_comp(copy, C_UA, 1.0f) == 0.0f && comp(C_DA) == 0.0f && comp(C_U1) == 1.0f && comp(C_D2) == 1.0f &&
+          comp(C_U2) == 0.0f && comp(C_D8) == 0.0f && partner.loops == 1, "a partner: higeU1 %g, higeD2 %g, higeU2 %g, %d loops",
+          comp(C_U1), comp(C_D2), comp(C_U2), partner.loops);
+    set_comp(players, C_UA, 1.0f);
+    CHECK(comp(C_U2) == 1.0f && comp(C_D8) == 1.0f && comp(C_U1) == 0.0f, "the player's model beside a partner's");
+    CHECK(set_comp(party, C_UA, 0.75f) == 0.75f && comp(C_UA) == UNSET, "a party member beside a partner's");
+    numbered_off("a party member beside a partner");
+    // a head loaded without the mod has none of its components: the game's own stay as they are
+    for (int i = 0; i < C_N; i++) if (i != C_UA && i != C_DA) put64(comps + i * COMP_STRIDE, addr("eye_L"));
+    CHECK(set_comp(copy, C_UA, 1.0f) == 1.0f && comp(C_UA) == UNSET && comp(C_DA) == UNSET, "a partner's head without the mod's styles");
+    head_init();
+    // its loop runs again when it is asked for: a male avatar's only
+    CHECK(avatar_beard_redraw(addr(copy)) && get32(copy + 0x2c0) == 4u, "the partner's model was not marked");
+    CHECK(!avatar_beard_redraw(addr(elma)) && !get32(elma + 0x2c0) && !avatar_beard_redraw(0), "another model was marked");
+    partner.ctl = NULL;
+    questions = 4;
+
     // a record whose line wears nothing: no question
     gd_fill(70);
     ticks += 30;
@@ -1035,6 +1074,10 @@ static void check_field(void) {
     no_mod();
     set_comp(players, C_UA, 1.0f);
     CHECK(questions == 5 && comp(C_UA) == UNSET, "no mod: %d questions", questions);
+    partner.ctl = copy, partner.questions = 0;
+    CHECK(set_comp(copy, C_UA, 1.0f) == 1.0f && comp(C_UA) == UNSET, "a partner's model without the mod");
+    CHECK(partner.questions == 1, "the co-op game is not told that the partner's model draws none: %d", partner.questions);
+    partner.ctl = NULL;
 }
 
 // A new game: the picks are made on a record without a name, and the field finds them on the record the game keeps, which
@@ -1113,7 +1156,7 @@ static void check_newgame(void) {
     CHECK(comp(C_U1) == 1.0f, "the edit: higeU1 %g", comp(C_U1));
 }
 
-// Rows that write the creator's record without its record loader (the pupils, a colour): the look after such an edit has
+// Rows that write the creator's record without its record loader (the pupils, a color): the look after such an edit has
 // a line with the picks, whatever is picked first, and the line of the look before it stays once it is in the file.
 static void check_edits(void) {
     static uint64_t keys[600];
@@ -1343,6 +1386,21 @@ static void check_plan(void) {
     CHECK(set_comp(party, C_UA, 0.75f) == 0.75f, "a party member took the styles");
     numbered_off("a party member");
 
+    // what a co-op game tells the others: the player's own styles, none of a woman's
+    uint32_t told[2];
+    uint64_t styles;
+    set_face_row(61);
+    CHECK(avatar_beard_picked(told, &styles) && told[0] == 2 && told[1] == 8 && styles == 0xcdf26da00f3223d9ull,
+          "told: Mustache %u, Beard %u", told[0], told[1]);
+    set_face_row(65);
+    CHECK(avatar_beard_picked(told, &styles) && !told[0] && !told[1], "a woman's: Mustache %u, Beard %u", told[0], told[1]);
+    set_face_row(61);
+    manifest("xcx-facial-hair-styles 1\nupper 1\nlower 8\nstyles cdf26da00f3223d9\n");
+    CHECK(avatar_beard_picked(told, &styles) && !told[0] && told[1] == 8, "past the count: Mustache %u", told[0]);
+    manifest("xcx-facial-hair-styles 1\nupper 4\nlower 8\n");
+    CHECK(!avatar_beard_picked(told, &styles) && !told[0] && !told[1], "told the styles of a list without a hash");
+    manifest("xcx-facial-hair-styles 1\nupper 4\nlower 8\nstyles cdf26da00f3223d9\n");
+
     // none: the player's model wears no facial hair at all, its own included
     plan(facialhair_line, "0 0");
     set_comp(players, C_UA, 1.0f);
@@ -1363,6 +1421,7 @@ static void check_plan(void) {
     no_mod();
     plan(facialhair_line, "1 1");
     CHECK(strstr(logbuf, "NOT set"), "no mod: %s", logbuf);
+    CHECK(!avatar_beard_picked(told, &styles) && !told[0] && !told[1] && !styles, "told without the mod");
     set_comp(players, C_UA, 1.0f);
     CHECK(comp(C_UA) == UNSET, "no mod: the game's own were set");
     check_plan_hair();
@@ -1713,9 +1772,261 @@ static void check_pictures(void) {
           !avatar_beard_icons_match(5, 8, 0x6f9959d2fc1c5c69ull), "the style lists' hashes");
 }
 
+// ---- the feature off, the creator's avatar changed, and on again
+
+#define SW_STYLES 0xcdf26da00f3223d9ull
+typedef struct { uint64_t key; unsigned up, low; uint64_t styles; } Want;
+
+static void file_is(const char *what, const Want *w, int n) {
+    char want[800];
+    int len = snprintf(want, sizeof want, "xcx-facial-hair-sidecar 2\n");
+    for (int i = 0; i < n; i++)
+        len += snprintf(want + len, sizeof want - (size_t)len, "%016llx %u %u %016llx\n", (unsigned long long)w[i].key,
+                        w[i].up, w[i].low, (unsigned long long)w[i].styles);
+    const char *now = read_text(side_file);
+    CHECK(now && !strcmp(now, want), "%s: the picks file is\n%snot\n%s", what, now ? now : "(none)\n", want);
+}
+static void worn_is(const char *what, unsigned up, unsigned low) {
+    CHECK(mustache_word() == up && beard_word() == low, "%s: words %u, %u, not %u, %u", what, mustache_word(), beard_word(), up, low);
+}
+static void switch_off(void) { named = 0; tick(); }
+static void switch_on(void) { named = 1; tick(); }
+// The record of the look seed, both on/off bits on.
+static void look(uint8_t *record, uint8_t seed) {
+    uint8_t keep[RECORD_BYTES];
+    memcpy(keep, ui + UI_RECORD, sizeof keep);
+    rec_fill(seed);
+    rec_flags(1, 1);
+    memcpy(record, ui + UI_RECORD, RECORD_BYTES);
+    memcpy(ui + UI_RECORD, keep, sizeof keep);
+}
+// The window loads the record, with no time passing: nothing is flushed on the way.
+static void quick_load(uint32_t face, const uint8_t *record) {
+    set_tab(10);
+    tick();
+    set_face(face);
+    memcpy(ui + UI_RECORD, record, RECORD_BYTES);
+    loaded();
+    set_tab(3);
+    tick();
+}
+
+// Avatar A (face 3's preset, Mustache 4 and Beard 7) is in the creator; the file also has C's line, and B's before it
+// when b_styles is given. The scenario changes the avatar, or not, between off and on.
+static void check_switch(const char *which) {
+    uint8_t a[RECORD_BYTES], b[RECORD_BYTES], female[RECORD_BYTES];
+    look(a, 1);
+    look(b, 60);
+    look(female, 120);
+    uint64_t ka = look_key(a), kb = look_key(b), kc = 0xc;
+    uint64_t b_styles = !strcmp(which, "new") || !strcmp(which, "base") || !strcmp(which, "unwritten")
+                                || !strcmp(which, "loader") || !strcmp(which, "pick") ? 0
+                        : !strcmp(which, "stale") ? 0x1111111111111111ull : SW_STYLES;
+    char text[400];
+    int len = snprintf(text, sizeof text, "xcx-facial-hair-sidecar 2\n");
+    if (b_styles) len += snprintf(text + len, sizeof text - (size_t)len, "%016llx 2 5 %016llx\n", (unsigned long long)kb, (unsigned long long)b_styles);
+    snprintf(text + len, sizeof text - (size_t)len, "%016llx 1 1 %016llx\n", (unsigned long long)kc, SW_STYLES);
+    write_text(side_file, text);
+    creator_up();
+    head_init();
+    manifest("xcx-facial-hair-styles 1\nupper 4\nlower 8\nstyles cdf26da00f3223d9\n");
+    from_base_selection(3, 1);
+    set_tab(5);
+    rec_flags(1, 1);
+    CHECK(rec_key() == ka, "avatar A is not the look expected");
+    loaded();
+    pick(1, 4);
+    pick(0, 7);
+    if (!strcmp(which, "unwritten")) tick();
+    else settle();
+    worn_is("avatar A", 4, 7);
+
+    Want cb[] = {{kc, 1, 1, SW_STYLES}, {ka, 4, 7, SW_STYLES}};
+    Want bca[] = {{kb, 2, 5, b_styles}, {kc, 1, 1, SW_STYLES}, {ka, 4, 7, SW_STYLES}};
+    Want cab[] = {{kc, 1, 1, SW_STYLES}, {ka, 4, 7, SW_STYLES}, {kb, 2, 5, b_styles}};
+
+    if (!strcmp(which, "other") || !strcmp(which, "edit")) {
+        switch_off();
+        window_load(3, b);
+        switch_on();
+        worn_is("B with a line", 2, 5);
+        set_comp(ctl, C_U2, 0.0f);
+        CHECK(comp(C_U2) == 1.0f && comp(C_U4) == 0.0f, "B with a line: higeU2 %g, higeU4 %g", comp(C_U2), comp(C_U4));
+        settle();
+        file_is("B with a line", cab, 3);
+        if (!strcmp(which, "edit")) {   // the next edit is B's
+            ui[UI_RECORD + RECORD_SLIDER]++;
+            loaded();
+            settle();
+            Want more[] = {cab[0], cab[1], cab[2], {rec_key(), 2, 5, SW_STYLES}};
+            worn_is("B edited", 2, 5);
+            file_is("B edited", more, 4);
+        }
+    } else if (!strcmp(which, "new")) {
+        switch_off();
+        window_load(3, b);
+        switch_on();
+        worn_is("B without a line", 1, 3);   // face 3's own styles: both bits are on
+        settle();
+        file_is("B without a line", cb, 2);
+        ui[UI_RECORD + RECORD_SLIDER]++;
+        tick();
+        settle();
+        file_is("B without a line, edited", cb, 2);   // the face's own styles are no picks
+        worn_is("B without a line, edited", 1, 3);
+        pick(1, 2);
+        settle();
+        Want more[] = {cb[0], cb[1], {rec_key(), 2, 3, SW_STYLES}};
+        file_is("B without a line, edited, then a pick", more, 3);
+    } else if (!strcmp(which, "base")) {
+        switch_off();
+        from_base_selection(3, 60);
+        set_tab(5);
+        rec_flags(1, 1);
+        switch_on();
+        worn_is("a new preset", 1, 3);
+        settle();
+        file_is("a new preset", cb, 2);
+        rec_fill(90);   // another hairstyle is the same avatar: it keeps the preset's picks
+        rec_flags(1, 1);
+        loaded();
+        worn_is("the preset's other hairstyle", 1, 3);
+        settle();
+        file_is("the preset's other hairstyle", cb, 2);
+    } else if (!strcmp(which, "same")) {
+        int before = writes;
+        switch_off();
+        settle();
+        switch_on();
+        worn_is("A unchanged", 4, 7);
+        settle();
+        file_is("A unchanged", bca, 3);
+        CHECK(writes == before, "A unchanged: the file was written");
+    } else if (!strcmp(which, "grid") || !strcmp(which, "gridother")) {   // on again with the cursor on a Mustache item
+        int other = which[4] != 0;
+        uint8_t real[RECORD_BYTES];
+        switch_off();
+        if (other) window_load(3, b);
+        memcpy(real, ui + UI_RECORD, sizeof real);
+        set_tab(5);
+        set_category(2, 1);
+        set_grid(5, 1);
+        ui[UI_RECORD + RECORD_PICKS]++;   // the game's preview of the item under the cursor
+        loaded();
+        switch_on();
+        loaded();
+        settle();
+        file_is("on, the cursor on an item", bca, 3);
+        memcpy(ui + UI_RECORD, real, sizeof real);
+        set_category(2, 0);
+        loaded();
+        tick();
+        worn_is("the grid left", other ? 2 : 4, other ? 5 : 7);
+        settle();
+        file_is("the grid left", other ? cab : bca, 3);
+    } else if (!strcmp(which, "female")) {
+        switch_off();
+        window_load(9, female);
+        window_load(3, b);
+        switch_on();
+        worn_is("a female avatar, then B", 2, 5);
+        settle();
+        file_is("a female avatar, then B", cab, 3);
+        switch_off();
+        window_load(9, female);
+        window_load(3, a);
+        switch_on();
+        worn_is("a female avatar, then A again", 4, 7);
+        settle();
+        Want cba[] = {cab[0], cab[2], cab[1]};
+        file_is("a female avatar, then A again", cba, 3);
+    } else if (!strcmp(which, "femaleon")) {
+        quick_load(9, female);   // the female avatar while on, then B while off
+        switch_off();
+        window_load(3, b);
+        switch_on();
+        worn_is("female while on, B while off", 2, 5);
+        settle();
+        file_is("female while on, B while off", cab, 3);
+        switch_off();
+        window_load(9, female);
+        switch_on();   // on again at the female face
+        CHECK(count(7, 2) == 2, "a female face: the grid changed");
+        settle();
+        file_is("on at a female face", cab, 3);
+        window_load(3, a);
+        worn_is("then A", 4, 7);
+        settle();
+        Want cba[] = {cab[0], cab[2], cab[1]};
+        file_is("then A", cba, 3);
+    } else if (!strcmp(which, "unwritten")) {
+        switch_off();
+        quick_load(3, b);
+        switch_on();
+        worn_is("A's line not written yet", 1, 3);
+        settle();
+        file_is("A's line not written yet", cb, 2);
+    } else if (!strcmp(which, "stale")) {
+        switch_off();
+        window_load(3, b);
+        switch_on();
+        worn_is("B of other styles", 0, 0);
+        settle();
+        file_is("B of other styles", cab, 3);
+    } else if (!strcmp(which, "loader")) {   // the loader sees the feature on before any update does
+        window_load(3, a);   // A from a slot: the next record of many changed bytes is no preset
+        switch_off();
+        window_load(3, b);
+        named = 1;
+        set_tab(5);
+        loaded();
+        worn_is("loaded before the update", 1, 3);
+        settle();
+        file_is("loaded before the update", cb, 2);
+    } else if (!strcmp(which, "pick")) {   // so does a pick
+        switch_off();
+        window_load(3, b);
+        named = 1;
+        pick(1, 2);
+        settle();
+        worn_is("picked before the update", 2, 3);
+        Want more[] = {cb[0], cb[1], {kb, 2, 3, SW_STYLES}};
+        file_is("picked before the update", more, 3);
+    } else if (!strcmp(which, "undo") || !strcmp(which, "undorow")) {   // an edit while off, undone once on: by a slider, or a row without the loader
+        int row = which[4] != 0;
+        switch_off();
+        ui[UI_RECORD + RECORD_SLIDER]++;
+        if (!row) loaded();
+        switch_on();
+        worn_is("A edited while off", 1, 3);
+        settle();
+        file_is("A edited while off", bca, 3);
+        for (int i = 0; i < 5; i++) {   // two steps further away, then back step by step, with time to write between them
+            ui[UI_RECORD + RECORD_SLIDER] += i < 2 ? 1 : -1;
+            if (row) tick();
+            else loaded(), loaded();
+            settle();
+            worn_is(i < 4 ? "A edited" : "the edit undone", i < 4 ? 1 : 4, i < 4 ? 3 : 7);
+            file_is(i < 4 ? "A edited" : "the edit undone", bca, 3);
+        }
+    } else if (!strcmp(which, "reopen")) {   // the creator closed while off, and opened again at A: its loader runs first, at the first tab
+        switch_off();
+        named = 1;
+        set_tab(1);
+        loaded();
+        set_tab(5);
+        tick();
+        worn_is("opened again", 4, 7);
+        settle();
+        file_is("opened again", bca, 3);
+    } else {
+        CHECK(0, "unknown scenario %s", which);
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc != 3) {
-        printf("usage: avatar_beard_check main|full|skip|header|toolong|window|field|newgame|edits|write|styles|plan|pictures|values|ioerr <folder>\n");
+        printf("usage: avatar_beard_check main|full|skip|header|toolong|window|field|newgame|edits|write|styles|plan|pictures|values|switch-*|ioerr <folder>\n");
         return 2;
     }
     snprintf(folder, sizeof folder, "%s", argv[2]);
@@ -1740,6 +2051,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(mode, "pictures")) check_pictures();
     else if (!strcmp(mode, "values")) check_values();
     else if (!strcmp(mode, "styles")) check_styles();
+    else if (!strncmp(mode, "switch-", 7)) check_switch(mode + 7);
     else if (!strcmp(mode, "ioerr")) check_left_alone("xcx-facial-hair-sidecar 1", 3, "a read error");
     else {
         printf("unknown mode %s\n", mode);

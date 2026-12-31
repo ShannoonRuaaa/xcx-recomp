@@ -2,7 +2,7 @@
 #include "ui/catalog_restart.cpp"
 
 #define CHECK(x) do { if (!(x)) { printf("FAIL line %d: %s\n", __LINE__, #x); failures++; } } while (0)
-static int failures, state_now, waiting;
+static int failures, state_now, waiting, into, without_mods;
 static float scroll_to = -1, scrolled;
 
 extern "C" {
@@ -11,6 +11,7 @@ int cat_restart_pending(int *rows, int cap) { if (waiting && cap) rows[0] = 0; r
 static int new_order;
 int cat_load_order_waits(void) { return new_order; }
 int cat_restart_state(void) { return state_now; }
+int cat_restart_into(void) { return into; }
 int cat_restart_now(void) { return CAT_RESTART_STARTED; }
 int cat_restart_after_save(void) { return CAT_RESTART_WAIT_SAVE; }
 void cat_restart_cancel(void) { state_now = CAT_RESTART_IDLE; }
@@ -33,6 +34,10 @@ static bool button(const char *id, bool cursor) {
     bar_button = ImGui::GetItemID();
     if (cursor) ImGui::SetFocusID(bar_button, ImGui::GetCurrentWindow());
     return pressed;
+}
+bool catalog_mods_off_bar(float, bool, bool cursor) {
+    if (without_mods) button("###mods_off_with", cursor);
+    return without_mods != 0;
 }
 namespace kit {
 bool box_begin(const char *, float, float, ImU32) { return false; }
@@ -143,6 +148,21 @@ int main(void) {
     catalog_restart_request(), frame();
     CHECK(GImGui->OpenPopupStack.Size == 1);
     ImGui::ClosePopupToLevel(0, false), new_order = 0, frames(60);
+
+    // a restart into a start without mods waits, or has failed, with no change of a mod: it isn't called off
+    waiting = 0, into = MOD_WISH_WITHOUT, state_now = CAT_RESTART_WAIT_SAVE, frames(3);
+    CHECK(state_now == CAT_RESTART_WAIT_SAVE);
+    state_now = CAT_RESTART_FAILED, frames(3);
+    CHECK(state_now == CAT_RESTART_FAILED);
+    into = 0, frames(3);
+    CHECK(state_now == CAT_RESTART_IDLE);
+
+    without_mods = 1, frames(3);             // the line of a start without mods stands there, and its button takes the cursor
+    to_the_end();
+    answer(CAT_RESTART_WAIT_SAVE);
+    CHECK(scrolled == 0);
+    CHECK(GImGui->NavId == bar_button);
+    without_mods = 0, state_now = CAT_RESTART_IDLE, frames(3);
 
     page_open = false, waiting = 1, frames(3);   // asked for in the catalog, then the page opens: it stays where it is
     state_now = CAT_RESTART_WAIT_SAVE, frames(3);

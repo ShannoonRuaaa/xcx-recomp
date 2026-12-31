@@ -4,9 +4,7 @@ The Mod Catalog shows every mod you have as a card with a picture. You can searc
 without leaving the game. Every card opens a page with more about the mod. It holds the mods that come with XCX Recomp, the ones you
 installed, and the ones you can install from the community library.
 
-![The Mod Catalog: nine mods as cards with pictures, four of them with a tick because they are on, under the filters and the search box.](images/mod-catalog-grid.webp)
-
-Some of the mods in the picture are examples made for it.
+![The Mod Catalog: the nine mods that come with the game as cards with pictures, four of them with a check mark because they are on, under the tabs, the filters and the search box.](images/mod-catalog-grid.webp)
 
 Open it with F1 > **Mods** > **Open the Mod Catalog**. On a controller, press - and + together (View and Menu on an Xbox
 controller) to open the F1 menu. The catalog works with a controller, or with a mouse and keyboard.
@@ -15,7 +13,10 @@ controller) to open the F1 menu. The catalog works with a controller, or with a 
 | --- | --- |
 | Install my first mod, step by step | [Installing a mod](installing-a-mod.md) |
 | Download, update or remove a mod | [Installing mods](mod-catalog/installing.md) |
-| Choose which mod wins when two clash | [Load order](#load-order) |
+| Turn on several mods that go well together | [Collections](mod-catalog/setups.md#collections) |
+| Choose which mod wins when two clash | [Load order](mod-catalog/setups.md#load-order) |
+| Keep my setup, and switch between several | [Profiles](mod-catalog/setups.md#profiles) |
+| Find out why a mod or the game doesn't work | [When something goes wrong with a mod](mod-catalog/problems.md) |
 
 ## The Mods page
 
@@ -26,6 +27,8 @@ F1 > **Mods** is where you start:
 - **On now**: the mods that are on. A opens a mod's page, X turns it off. With more than twelve, the last row opens the catalog
   with all of them.
 - **Mods folder**: where it is, and a button to look for mods you copied in.
+- **Back to the last setup that worked** and **Restart without mods**, for when a mod causes
+  [trouble](mod-catalog/problems.md).
 
 Target Lines once had its setting on F1 > **Game**. A line in that place now says so, and opens the mod's page.
 
@@ -39,6 +42,8 @@ Square and Y is Triangle.
 | Open a mod's page | A | Enter or click |
 | Turn a mod on or off, or install it, on its card or its page | X | Space, or click the switch on its page |
 | Search | Y | Ctrl+F or /, or click the search box |
+| In the grid: [Install from a file](mod-catalog/installing.md#install-from-a-file) | View or - | I |
+| Change the tab of the catalog | LB / RB | Q / E |
 | On a page: the mod before or after it | LB / RB | Q / E |
 | On a page: change the tab | LT / RT | Z / C |
 | On a page: from section to section of a long text | up / down on the D-pad | Up / Down |
@@ -86,7 +91,7 @@ filter or the sort order.
 | A category or two, and a name | what kind of mod it is, and who made it |
 | **Next start** / **Next load** | your change is waiting for the next start of the game, or for the next time you load a save |
 | **Needs** and a number | that many other mods it needs are missing, or are the wrong version |
-| A dot in the corner | green: fine; amber: worth a look; red: it can't run |
+| A dot in the corner | green: fine; amber: worth a look; red: it can't run; gray: not checked yet, or the game is making it ready |
 
 A mod without a picture gets a drawn pattern in a color of its own. For a mod from the library that brings no card, the
 catalog downloads the library's picture once, when its card is first shown, and keeps it in `catalog-cache` beside `xcx.exe`
@@ -94,10 +99,10 @@ catalog downloads the library's picture once, when its card is first shown, and 
 
 ## A mod's page
 
-![Target Lines' page: its switch on, what it does, four pictures and the compatibility list.](images/mod-catalog-page.webp)
+![Target Lines' page: the strip with the mods before and after it, its switch on, why its author made it and what it does, four pictures and the compatibility list.](images/mod-catalog-page.webp)
 
 Open a card to see the mod's page. When there are other cards around it, a strip at the top names the mods before and after it, in
-the order of the cards. A page opened from a link on another mod's page, or from a setting that Search found, has no strip. B goes
+the order of the cards. A page opened from a link on another mod's page, from a setting that Search found or from What's new, has no strip. B goes
 back to where you came from: in the grid, to the card of the mod you looked at last.
 
 The line under **On** or **Off** at the top says what the switch does and what else to know, such as that a mod is included and can't
@@ -145,8 +150,13 @@ When it can't be turned on, or one it needs can't, everything goes back to how i
 switch on a page, says which mod refused and why. If a mod it clashes with couldn't be turned on again, the line names it.
 
 Mods that change the game's files or data tables wait for the next start of the game, and so do some that run a script;
-the others with a script switch at once ([Lua mods](lua-mods.md) says which). The cards of those that wait say **Next start**
-until then, and putting the change back takes that off again.
+the others with a script switch at once ([Lua mods](lua-mods.md) says which), and so do mods without a script that draw a box,
+have a page in the game's menu or have rules. The cards of those that wait say **Next start** until then, and putting the change back takes that off again.
+
+Some mods have a part that the game first makes ready for your PC, after an install and after some updates of the game. Their cards say
+**On, being made ready for this PC** meanwhile, with a gray dot. It takes a few seconds and there is nothing for you to do. For some,
+such as Facial Hair Styles, the game makes the mod's files: that takes about a minute, the mod's page says how far it is, and the mod is used from
+the next start ([mod-builds.md](mod-builds.md)). If it can't be done, the mod's page says why and what to do, such as opening XCX Setup once, and has **Try again**.
 
 When something waits for a restart, a bar at the top names it and offers **Restart now**. It counts settings that are
 read when the game starts, and mods that wait for a start after you turned them on or off or updated them. A script mod that
@@ -161,21 +171,24 @@ At most 64 script mods and 256 mods that change game files can be on at once. Th
 
 If the catalog says that some of the mods that come with XCX Recomp are missing, run XCX Setup to put them back.
 
-## Load order
+## Load order and profiles
 
-The **Load order** tab lists the mods that change game files. Where two of them change the same thing, the one higher up wins.
-Everything else they change is used from both.
+The **Load order** tab says which mod wins where two change the same thing: [Load order](mod-catalog/setups.md#load-order).
 
-Pick a mod up with A, carry it with Up and Down, and put it down with A; B puts it back. LT and RT (Home and End) take it to the
-top or the bottom. With a mouse, drag it. X turns a mod off. A mod you turn on goes last.
+The **Profiles** tab keeps whole setups of yours, mods, settings and load order, and switches between them. It shows what would
+change before it does, and keeps the setup you had so you can go back: [Profiles](mod-catalog/setups.md#profiles).
 
-Notes beside a mod say what became of its changes: how many weren't used, or that all of it is also in another mod. Right
-opens them. A new order applies after a restart, and **Revert to the start-up list** takes back every change since the game
-started. [How data tables merge](bdat-merge.md) has the rules.
+## Coming from 0.2
+
+- **Mods** are managed in the catalog now, instead of in a list on the F1 menu's Mods tab. The mods in your `mods` folder show
+  there as cards.
+- **Target Lines** was a setting on F1 > **Game** and is a mod now. If you had it on, the mod is on, with the same choice.
+- **Updates:** 0.2 can't update itself. Get 0.3.0 with its XCX Setup and pick the folder you already have; your saves and
+  settings are kept. From then on [the game does it](in-game-updates.md).
 
 ## Languages
 
-The catalog is in the language of the F1 menu. A mod's own texts are in the languages its author wrote, and otherwise in
+The catalog is in English and Simplified Chinese for now. With the F1 menu in another language, the catalog shows English. A mod's own texts are in the languages its author wrote, and otherwise in
 English.
 
 ## For mod authors

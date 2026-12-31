@@ -65,6 +65,8 @@ const char *menu_text(UiTextId id) {
     case UI_CAT_JOB_WHY_KEPT_YOURS: return "kept yours";
     case UI_CAT_JOB_WHY_SAME_ID: return "same id";
     case UI_CAT_ORDER_WHY_LUA_LIMIT: return "only %d";
+    case UI_CAT_WHY_COOP_ROOM: return "leave the room";
+    case UI_CAT_JOB_WHY_SCRIPT: return "runs code of its own";
     case UI_CAT_JOB_CANT_INSTALL: return "not installed.";
     case UI_CAT_JOB_CANT_UPDATE: return "not updated.";
     case UI_CAT_JOB_CANT_REMOVE: return "not removed.";
@@ -184,6 +186,15 @@ int main(void) {
     strcpy(rows[2].homepage, "https://example.org\\@www.nexusmods.com/");
     cat_row_site(&rows[2], t, sizeof t);
     SAYS(t, "example.org");
+    // a part's own page: said only when it is on another site
+    static const struct { const char *page, *site; } parts[] = {
+        {"https://www.nexusmods.com/x/mods/10?tab=files", ""}, {"https://NexusMods.com/x", ""}, {"https://example.org/x", "example.org"},
+        {"https://www.nexusmods.com@example.org/x", "example.org"}, {"https://nexusmods.com.example.org", "nexusmods.com.example.org"}, {"", ""}};
+    strcpy(rows[2].homepage, "https://www.nexusmods.com/x/mods/10");
+    for (unsigned i = 0; i < sizeof parts / sizeof *parts; i++) {
+        cat_part_site(&rows[2], parts[i].page, t, sizeof t);
+        SAYS(t, parts[i].site);
+    }
 
     // a failed job says what could not be done in the menu's language, then the library's words; in English those alone
     finished("hello", MODLIB_DONE_FAILED, "Hello was not installed: no room.");
@@ -242,8 +253,12 @@ int main(void) {
     CHECK(strstr(t, "64") != NULL, "the limit's number");
     cat_why_text(MODLIB_WHY_NONE, 0, "English", t, sizeof t);
     SAYS(t, "");
+    cat_why_text(MODLIB_WHY_COOP_ROOM, 0, "", t, sizeof t);
+    SAYS(t, "leave the room");
+    cat_why_text(MODLIB_WHY_SCRIPT, 0, "", t, sizeof t);
+    SAYS(t, "runs code of its own");
     // one this file does not know yet
-    cat_why_text(MODLIB_WHY_OTHER + 3, CAT_JOB_UPDATING, "English", t, sizeof t);
+    cat_why_text(MODLIB_WHY_SCRIPT + 1, CAT_JOB_UPDATING, "English", t, sizeof t);
     SAYS(t, "not updated. Why: English");
 
     // the library's reason reaches the row; what the player kept is no failure, and a question is nothing to report

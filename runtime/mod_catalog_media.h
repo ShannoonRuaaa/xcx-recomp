@@ -15,8 +15,9 @@
 extern "C" {
 #endif
 
-// CAT_PIC_COVER: a mod's cover, on its card; CAT_PIC_GALLERY: any other picture of it.
-enum { CAT_PIC_COVER = 0, CAT_PIC_GALLERY = 1, CAT_PIC_KINDS };
+// CAT_PIC_COVER: a mod's cover, on its card; CAT_PIC_GALLERY: any other picture of it; CAT_PIC_SHELF: a collection's cover,
+// shown at a card's size and held to the limits of any other picture.
+enum { CAT_PIC_COVER = 0, CAT_PIC_GALLERY = 1, CAT_PIC_SHELF = 2, CAT_PIC_KINDS };
 
 // The limits an author is told. Past the pixel limits a picture is still shown, scaled down, with a note; past the
 // byte limits, or past the hard limits any decoder pass refuses, it is skipped (the drawn pattern or no thumbnail).

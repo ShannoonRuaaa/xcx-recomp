@@ -500,6 +500,21 @@ class EarlierInstallTest(Folders):
         ctx = SimpleNamespace(layout=layout.find(ROOT), state={}, options=SimpleNamespace(), dest=self.dest)
         self.assertEqual((steps.Extract().key(ctx), steps.Dlc().key(ctx)), (KEYS['extract'], KEYS['dlc']))
 
+    def test_a_release_that_changes_only_its_version_compiles_the_game_again(self):
+        """The game carries the version: kept from 0.3.0-rc2, it would go on offering 0.3.0 after the update to it."""
+        root = self.dir / 'release'
+        root.mkdir()
+        ctx = SimpleNamespace(layout=layout.release_layout(root), state={}, keys={'lift': 'same'},
+                              options=SimpleNamespace(), dest=self.dest)
+        keys = []
+        with mock.patch.object(steps.subprocess, 'run', return_value=SimpleNamespace(stdout='clang')), \
+                mock.patch.object(steps, 'game_version', return_value='2.0.0'):
+            for version in ('0.3.0-rc2+973c626', '0.3.0-rc2+973c626', '0.3.0+def5678'):
+                (root / 'VERSION').write_text(version + '\n', encoding='utf-8')
+                keys.append(steps.Compile().key(ctx))
+        self.assertEqual(keys[0], keys[1])
+        self.assertNotEqual(keys[1], keys[2])
+
     def test_command_lines_of_earlier_releases_are_read(self):
         """What RecompLauncher and shortcuts of an earlier release pass, empty inputs included."""
         seen = []

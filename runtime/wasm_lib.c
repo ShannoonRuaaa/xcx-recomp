@@ -1,6 +1,7 @@
 // The library made of a mod's .wasm (wasm_lib.h).
 #include "wasm_lib.h"
 #include "mod_json.h"
+#include "mod_settings.h"
 #include "platform/platform.h"
 #include "wasm_key.h"
 #include "wasm_kit.h"
@@ -65,7 +66,38 @@ int wasm_lib_there(const char *sha) {
     return library(sha, path, &why);
 }
 
-void *wasm_lib_open(const char *sha, const WasmModApi **api, const char **why) {
+// Whose each open library is: one a script, a box or a page. base is written last and taken away first.
+static struct { uintptr_t base; void *lib; char mod[65]; } loaded[2 * MOD_LIMIT];
+static PlatMutex loaded_lock = PLAT_MUTEX_INIT;
+
+static void belongs(void *lib, const WasmModApi *api, const char *mod) {
+    char name[128];
+    uintptr_t base = 0;
+    if (!mod || !plat_module_of((uintptr_t)api, name, sizeof name, &base)) return;
+    plat_mutex_lock(&loaded_lock);
+    size_t i = 0;
+    while (i < sizeof loaded / sizeof *loaded && loaded[i].base) i++;
+    if (i < sizeof loaded / sizeof *loaded) {
+        snprintf(loaded[i].mod, sizeof loaded[i].mod, "%s", mod), loaded[i].lib = lib;
+        __atomic_store_n(&loaded[i].base, base, __ATOMIC_RELEASE);
+    }
+    plat_mutex_unlock(&loaded_lock);
+}
+const char *wasm_lib_mod(uintptr_t base) {
+    for (size_t i = 0; base && i < sizeof loaded / sizeof *loaded; i++)
+        if (__atomic_load_n(&loaded[i].base, __ATOMIC_ACQUIRE) == base) return loaded[i].mod;
+    return NULL;
+}
+void wasm_lib_close(void *lib, const char *mod) {
+    if (!lib) return;
+    plat_mutex_lock(&loaded_lock);
+    for (size_t i = 0; i < sizeof loaded / sizeof *loaded; i++)
+        if (mod && loaded[i].base && loaded[i].lib == lib && !strcmp(loaded[i].mod, mod)) { __atomic_store_n(&loaded[i].base, 0, __ATOMIC_RELEASE); break; }   // one of its opens
+    plat_mutex_unlock(&loaded_lock);
+    plat_lib_close(lib);
+}
+
+void *wasm_lib_open(const char *sha, const char *mod, const WasmModApi **api, const char **why) {
     char path[1300];
     if (!library(sha, path, why)) return NULL;
     *why = "its library does not load";
@@ -73,7 +105,7 @@ void *wasm_lib_open(const char *sha, const WasmModApi **api, const char **why) {
     if (!lib) return NULL;
     const WasmModApi *(*get)(void) = (const WasmModApi *(*)(void))plat_lib_sym(lib, "wasm_mod_api");
     *api = get ? get() : NULL;
-    if (*api && (*api)->abi == WASM_MOD_ABI && (*api)->size == sizeof **api) return lib;
+    if (*api && (*api)->abi == WASM_MOD_ABI && (*api)->size == sizeof **api) return belongs(lib, *api, mod), lib;
     *why = "its library was built for another version of the game";
     plat_lib_close(lib);
     return NULL;

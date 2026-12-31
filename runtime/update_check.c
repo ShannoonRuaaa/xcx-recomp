@@ -1,4 +1,4 @@
-// In-game update check (update_check.h): GitHub releases feed -> newer stable releases, kept in
+// In-game update check (update_check.h): GitHub releases feed -> newer releases (and candidates, see upd_takes), kept in
 // <game folder>/update/state.json. The only network access is one GET through mod_fetch_ex on a thread of its own.
 #include "update_check.h"
 #include <ctype.h>
@@ -215,12 +215,35 @@ static int ver_parts(const char *s, unsigned long long *parts, int max) {
     }
 }
 
+// A version or tag without what a tag has in front: v0.3.0, test-0.3.0-rc2 (docs/releasing.md).
+static const char *ver_bare(const char *s) {
+    if (!strncmp(s, "test-", 5)) return s + 5;
+    return *s == 'v' || *s == 'V' ? s + 1 : s;
+}
+
+// The number of a release candidate, 2 for 0.3.0-rc2 (a build part may follow); 0 for anything else.
+static unsigned ver_candidate(const char *s) {
+    unsigned long long parts[UPD_VER_PARTS];
+    s = ver_bare(s);
+    if (!ver_parts(s, parts, UPD_VER_PARTS)) return 0;
+    s += strspn(s, "0123456789.");
+    if (strncmp(s, "-rc", 3)) return 0;
+    unsigned n = 0;
+    for (s += 3; isdigit((unsigned char)*s); s++) if ((n = n * 10 + (unsigned)(*s - '0')) > 9999) return 0;
+    return *s == 0 || *s == '+' ? n : 0;
+}
+
+void upd_version_trim(char *v) { v[strcspn(v, ver_candidate(v) ? "+" : "+-")] = 0; }
+
 int upd_version_cmp(const char *a, const char *b) {
     unsigned long long pa[UPD_VER_PARTS] = {0}, pb[UPD_VER_PARTS] = {0};
-    if (!a || !ver_parts(a, pa, UPD_VER_PARTS)) memset(pa, 0, sizeof pa);
-    if (!b || !ver_parts(b, pb, UPD_VER_PARTS)) memset(pb, 0, sizeof pb);
+    a = ver_bare(a ? a : "");
+    b = ver_bare(b ? b : "");
+    if (!ver_parts(a, pa, UPD_VER_PARTS)) memset(pa, 0, sizeof pa);
+    if (!ver_parts(b, pb, UPD_VER_PARTS)) memset(pb, 0, sizeof pb);
     for (int i = 0; i < UPD_VER_PARTS; i++) if (pa[i] != pb[i]) return pa[i] < pb[i] ? -1 : 1;
-    return 0;
+    const unsigned ca = ver_candidate(a) - 1u, cb = ver_candidate(b) - 1u;   // none: the highest number, after them all
+    return ca == cb ? 0 : ca < cb ? -1 : 1;
 }
 
 // A release tag we accept: numeric after an optional 'v', no suffix (v0.2.1-rc1 and test-0.2.0-rc3 are not stable).
@@ -299,14 +322,31 @@ static uint64_t asset_size_of(const JNode *sz) {
     return isfinite(sz->num) && sz->num >= 0 && sz->num < 9.0e18 ? (uint64_t)sz->num : 0;
 }
 
+static const char *installed_version(void);
+
+// Whether this game takes a version or tag: every release; a release candidate (test-0.3.0-rc2) only with Offer test
+// builds on, or when the game is itself a candidate of the same release.
+bool upd_takes(const char *version) {
+    if (!ver_candidate(version)) return true;
+    if (cfg_bool("XCX_UPDATE_TEST_BUILDS")) return true;
+    const char *own = installed_version();
+    if (!ver_candidate(own)) return false;
+    unsigned long long a[UPD_VER_PARTS] = {0}, b[UPD_VER_PARTS] = {0};
+    ver_parts(ver_bare(version), a, UPD_VER_PARTS);
+    ver_parts(ver_bare(own), b, UPD_VER_PARTS);
+    return !memcmp(a, b, sizeof a);
+}
+
 // One release object of the API (or of our state file, which keeps the same shape). false: skipped (draft,
-// pre-release, odd tag, no usable fields).
+// pre-release other than a release candidate, odd tag, no usable fields).
 static bool rel_from_json(const JNode *j, UpdRelease *r) {
     memset(r, 0, sizeof *r);
-    if (!j || j->type != J_OBJ || j_bool(j, "draft") || j_bool(j, "prerelease")) return false;
+    if (!j || j->type != J_OBJ || j_bool(j, "draft")) return false;
     const char *tag = j_str(j, "tag_name");
-    if (!tag || strlen(tag) >= sizeof r->tag || !tag_is_stable(tag)) return false;
-    const char *version = tag[0] == 'v' || tag[0] == 'V' ? tag + 1 : tag;
+    if (!tag || strlen(tag) >= sizeof r->tag) return false;
+    const bool candidate = ver_candidate(tag) && !strchr(tag, '+');
+    if (!candidate && (j_bool(j, "prerelease") || !tag_is_stable(tag))) return false;
+    const char *version = ver_bare(tag);
     if (strlen(version) >= sizeof r->version) return false;   // tag and version must name the same release
     copy_str(r->tag, sizeof r->tag, tag);
     copy_str(r->version, sizeof r->version, version);
@@ -346,7 +386,9 @@ static int rel_newest_first(const void *a, const void *b) {
     return upd_version_cmp(((const UpdRelease *)b)->version, ((const UpdRelease *)a)->version);
 }
 
-// The array of releases (feed or state file) -> the stable ones, newest first, at most UPD_KEEP. false: not an array.
+// The array of releases (feed or state file) -> the stable ones, and the candidates no newer stable one has replaced;
+// newest first, at most UPD_KEEP. Every game keeps the candidates, so Offer test builds shows them without another check;
+// upd_status leaves out the ones this game does not take. false: not an array.
 static bool list_from_json(const JNode *arr, RelList *out) {
     memset(out, 0, sizeof *out);
     if (!arr || arr->type != J_ARR) return false;
@@ -358,6 +400,15 @@ static bool list_from_json(const JNode *arr, RelList *out) {
         out->v[out->n++] = r;
     }
     qsort(out->v, (size_t)out->n, sizeof *out->v, rel_newest_first);
+    int kept = 0;
+    bool stable = false;
+    for (int i = 0; i < out->n; i++) {
+        const bool candidate = ver_candidate(out->v[i].version) != 0;
+        if (candidate && stable) { rel_free(&out->v[i]); continue; }
+        stable |= !candidate;
+        out->v[kept++] = out->v[i];
+    }
+    out->n = kept;
     while (out->n > UPD_KEEP) rel_free(&out->v[--out->n]);
     return true;
 }
@@ -377,8 +428,9 @@ static UpdFail g_fail_kind;
 static char g_error[128];
 static int64_t g_attempt_at;          // the last check's start in this session: Check now's minute counts from it
 static int64_t g_saved_attempt;       // the last check's start as the state file has it (for the status window)
-static char g_skipped[48];            // the newest skipped tag, "" none
-static char g_card[48];               // the newest tag whose title card was shown, "" none
+// [0] for releases, [1] for candidates: a skipped or shown 0.4.0-rc1 must not quiet the release 0.3.1
+static char g_skipped[2][48];         // the newest skipped tag, "" none
+static char g_card[2][48];            // the newest tag whose title card was shown, "" none
 static uint32_t g_gen = 1;            // bumped (gen_bump) by every change a snapshot shows; read unlocked too
 static uint32_t g_list_gen = 1;       // bumped only when g_rel is replaced: the snapshot's copy of the notes follows it
 static int64_t (*upd_clock)(void);    // tests replace the clock
@@ -533,8 +585,10 @@ static char *state_serialize(size_t *len) {
     b_str(&b, ",\"last_attempt\":"); b_num(&b, g_attempt_at ? g_attempt_at : g_saved_attempt);
     b_str(&b, ",\"last_result\":"); b_json(&b, k_fail_names[g_failed ? g_fail_kind : UPD_FAIL_NONE]);
     b_str(&b, ",\"last_error\":"); b_json(&b, g_failed ? g_error : "");
-    b_str(&b, ",\"skipped\":"); b_json(&b, g_skipped);
-    b_str(&b, ",\"card_shown\":"); b_json(&b, g_card);
+    b_str(&b, ",\"skipped\":"); b_json(&b, g_skipped[0]);
+    b_str(&b, ",\"skipped_candidate\":"); b_json(&b, g_skipped[1]);
+    b_str(&b, ",\"card_shown\":"); b_json(&b, g_card[0]);
+    b_str(&b, ",\"card_shown_candidate\":"); b_json(&b, g_card[1]);
     b_str(&b, ",\"releases\":[");
     for (int i = 0; i < g_rel.n; i++) {
         const UpdRelease *r = &g_rel.v[i];
@@ -622,13 +676,15 @@ static void state_load(void) {
     RelList l = {0};
     bool have_list = false;
     int64_t checked = 0;
-    const char *sk = NULL, *cs = NULL, *res = NULL, *le = NULL;
+    const char *sk[2] = {0}, *cs[2] = {0}, *res = NULL, *le = NULL;
     int64_t attempt = 0;
     if (root) {
         have_list = list_from_json(j_get(root, "releases"), &l);
         if (have_list) checked = check_time_of(j_get(root, "last_check"));
-        sk = j_str(root, "skipped");
-        cs = j_str(root, "card_shown");
+        sk[0] = j_str(root, "skipped");
+        sk[1] = j_str(root, "skipped_candidate");
+        cs[0] = j_str(root, "card_shown");
+        cs[1] = j_str(root, "card_shown_candidate");
         attempt = check_time_of(j_get(root, "last_attempt"));
         res = j_str(root, "last_result");
         le = j_str(root, "last_error");
@@ -646,8 +702,10 @@ static void state_load(void) {
         g_fail_at = kind == UPD_FAIL_RATE_LIMIT ? attempt : 0;   // only GitHub's limit holds the next start's check back
         copy_str(g_error, sizeof g_error, le ? le : "");
     }
-    if (sk && strlen(sk) < sizeof g_skipped) copy_str(g_skipped, sizeof g_skipped, sk);
-    if (cs && strlen(cs) < sizeof g_card) copy_str(g_card, sizeof g_card, cs);
+    for (int i = 0; i < 2; i++) {
+        if (sk[i] && strlen(sk[i]) < sizeof g_skipped[i]) copy_str(g_skipped[i], sizeof g_skipped[i], sk[i]);
+        if (cs[i] && strlen(cs[i]) < sizeof g_card[i]) copy_str(g_card[i], sizeof g_card[i], cs[i]);
+    }
     g_loaded = true;
     g_loading = false;
     gen_bump();
@@ -703,7 +761,10 @@ void upd_init(void) {
 }
 
 // ---- the check
-static bool skipped_locked(const char *tag) { return g_skipped[0] && upd_version_cmp(tag, g_skipped) <= 0; }
+static bool skipped_locked(const char *tag) {
+    const char *s = g_skipped[ver_candidate(tag) != 0];
+    return *s && upd_version_cmp(tag, s) <= 0;
+}
 
 bool upd_is_skipped(const char *tag) {
     plat_mutex_lock(&g_mu);
@@ -712,11 +773,16 @@ bool upd_is_skipped(const char *tag) {
     return s;
 }
 
+bool upd_skip_covers(const char *tag, const char *version) {
+    return (!ver_candidate(tag) || ver_candidate(version)) && upd_version_cmp(version, tag) <= 0;
+}
+
 void upd_skip(const char *tag) {
-    if (!tag || !*tag || strlen(tag) >= sizeof g_skipped || launcher()) return;
+    if (!tag || !*tag || strlen(tag) >= sizeof g_skipped[0] || launcher()) return;
+    char *s = g_skipped[ver_candidate(tag) != 0];
     plat_mutex_lock(&g_mu);
-    if (!g_skipped[0] || upd_version_cmp(tag, g_skipped) > 0) {
-        copy_str(g_skipped, sizeof g_skipped, tag);
+    if (!*s || upd_version_cmp(tag, s) > 0) {
+        copy_str(s, sizeof g_skipped[0], tag);
         gen_bump();
         state_dirty_async();
     }
@@ -867,7 +933,7 @@ int upd_check_now_wait(void) {
 }
 
 // ---- snapshot
-static __thread struct { UpdRelease *v; int n; uint32_t gen; } t_snap;    // deep copy of the newer releases (gen: g_list_gen)
+static __thread struct { UpdRelease *v; int n; uint32_t gen; } t_snap;    // deep copy of the newer releases (gen: UpdStatus.list_gen)
 static __thread struct { UpdStatus st; uint32_t gen; unsigned cfg; bool valid; } t_cache;   // the last answer
 static void snap_free(void) {
     for (int i = 0; i < t_snap.n; i++) rel_free(&t_snap.v[i]);
@@ -882,7 +948,7 @@ static bool installed_is_numeric(void) {
 
 void upd_installed(char *out, size_t n) {
     copy_str(out, n, installed_version());
-    out[strcspn(out, "+-")] = 0;
+    upd_version_trim(out);
 }
 
 UpdStatus upd_status(void) {
@@ -903,26 +969,34 @@ UpdStatus upd_status(void) {
     st.fail = g_failed ? g_fail_kind : UPD_FAIL_NONE;
     st.attempt_at = g_attempt_at ? g_attempt_at : g_saved_attempt;
     st.check_now_at = check_now_at_locked(now_s());   // fixed times: the snapshot stays right until the state changes
-    st.list_gen = g_list_gen;
+    st.list_gen = g_list_gen * 2 + (cfg_bool("XCX_UPDATE_TEST_BUILDS") != 0);   // the setting changes the list too
     copy_str(st.error, sizeof st.error, g_error);
     const char *inst = installed_version();
     bool comparable = installed_is_numeric();     // "unknown" (no VERSION file) can't be compared: no plate
-    int n = 0;
-    if (comparable) for (int i = 0; i < g_rel.n; i++) if (upd_version_cmp(g_rel.v[i].version, inst) > 0) n++;
+    // The newer releases this game takes, from the newest one not skipped on (with a candidate skipped, a release under
+    // it still shows).
+    int at[UPD_KEEP], n = 0;
+    const UpdRelease *skipped = NULL;
+    if (comparable) for (int i = 0; i < g_rel.n; i++) {
+        const UpdRelease *r = &g_rel.v[i];
+        if (upd_version_cmp(r->version, inst) <= 0 || !upd_takes(r->tag)) continue;
+        if (n || !skipped_locked(r->tag)) at[n++] = i;
+        else if (!skipped) skipped = r;
+    }
     bool known = g_checked_at > 0;                 // a good list exists, from this session or the state file
     if (known) {
         // What is known decides; a running or failed check does not hide it (offline, the cached list still shows).
-        st.state = n > 0 && !skipped_locked(g_rel.v[0].tag) ? UPD_AVAILABLE : UPD_CURRENT;
-        if (n > 0 && st.state == UPD_CURRENT) copy_str(st.skipped, sizeof st.skipped, g_rel.v[0].version);
+        st.state = n > 0 ? UPD_AVAILABLE : UPD_CURRENT;
+        if (!n && skipped) copy_str(st.skipped, sizeof st.skipped, skipped->version);
     } else if (g_checking) st.state = UPD_CHECKING;
     else if (g_failed) st.state = UPD_FAILED;
     else st.state = UPD_IDLE;
     if (st.state == UPD_AVAILABLE) {
-        if (t_snap.gen != g_list_gen || t_snap.n != n) {   // copied again only when the list or the count changed
+        if (t_snap.gen != st.list_gen || t_snap.n != n) {   // copied again only when the list or the count changed
             snap_free();
             t_snap.v = calloc((size_t)n + 1, sizeof *t_snap.v);
             for (int i = 0; t_snap.v && i < n; i++) {
-                const UpdRelease *s = &g_rel.v[i];
+                const UpdRelease *s = &g_rel.v[at[i]];
                 UpdRelease *d = &t_snap.v[i];
                 *d = *s;
                 d->notes = window_notes(s->notes);   // the list and the state file keep the whole body
@@ -931,7 +1005,7 @@ UpdStatus upd_status(void) {
                 else d->asset_count = 0;
                 t_snap.n++;
             }
-            t_snap.gen = g_list_gen;
+            t_snap.gen = st.list_gen;
         }
         st.count = t_snap.n;
         st.newer = t_snap.v;
@@ -949,17 +1023,28 @@ bool upd_card_due(const char *tag) {
     if (!tag || !*tag || launcher()) return false;
     lazy_init();
     plat_mutex_lock(&g_mu);
-    bool due = !g_card[0] || upd_version_cmp(tag, g_card) > 0;
+    const char *s = g_card[ver_candidate(tag) != 0];
+    bool due = !*s || upd_version_cmp(tag, s) > 0;
     plat_mutex_unlock(&g_mu);
     return due;
 }
 
 void upd_card_shown(const char *tag) {
-    if (!tag || !*tag || strlen(tag) >= sizeof g_card || launcher()) return;
+    if (!tag || !*tag || strlen(tag) >= sizeof g_card[0] || launcher()) return;
     lazy_init();
+    char *s = g_card[ver_candidate(tag) != 0];
     plat_mutex_lock(&g_mu);
-    if (!g_card[0] || upd_version_cmp(tag, g_card) > 0) { copy_str(g_card, sizeof g_card, tag); state_dirty_async(); }
+    if (!*s || upd_version_cmp(tag, s) > 0) { copy_str(s, sizeof g_card[0], tag); state_dirty_async(); }
     plat_mutex_unlock(&g_mu);
+}
+
+const UpdRelease *upd_card_take(const UpdStatus *st) {
+    for (int i = 0; i < st->count; i++) {
+        if (upd_is_skipped(st->newer[i].tag) || !upd_card_due(st->newer[i].tag)) continue;
+        for (int k = i; k < st->count; k++) upd_card_shown(st->newer[k].tag);
+        return &st->newer[i];
+    }
+    return NULL;
 }
 
 // ---- What's new: the installed version's notes (Setup's whats-new.json), shown once at the title screen after an update
@@ -967,7 +1052,10 @@ void upd_card_shown(const char *tag) {
 // without a lock. The record of the version last started on is update/whats-new-seen.txt: a file of its own, since
 // state.json is not read while the check is off and never touched under RecompLauncher, and What's new works in both.
 static UpdWhatsNew g_wn;              // the notes; version[0] == 0: none for this version
-static bool g_wn_loaded;              // the notes matched the running version
+static UpdWhatsNew *g_wn_earlier;     // the earlier releases' notes in the same file, newest first (heap)
+static int g_wn_earlier_count, g_wn_skipped;
+static bool g_wn_match;               // the file is the running version's: its earlier releases' notes count
+static bool g_wn_loaded;              // and has something to show for that version itself
 static int g_wn_due;                  // first start on this version, with notes (atomic; cleared by upd_whats_new_seen)
 static char g_wn_running[32];         // the running version without its build part ("0.3.0-rc1" stays as it is)
 static const char *g_wn_root;         // tests: the folder standing in for the game folder
@@ -991,33 +1079,104 @@ static void wn_text(char *dst, size_t cap, const char *s, const char *what) {
     if (strlen(s) >= cap) rt_log("update: what's new: %s cut to %zu bytes: %s", what, strlen(dst), dst);
 }
 
-// Fills out from the notes file's text (installer/whats_new.py: version, highlights, sections, contributors). False when it is
-// not usable. The sections become one Markdown text ("## New" then its lines as bullets) for ui/notes_md.
-static bool wn_parse(const char *text, size_t n, UpdWhatsNew *out, bool *empty) {
+// One highlight of the notes into d; false (d untouched) without a title.
+static bool wn_highlight(UpdHighlight *d, const JNode *h) {
+    const char *title = h ? j_str(h, "title") : NULL;
+    if (!title || !*title) return false;
+    wn_text(d->title, sizeof d->title, title, "a highlight's title");
+    wn_text(d->text, sizeof d->text, j_str(h, "text"), "a highlight's text");   // Markdown: ui/update_ui.cpp
+    // a settings key: XCX_ and capitals, digits and _ (ui/update_ui.cpp offers Try it only for one this build has)
+    const char *set = j_str(h, "setting");
+    bool key = set && !strncmp(set, "XCX_", 4) && strlen(set) < sizeof d->setting;
+    for (const char *c = set; key && *c; c++) key = isupper((unsigned char)*c) || isdigit((unsigned char)*c) || *c == '_';
+    if (key) copy_str(d->setting, sizeof d->setting, set);
+    else if (set && *set) rt_log("update: what's new: %s names no settings key (%s): no Try it", d->title, set);
+    const char *opens = j_str(h, "opens");   // one too long names no window: left out, not cut
+    if (opens && strlen(opens) < sizeof d->opens) copy_str(d->opens, sizeof d->opens, opens);
+    return true;
+}
+
+// The first most highlights of a list into d; returns how many. More are logged.
+static int wn_highlights(UpdHighlight *d, int most, const JNode *list, const char *what) {
+    int titled = 0;
+    for (int i = 0; list && list->type == J_ARR && i < list->n; i++) {
+        UpdHighlight extra;
+        if (wn_highlight(titled < most ? &d[titled] : &extra, &list->kids[i])) titled++;
+    }
+    if (titled > most) rt_log("update: what's new has %d %s: the first %d are shown", titled, what, most);
+    return titled < most ? titled : most;
+}
+
+// The list's small items and the release's new mods into out, both in the file's order. A small item that opens a mod's page
+// is a mod of a file written by hand in the older shape: it goes with the mods, unless they have it.
+static bool wn_mod_known(const UpdWhatsNew *w, const char *id) {
+    for (int i = 0; i < w->mod_count; i++) if (!strcmp(w->mod[i].id, id)) return true;
+    return false;
+}
+static void wn_lists(UpdWhatsNew *out, const JNode *also, const JNode *mods) {
+    const int na = also && also->type == J_ARR ? also->n : 0, nm = mods && mods->type == J_ARR ? mods->n : 0;
+    if (na) out->also = calloc((size_t)na, sizeof *out->also);
+    if (na + nm) out->mod = calloc((size_t)(na + nm), sizeof *out->mod);
+    if ((na && !out->also) || (na + nm && !out->mod)) { rt_log("update: what's new: out of memory for the lists"); return; }
+    for (int i = 0; i < nm; i++) {
+        const JNode *m = &mods->kids[i], *text = j_get(m, "text");
+        const char *id = j_str(m, "id"), *name = j_str(m, "name");
+        UpdMod *d = &out->mod[out->mod_count];
+        if (!id || !*id || strlen(id) >= sizeof d->id || !name || !*name || wn_mod_known(out, id)) continue;
+        copy_str(d->id, sizeof d->id, id);
+        wn_text(d->name, sizeof d->name, name, "a mod's name");
+        wn_text(d->tagline, sizeof d->tagline, j_str(m, "tagline"), "a mod's line");
+        wn_text(d->author, sizeof d->author, j_str(m, "author"), "a mod's author");
+        const char *cover = j_str(m, "cover");   // one too long is no path of a mod's: left out, not cut
+        if (cover && strlen(cover) < sizeof d->cover) copy_str(d->cover, sizeof d->cover, cover);
+        if (text && text->type == J_OBJ && text->n) d->text = calloc((size_t)text->n, sizeof *d->text);
+        for (int k = 0; d->text && k < text->n; k++) {
+            const JNode *t = &text->kids[k];
+            UpdModText *to = &d->text[d->text_count];
+            if (t->type != J_OBJ || !t->key || !*t->key || strlen(t->key) >= sizeof to->lang) continue;
+            copy_str(to->lang, sizeof to->lang, t->key);
+            wn_text(to->name, sizeof to->name, j_str(t, "name"), "a mod's name");
+            wn_text(to->tagline, sizeof to->tagline, j_str(t, "tagline"), "a mod's line");
+            d->text_count++;
+        }
+        out->mod_count++;
+    }
+    for (int i = 0; i < na; i++) {
+        UpdHighlight *h = &out->also[out->also_count];
+        if (!wn_highlight(h, &also->kids[i])) continue;
+        UpdMod *d = &out->mod[out->mod_count];
+        const char *id = h->opens + 4;
+        if (strncmp(h->opens, "mod:", 4) || !*id || strlen(id) >= sizeof d->id) { out->also_count++; continue; }
+        if (!wn_mod_known(out, id)) {
+            copy_str(d->id, sizeof d->id, id);
+            copy_str(d->name, sizeof d->name, h->title);
+            wn_text(d->tagline, sizeof d->tagline, h->text, "a mod's line");
+            out->mod_count++;
+        }
+        memset(h, 0, sizeof *h);
+    }
+}
+static void wn_free(UpdWhatsNew *w) {
+    for (int i = 0; i < w->mod_count; i++) free(w->mod[i].text);
+    free(w->mod);
+    free(w->also);
+    free(w->notes);
+    memset(w, 0, sizeof *w);
+}
+
+// Fills out from one release's notes (installer/whats_new.py: version, notice, highlights, also, mods, sections, contributors).
+// False when they are not usable, and then out holds nothing to free. The sections become one Markdown text ("## New" then its lines as bullets) for
+// ui/notes_md.
+static bool wn_release(const JNode *root, UpdWhatsNew *out, bool *empty) {
     memset(out, 0, sizeof *out);
     *empty = false;
-    JNode *root = j_parse(text, n);
     const char *ver = root ? j_str(root, "version") : NULL;
-    if (!ver || !*ver || strlen(ver) >= sizeof out->version) { j_free(root); return false; }
+    if (!ver || !*ver || strlen(ver) >= sizeof out->version) return false;
     copy_str(out->version, sizeof out->version, ver);
-    const JNode *hl = j_get(root, "highlights");
-    int titled = 0;
-    for (int i = 0; hl && hl->type == J_ARR && i < hl->n; i++) {
-        const JNode *h = &hl->kids[i];
-        const char *title = j_str(h, "title");
-        if (!title || !*title) continue;
-        if (++titled > UPD_WN_HIGHLIGHTS) continue;   // counted for the log below
-        UpdHighlight *d = &out->highlight[out->highlight_count++];
-        wn_text(d->title, sizeof d->title, title, "a highlight's title");
-        wn_text(d->text, sizeof d->text, j_str(h, "text"), "a highlight's text");   // Markdown: ui/update_ui.cpp
-        // a settings key: XCX_ and capitals, digits and _ (ui/update_ui.cpp offers Try it only for one this build has)
-        const char *set = j_str(h, "setting");
-        bool key = set && !strncmp(set, "XCX_", 4) && strlen(set) < sizeof d->setting;
-        for (const char *c = set; key && *c; c++) key = isupper((unsigned char)*c) || isdigit((unsigned char)*c) || *c == '_';
-        if (key) copy_str(d->setting, sizeof d->setting, set);
-        else if (set && *set) rt_log("update: what's new: %s names no settings key (%s): no Try it", d->title, set);
-    }
-    if (titled > UPD_WN_HIGHLIGHTS) rt_log("update: what's new has %d highlights: the first %d are shown", titled, UPD_WN_HIGHLIGHTS);
+    wn_highlight(&out->notice, j_get(root, "notice"));   // notes made before 0.3.0 have none of this, "also" and "mods"
+    out->notice.setting[0] = out->notice.opens[0] = 0;
+    out->highlight_count = wn_highlights(out->highlight, UPD_WN_CARDS, j_get(root, "highlights"), "highlights");
+    wn_lists(out, j_get(root, "also"), j_get(root, "mods"));
     const JNode *people = j_get(root, "contributors");
     for (int i = 0; people && people->type == J_ARR && i < people->n && out->people_count < UPD_WN_PEOPLE; i++) {
         const JNode *p = &people->kids[i];
@@ -1036,15 +1195,51 @@ static bool wn_parse(const char *text, size_t n, UpdWhatsNew *out, bool *empty) 
         for (int k = 0; k < lines->n; k++)
             if (lines->kids[k].type == J_STR && lines->kids[k].s[0]) { b_str(&b, "- "); b_str(&b, lines->kids[k].s); b_str(&b, "\n"); }
     }
-    j_free(root);
     if (b.bad) { free(b.p); b.p = NULL; rt_log("update: what's new: out of memory for the notes: only the highlights show"); }
     out->notes = b.p;
-    if (!out->highlight_count && !out->notes) {   // only Internal changes, say: nothing a player would read; recorded
+    if (!out->notice.title[0] && !out->highlight_count && !out->also_count && !out->mod_count && !out->notes) {   // only Internal changes, say: nothing a player would read; recorded
         rt_log("update: what's new for %s has no highlights and no changes: nothing to show", out->version);
+        free(out->mod), free(out->also);
+        out->mod = NULL, out->also = NULL;
         *empty = true;
         return false;
     }
     return true;
+}
+
+// The notes file's earlier releases (tools/gather_changelog.py with_earlier) into g_wn_earlier, newest first. One that is
+// broken, empty, repeated or not older than the file's own release is left out by itself.
+static void wn_earlier(const JNode *list, const char *own) {
+    if (!list || list->type != J_ARR || !list->n) return;
+    g_wn_earlier = calloc(UPD_WN_EARLIER, sizeof *g_wn_earlier);
+    for (int i = 0; g_wn_earlier && i < list->n; i++) {
+        UpdWhatsNew one;
+        bool empty;
+        if (list->kids[i].type != J_OBJ || !wn_release(&list->kids[i], &one, &empty)) continue;
+        int at = 0;
+        while (at < g_wn_earlier_count && upd_version_cmp(g_wn_earlier[at].version, one.version) > 0) at++;
+        const bool again = at < g_wn_earlier_count && !upd_version_cmp(g_wn_earlier[at].version, one.version);
+        if (!tag_is_stable(one.version) || upd_version_cmp(one.version, own) >= 0 || again || at == UPD_WN_EARLIER) {
+            wn_free(&one);
+            continue;
+        }
+        if (g_wn_earlier_count == UPD_WN_EARLIER) wn_free(&g_wn_earlier[--g_wn_earlier_count]);
+        memmove(&g_wn_earlier[at + 1], &g_wn_earlier[at], (size_t)(g_wn_earlier_count - at) * sizeof *g_wn_earlier);
+        g_wn_earlier[at] = one;
+        g_wn_earlier_count++;
+    }
+}
+static void wn_earlier_drop(void) {
+    while (g_wn_earlier_count) wn_free(&g_wn_earlier[--g_wn_earlier_count]);
+    free(g_wn_earlier);
+    g_wn_earlier = NULL;
+}
+static bool wn_parse(const char *text, size_t n, UpdWhatsNew *out, bool *empty) {
+    JNode *root = j_parse(text, n);
+    const bool ok = wn_release(root, out, empty);
+    if (ok || *empty) wn_earlier(j_get(root, "earlier"), out->version);   // empty: the earlier ones can still be read
+    j_free(root);
+    return ok;
 }
 
 static char *wn_seen_read(void) {
@@ -1096,21 +1291,29 @@ void upd_whats_new_init(bool driven) {
     uint64_t sz = 0;
     uint8_t *data = plat_file_read(path, &sz);
     bool empty = false;   // valid notes with nothing to show (logged by wn_parse)
-    if (data && wn_parse((const char *)data, (size_t)sz, &g_wn, &empty)) {
+    const bool usable = data && wn_parse((const char *)data, (size_t)sz, &g_wn, &empty);
+    g_wn_match = false;
+    if (usable || empty) {
         // the notes describe this version, exactly as Setup matched them (installer/whats_new.py semver): 0.3.0-rc1's
         // notes never show on 0.3.0 or the other way round, and an older whats-new.json left by hand is ignored. A
         // test's own file is shown whatever version it names
         char want[sizeof g_wn.version];
         copy_str(want, sizeof want, g_wn.version);
         want[strcspn(want, "+")] = 0;
-        g_wn_loaded = testing || !strcmp(want, g_wn_running);
-        if (!g_wn_loaded) rt_log("update: whats-new.json is for %s, not %s: not shown", g_wn.version, g_wn_running);
-    } else if (data && !empty) {
+        g_wn_match = testing || !strcmp(want, g_wn_running);
+        g_wn_loaded = g_wn_match && usable;
+        if (!g_wn_match) rt_log("update: whats-new.json is for %s, not %s: not shown", g_wn.version, g_wn_running);
+    } else if (data) {
         rt_log("update: %s is not valid, ignored", path);
     }
     free(data);
-    if (!g_wn_loaded) { free(g_wn.notes); memset(&g_wn, 0, sizeof g_wn); }
+    if (!g_wn_loaded) wn_free(&g_wn);
+    if (!g_wn_match) wn_earlier_drop();
     char *seen = wn_seen_read();
+    // the releases between the version last started on and this one: none when it is this one or a newer one
+    g_wn_skipped = 0;
+    for (int i = 0; seen && ver_parts(seen, (unsigned long long[UPD_VER_PARTS]){0}, UPD_VER_PARTS) && i < g_wn_earlier_count; i++)
+        g_wn_skipped += upd_version_cmp(g_wn_earlier[i].version, seen) > 0;
     bool first = !seen || strcmp(seen, g_wn_running) != 0;   // nothing recorded counts as first (an install
     free(seen);                                                         // from before this record existed)
     if (!first) return;
@@ -1124,6 +1327,11 @@ void upd_whats_new_init(bool driven) {
 }
 
 const UpdWhatsNew *upd_whats_new(void) { return g_wn_loaded ? &g_wn : NULL; }
+const UpdWhatsNew *upd_whats_new_at(int i) {
+    if (g_wn_loaded && !i--) return &g_wn;
+    return i >= 0 && i < g_wn_earlier_count ? &g_wn_earlier[i] : NULL;
+}
+int upd_whats_new_skipped(void) { return g_wn_skipped; }
 
 bool upd_whats_new_due(void) { return __atomic_load_n(&g_wn_due, __ATOMIC_ACQUIRE) && !wn_off(); }   // due only with notes
 

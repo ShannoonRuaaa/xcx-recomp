@@ -4,7 +4,7 @@
 #include <stdio.h>
 
 static const char *kind_name(int kind) {
-    return kind == CAT_PIC_COVER ? "cover" : "picture";
+    return kind == CAT_PIC_COVER ? "cover" : kind == CAT_PIC_SHELF ? "collection cover" : "picture";
 }
 
 uint64_t cat_media_max_bytes(int kind) { return kind == CAT_PIC_COVER ? CAT_MEDIA_COVER_BYTES : CAT_MEDIA_GALLERY_BYTES; }

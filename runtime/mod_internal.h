@@ -27,7 +27,7 @@ typedef struct {
     int require_count, rejected, enabled, api, json;   // api: 1, or 2 for game events and actions (mod_game.h); json: described by mod.json (no mod.ini)
     int in_play;   // its script may start and stop while the game runs (mods.c says so: nothing else of the mod waits for a start)
     int at_start;  // it has a part that only a start reads (mod_in_play.h)
-    int local;   // "coop": "local" (coop=local): its effects stay in this game, so co-op partners need not have it (docs/lua-mods.md)
+    int local;   // "coop": "local" (coop=local): nobody else in a co-op session needs it (docs/lua-mods.md)
     int wasm;    // its script is a WebAssembly module (mod_wasm.h); source is the file's bytes
     ModSet dependencies;
     char *source;

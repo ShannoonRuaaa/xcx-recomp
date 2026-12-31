@@ -7,6 +7,7 @@ static const Spec ANY = {.kind = K_ANY};
 static const Spec T64 = {.kind = K_TEXT, .effect = MOD_EFFECT_VALUE, .over = MOD_EFFECT_CUT, .hi = 64};
 static const Spec T96 = {.kind = K_TEXT, .effect = MOD_EFFECT_VALUE, .over = MOD_EFFECT_CUT, .hi = 96};
 static const Spec T160 = {.kind = K_TEXT, .effect = MOD_EFFECT_VALUE, .over = MOD_EFFECT_CUT, .hi = 160};
+static const Spec T399 = {.kind = K_TEXT, .effect = MOD_EFFECT_VALUE, .over = MOD_EFFECT_VALUE, .hi = 399};
 static const Spec LINK = {.kind = K_LINK, .effect = MOD_EFFECT_VALUE};
 static const Spec PICTURE = {.kind = K_PICTURE, .effect = MOD_EFFECT_VALUE};
 static const Spec LANG160 = {.kind = K_MAP, .effect = MOD_EFFECT_VALUE, .langs = 1, .item = &T160};
@@ -35,6 +36,7 @@ static const Key CARD_WORDS_KEYS[] = {
     {"name", &T96, 0},
     {"tagline", &T160, 0},
     {"points", &POINTS, 0},
+    {"saves_need", &T399, 0},
     {NULL, NULL, 0}};
 static const Spec CARD_WORDS = {.kind = K_OBJECT, .effect = MOD_EFFECT_VALUE, .keys = CARD_WORDS_KEYS};
 static const Spec CARD_LANGS = {.kind = K_MAP, .effect = MOD_EFFECT_VALUE, .langs = 1, .item = &CARD_WORDS};
@@ -64,11 +66,14 @@ static const Key CREDIT_KEYS[] = {
     {NULL, NULL, 0}};
 static const Spec CREDIT = {.kind = K_OBJECT, .effect = MOD_EFFECT_ENTRY, .keys = CREDIT_KEYS};
 static const Spec CREDITS = {.kind = K_LIST, .effect = MOD_EFFECT_VALUE, .over = MOD_EFFECT_CUT, .hi = 8, .item = &CREDIT};
-static const Spec SAVES_WHICH = {.kind = K_WORD, .effect = MOD_EFFECT_VALUE, .words = "|none|"};
+static const Spec SAVES_WHICH = {.kind = K_WORD, .effect = MOD_EFFECT_SAVES, .words = "|every|new|marked|none|"};
+static const Spec SAVES_FLAG = {.kind = K_NAME, .effect = MOD_EFFECT_SAVES, .over = MOD_EFFECT_SAVES, .lo = 1, .hi = 95};
 static const Key SAVES_NEED_KEYS[] = {
     {"which", &SAVES_WHICH, KEY_NEED},
+    {"flag", &SAVES_FLAG, 0},
+    {"text", &T399, 0},
     {NULL, NULL, 0}};
-static const Spec SAVES_NEED = {.kind = K_OBJECT, .effect = MOD_EFFECT_VALUE, .keys = SAVES_NEED_KEYS};
+static const Spec SAVES_NEED = {.kind = K_OBJECT, .effect = MOD_EFFECT_SAVES, .keys = SAVES_NEED_KEYS};
 static const Spec SCOPE = {.kind = K_WORD, .effect = MOD_EFFECT_DEFAULT, .words = "|all|save|"};
 static const Spec COOP = {.kind = K_WORD, .effect = MOD_EFFECT_DEFAULT, .words = "|shared|local|never|"};
 static const Spec APPLIES = {.kind = K_WORD, .effect = MOD_EFFECT_DEFAULT, .words = "|live|area|load|restart|"};
@@ -311,6 +316,7 @@ static const Key POSITIONS_KEYS[] = {
     {NULL, NULL, 0}};
 static const Spec POSITIONS = {.kind = K_OBJECT, .effect = MOD_EFFECT_VALUE, .keys = POSITIONS_KEYS};
 static const Spec API = {.kind = K_WHOLE, .effect = MOD_EFFECT_SCRIPT, .lo = 1, .hi = 2};
+static const Spec BUILD = {.kind = K_WORD, .effect = MOD_EFFECT_MOD, .words = "|facial-hair|"};
 static const Key TOP_KEYS[] = {
     {"id", &TOP_ID, 0},
     {"name", &T96, 0},
@@ -333,6 +339,7 @@ static const Key TOP_KEYS[] = {
     {"menu", &ANY, 0},
     {"positions", &POSITIONS, 0},
     {"api", &API, 0},
+    {"build", &BUILD, 0},
     {"features", &FEATURES, 0},
     {"options", &OPTIONS, 0},
     {"variants", &VARIANTS, 0},

@@ -237,8 +237,9 @@ twice and hold as many back, 40 rooms of three each: 0.7 s on average until ever
 - The links keep out everyone without the secret, not members. Every member can derive every pair's password, and all
   traffic between two joiners passes the creator's hub, so the creator, or a member that sits on the path between two
   others, can stand between them and read or change what they send each other.
-- No router is asked to open a port. The creator's port has to be reachable from the joiners.
-- Two computers have not been tried yet, and no frame rate was measured. The tests run on one computer.
+- No router is asked to open a port (UPnP, NAT-PMP), and two games behind routers do not open a way to each other. The
+  creator's port has to be reachable from the joiners.
+- IPv4 only: the sockets, and the addresses in an invite.
 
 **Cost.** The exchange takes about 3 ms of each end's processor time, on the transport's thread; the game's thread
 waits for none of it (its longest poll in the test went from 4.2 ms to 0.6 ms when the two stopped sharing a lock).
@@ -246,8 +247,6 @@ Sending a full datagram costs the game's thread 1.5 µs more than `loopback` ([l
 
 ## What is not here yet
 
-- The game does not call it. The backend object the game talks to (capacity, send, the packet count per pass) is
-  connected in the adapter's pull requests.
 - Help for a creator behind a router: the port is passed on by hand ([invite.md](invite.md)).
 - `relay`, another backend below the same five functions.
 - A kick. The hub has it; the transport gets a call for it when the session layer has a use.

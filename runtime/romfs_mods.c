@@ -44,9 +44,12 @@
 // (romfs_mods_priority), which says why. So is a mod that gives something it adds a number of its own
 // (mod_strict_refused, runtime/mod_strict.c). Each rebuild decides once per mod (romfs_mods_unmet), and everything that
 // reads the enabled mods uses that verdict until the next one.
+#include "mod_boot.h"
 #include "mod_data_pages.h"
 #include "mod_id_rule.h"
 #include "mod_ids.h"
+#include "mod_room.h"
+#include "mods.h"
 #include "mod_state.h"
 #include "mod_variants.h"
 #include "mod_strict.h"
@@ -158,6 +161,7 @@ typedef struct {
     char key[1024];
     size_t klen;
     const char *id;                        // the mod being walked
+    int made;                              // in the files the game made for it (romfs_mods_builder)
     int tables;                            // only the data tables (bdat/): the next start's view
     uint32_t *slots;                       // v by key: index + 1, 0 empty; a power of two of them, at most half full
     size_t nslots;
@@ -273,6 +277,7 @@ static size_t slot_of(const Walk *w, const char *key) {
 }
 
 static int add_file(Walk *w) {
+    if (w->made && keeps_every_copy(w->key)) return 1;   // those are found by their mod's folder, which made files are not in
     if (2 * (w->n + 1) > w->nslots) {   // twice the slots, every entry placed again
         size_t n = w->nslots ? w->nslots * 2 : 1024;
         uint32_t *slots = calloc(n, sizeof *slots);
@@ -352,34 +357,79 @@ static uint32_t generation;
 static const RomfsModsBuilder *builder;
 void romfs_mods_builder(const RomfsModsBuilder *b) { __atomic_store_n(&builder, b, __ATOMIC_RELEASE); }
 
+static const RomfsModsBuilder *builder_of(const char *id, char dir[4200]) {
+    const RomfsModsBuilder *b = __atomic_load_n(&builder, __ATOMIC_ACQUIRE);
+    return b && snprintf(dir, 4200, "%s/%s", root, id) < 4200 ? b : NULL;
+}
+int romfs_mods_making(const char *id, RomfsMaking *out) {
+    char dir[4200];
+    const RomfsModsBuilder *b = id && valid_id(id, strlen(id)) && mods_root() ? builder_of(id, dir) : NULL;
+    return b && b->making ? b->making(dir, out) : 0;
+}
+void romfs_mods_unmake(const char *id, const char *now) {
+    char dir[4200];
+    const RomfsModsBuilder *b = id && valid_id(id, strlen(id)) && mods_root() ? builder_of(id, dir) : NULL;
+    if (b && b->unmake) b->unmake(dir, now);
+}
+
 // Why the mod in folder id is left out: mod_requires_unmet's answer (1, 2) with what it needs in why, or
 // ROMFS_MOD_NUMBERED with the file, the number and the fix (mod_strict_refused; a mod that needs something the build
 // lacks is told that first); 0 loaded. *later: as mod_strict_refused's.
 // Then, for a mod that is all or nothing or names its game versions (runtime/mod_whole.c), ROMFS_MOD_VERSION or
 // ROMFS_MOD_UNFIT, or for any mod ROMFS_MOD_VARIANTS (its variants can't be used); its files are looked at only with
 // files (the rebuild: mod_whole.h says why). Last, for a mod let in so far, ROMFS_MOD_BUILDING, _UNBUILT or _READY.
-static int judge(const char *id, char *why, size_t cap, int *later, int files) {
+static int judge_files(const char *id, char *why, size_t cap, int *later, int files) {
     if (later) *later = 0;
     int unmet = mod_requires_unmet(id, why, cap);
     if (unmet) return unmet;
     if (mod_strict_refused(id, why, cap, later)) return ROMFS_MOD_NUMBERED;
     int wait = 0, whole = mod_whole_refused(id, why, cap, &wait, files);
     if (later) *later |= wait;
+    return romfs_mods_unmet_of(whole);
+}
+static int judge(const char *id, char *why, size_t cap, int *later, int files) {
+    const int unmet = judge_files(id, why, cap, later, files);
     const RomfsModsBuilder *b = __atomic_load_n(&builder, __ATOMIC_ACQUIRE);
     char dir[4200];
-    if (whole || !b || (size_t)snprintf(dir, sizeof dir, "%s/%s", root, id) >= sizeof dir) return romfs_mods_unmet_of(whole);
+    if (unmet || !b || (size_t)snprintf(dir, sizeof dir, "%s/%s", root, id) >= sizeof dir) return unmet;
     const int built = b->state(dir, why, cap);
     return built == 1 ? ROMFS_MOD_BUILDING : built == 3 ? ROMFS_MOD_READY : built ? ROMFS_MOD_UNBUILT : 0;
 }
+
+// A co-op room (mod_room.h): the runtime library has these stand in where nothing else says (tests); the game has online_route.c's and
+// mod_catalog_running.c's.
+__attribute__((weak)) int mod_room_on(void) { return 0; }
+__attribute__((weak)) int mod_room_never(const char *folder) { return (void)folder, 0; }
+__attribute__((weak)) void rt_mods_look_again(void) {}   // runtime/mods.c
+
+// judge's answer for this run, where a mod it lets in may still have to wait for a co-op room to be over: ROMFS_MOD_ROOM. The next start
+// (next_view) has no room.
+static int judge_now(const char *id, char *why, size_t cap, int *later, int files) {
+    const int unmet = judge(id, why, cap, later, files);
+    if (unmet || !mod_room_keeps_out(id)) return unmet;
+    if (why && cap) snprintf(why, cap, "it isn't for co-op, and a co-op room is on");
+    return ROMFS_MOD_ROOM;
+}
+int romfs_mods_would(const char *folder, char *why, size_t cap, int *later) { return judge_files(folder, why, cap, later, 0); }
 
 // The verdicts of the last rebuild (judge's answer and reason for each mod it looked at), so
 // every reader of the enabled mods and the Mods tab agree with the file map until the next rebuild; judged under
 // check_lock while the list is walked, published under lock with the map.
 #define JUDGED_CAP MOD_CAP
-typedef struct { char id[65]; int unmet, later; char why[ROMFS_MOD_WHY]; } Judged;   // later: judged again soon
+// later: judged again soon. was_in: it isn't for co-op and was let in with no room on, so it keeps rooms out and none puts it out
+typedef struct { char id[65]; int unmet, later, was_in; char why[ROMFS_MOD_WHY]; } Judged;
 static Judged judging[JUDGED_CAP], judged[JUDGED_CAP];
 static int njudging, njudged;
 #define OVER_WHY "%d mods of game files are on above it, the most at once"   // why a mod past MOD_CAP is left out
+// Whether a mod that isn't for co-op was in before there was a room. A look at the mods between a card's question and its answer must not
+// put it out: the room would open, with what the game read of it at the start still in use. Under check_lock, as rebuild.
+static int in_before_room(const char *id) {
+    for (int i = 0; i < njudged; i++)
+        if (!strcmp(judged[i].id, id)) return !judged[i].unmet && judged[i].was_in;
+    return 0;
+}
+
+static int room_waits;    // a mod is left out for a co-op room: looked at again when that is over (room_over)
 static int judge_again;   // a mod's verdict needs the game's tables, which the last rebuild came too early for
 
 // mods/mod-status.txt: each enabled mod's verdict at the last look at the list, for XCX-Setup (installer/mods.py),
@@ -391,6 +441,7 @@ static int judge_again;   // a mod's verdict needs the game's tables, which the 
 // over: the nover mods past MOD_CAP, a line each (NULL: none).
 static void write_status(const Judged *j, int n, const char *over, int nover) {
     size_t cap = 200 + (size_t)n * (sizeof j->id + sizeof j->why + 120) + (size_t)nover * 200;
+    if (mod_boot_without_mods()) return;   // the file keeps what the last start with mods said
     char *text = malloc(cap), path[4200];
     if (!text) return;
     size_t w = (size_t)snprintf(text, cap, "# Written by xcx.exe at each look at romfs-enabled.txt: mod, state, reason\n");
@@ -429,6 +480,8 @@ static void write_status(const Judged *j, int n, const char *over, int nover) {
     free(text);
 }
 
+static void ask_rebuild(void);
+
 // Under check_lock.
 static void rebuild(const char *list) {
     Walk w = {0};
@@ -436,7 +489,7 @@ static void rebuild(const char *list) {
     char line[256];
     static char ids[MOD_CAP][65];
     njudging = 0;
-    int again = 0;
+    int again = 0, room = 0;
     char *over = NULL;   // the mods past MOD_CAP, "<id>\n" each
     size_t over_len = 0;
     int nover = 0;
@@ -469,13 +522,17 @@ static void rebuild(const char *list) {
                 continue;
             }
             char why[ROMFS_MOD_WHY];
-            int later = 0, unmet = valid ? judge(line, why, sizeof why, &later, 1) : 0;
+            int later = 0, unmet = valid ? judge_now(line, why, sizeof why, &later, 1) : 0;
+            const int was_in = (!unmet || unmet == ROMFS_MOD_ROOM) && in_before_room(line);   // also when the room opens later in this look
+            if (was_in) unmet = 0;
             again |= later;
+            room |= unmet == ROMFS_MOD_ROOM;
             if (valid) {
                 Judged *j = &judging[njudging++];
                 memcpy(j->id, line, n + 1);
                 j->unmet = unmet;
                 j->later = later;
+                j->was_in = was_in;
                 snprintf(j->why, sizeof j->why, "%s", unmet ? why : "");
             }
             char reason[ROMFS_MOD_WHY + 120];
@@ -495,9 +552,12 @@ static void rebuild(const char *list) {
                 int nv = mod_state_variants(line, vars, MOD_MANIFEST_VARIANTS, vwhy, sizeof vwhy);
                 int len = snprintf(w.host, sizeof w.host, "%s/%s/romfs", root, line);
                 int base = len > 0 && (size_t)len < sizeof w.host && plat_fs_kind(w.host) == PLAT_FS_DIR;
+                char made[1300], built[4200];
+                const RomfsModsBuilder *b = builder_of(line, built);
+                const int has_made = nv >= 0 && b && b->files && b->files(built, made, sizeof made);
                 if (nv < 0) {
                     rt_log("romfs mods: %s not applied: a variant can't be used: %s", line, vwhy);
-                } else if (base || nv > 0) {   // romfs/ may be missing when every file is a variant's
+                } else if (base || nv > 0 || has_made) {   // romfs/ may be missing when every file is a variant's
                     snprintf(vars[nv], sizeof vars[nv], "romfs");
                     w.id = line;
                     for (int v = 0; v <= nv; v++) {
@@ -508,6 +568,12 @@ static void rebuild(const char *list) {
                         if (v < nv ? !mod_state_variant_dir(root, line, vars[v]) : !base) continue;   // judge says so
                         if (v < nv) rt_log("romfs mods: %s: variant %s used", line, vars[v]);
                         plat_fs_list(w.host, walk_entry, &w);
+                    }
+                    if (has_made) {   // last: a file of the mod's own wins over one made for it
+                        w.hlen = (size_t)snprintf(w.host, sizeof w.host, "%s/romfs", made);
+                        w.klen = 0, w.key[0] = 0, w.made = 1;
+                        plat_fs_list(w.host, walk_entry, &w);
+                        w.made = 0;
                     }
                     memcpy(ids[mods], line, n + 1);
                     mods++;
@@ -563,9 +629,12 @@ static void rebuild(const char *list) {
         gimk_patches++;
     }
     files_gen++;
+    int held = room;   // now, or until this look
+    for (int i = 0; i < njudged; i++) held |= judged[i].unmet == ROMFS_MOD_ROOM;
     memcpy(judged, judging, (size_t)njudging * sizeof *judged);
     njudged = njudging;
     __atomic_store_n(&judge_again, again, __ATOMIC_RELEASE);
+    __atomic_store_n(&room_waits, room, __ATOMIC_RELEASE);
     memcpy(order, ids, sizeof order);
     norder = mods;
     int ngone = nmerged;
@@ -582,6 +651,24 @@ static void rebuild(const char *list) {
     free(gone);
     for (size_t i = 0; i < nold; i++) free_file(&old[i]);
     free(old);
+    // the script host reads the lists only when told to: from here on it knows of the script that waits, and starts it when the room is over,
+    // or that it is off the list again
+    if (held) rt_mods_look_again();
+    // a room that opened after a mod was let in and before the map said so didn't see it (mod_room.h): judged again. One that opens from here on
+    // sees the map as it is now: what is in and isn't for co-op keeps it out
+    const int room_now = mod_room_on();
+    for (int i = 0; i < njudging; i++) {
+        if (judging[i].unmet) continue;
+        const int never = mod_room_never(judging[i].id);
+        if (never == judging[i].was_in) continue;
+        if (room_now) {
+            if (never) ask_rebuild();
+            continue;
+        }
+        plat_mutex_lock(&lock);
+        judged[i].was_in = never;
+        plat_mutex_unlock(&lock);
+    }
     write_status(judging, njudging, over, nover);
     free(over);
     if (nover) rt_log("romfs mods: %d mod%s left out: at most %d are on at once, the first ones of romfs-enabled.txt", nover,
@@ -595,10 +682,16 @@ static void rebuild(const char *list) {
                "and records (placement-files.md): %s%s", gimk_patches, gimk_names, gimk_more ? ", ..." : "");
 }
 
+// The mods left out for a co-op room come in now that it is over: judged again at the next check.
+static void room_over(void) {
+    if (__atomic_load_n(&room_waits, __ATOMIC_ACQUIRE) && !mod_room_on() && __atomic_exchange_n(&room_waits, 0, __ATOMIC_ACQ_REL)) ask_rebuild();
+}
+
 // Reads romfs-enabled.txt again when CHECK_MS passed, and rebuilds when it changed. One thread checks at a time;
 // the others go on with the current map. look (the Mods tab's refresh): also look at the mod files.
 // Nothing is merged here: the game's own reads come this way, in play too (romfs_mods_next does it, for the catalog).
 static void check(int look) {
+    room_over();
     uint64_t now = plat_now_ms();
     int timed = now >= __atomic_load_n(&next_check_ms, __ATOMIC_RELAXED);
     // A mod waits for the game's files: looked at again as soon as they are there, before a table is served. A thread
@@ -625,7 +718,7 @@ static void check(int look) {
         static char buf[LIST_CAP + 2];   // under check_lock
         snprintf(path, sizeof path, "%s/romfs-enabled.txt", root);
         int64_t len = -1;
-        PlatFile *f = plat_file_open(path);
+        PlatFile *f = mod_boot_without_mods() ? NULL : plat_file_open(path);   // without mods: as if there were no list
         if (f) {
             len = plat_file_pread(f, buf, LIST_CAP + 1, 0);
             plat_file_close(f);
@@ -1488,7 +1581,7 @@ int romfs_mods_unmet(const char *id, char *why, size_t cap) {
     }
     plat_mutex_unlock_shared(&lock);
     // a mod the last rebuild did not look at (the list changed since, or before the first look): its mod.json now
-    return unmet >= 0 ? unmet : judge(id, why, cap, NULL, 0);
+    return unmet >= 0 ? unmet : judge_now(id, why, cap, NULL, 0);
 }
 
 // The ids romfs-enabled.txt lists, in its order, each once; with loaded, the first MOD_CAP of them without those left out
@@ -1518,7 +1611,7 @@ static int read_enabled(char (*ids)[65], int cap, int loaded) {
                 memcpy(ids[n], p, len);
                 ids[n][len] = 0;
                 int unmet = loaded ? romfs_mods_unmet(ids[n], NULL, 0) : 0;
-                if (!unmet || (loaded == 2 && (unmet == ROMFS_MOD_UNFIT || unmet == ROMFS_MOD_VARIANTS || unmet == ROMFS_MOD_BUILDING || unmet == ROMFS_MOD_UNBUILT || unmet == ROMFS_MOD_READY))) n++;
+                if (!unmet || (loaded == 2 && (unmet == ROMFS_MOD_UNFIT || unmet == ROMFS_MOD_VARIANTS || unmet == ROMFS_MOD_BUILDING || unmet == ROMFS_MOD_UNBUILT || unmet == ROMFS_MOD_READY || unmet == ROMFS_MOD_ROOM))) n++;
             }
         }
         if (!e) break;
@@ -1530,8 +1623,14 @@ static int read_enabled(char (*ids)[65], int cap, int loaded) {
 
 const char *romfs_mods_dir(void) { return mods_root() ? root : NULL; }
 
-int romfs_mods_enabled(char (*ids)[65], int cap) { return mods_root() ? read_enabled(ids, cap, 1) : 0; }
-int romfs_mods_numbered(char (*ids)[65], int cap) { return mods_root() ? read_enabled(ids, cap, 2) : 0; }
+// Which mods run: none in a start without mods (mod_boot.h). romfs_mods_priority and the switches below are the player's
+// own list, which stays as it is.
+int romfs_mods_enabled(char (*ids)[65], int cap) {
+    return mods_root() && !mod_boot_without_mods() ? read_enabled(ids, cap, 1) : 0;
+}
+int romfs_mods_numbered(char (*ids)[65], int cap) {
+    return mods_root() && !mod_boot_without_mods() ? read_enabled(ids, cap, 2) : 0;
+}
 uint32_t romfs_mods_generation(void) { return __atomic_load_n(&generation, __ATOMIC_RELAXED); }
 
 void romfs_mods_reload(void) {
@@ -1540,6 +1639,7 @@ void romfs_mods_reload(void) {
 }
 
 int romfs_mods_settled(void) {
+    room_over();
     if (__atomic_load_n(&asked, __ATOMIC_ACQUIRE) != __atomic_load_n(&answered, __ATOMIC_ACQUIRE)) romfs_mods_check_files();
     return __atomic_load_n(&asked, __ATOMIC_ACQUIRE) == __atomic_load_n(&answered, __ATOMIC_ACQUIRE);
 }
@@ -1629,9 +1729,9 @@ static int is_mod_line(const char *line) { return line[0] != '#' && valid_id(lin
 
 int romfs_mods_set(const char *id, int on) {
     if (!mods_root() || !id || !valid_id(id, strlen(id))) return 0;
-    const RomfsModsBuilder *b = on ? __atomic_load_n(&builder, __ATOMIC_ACQUIRE) : NULL;
     char dir[4200];
-    if (b && (size_t)snprintf(dir, sizeof dir, "%s/%s", root, id) < sizeof dir) b->again(dir);
+    const RomfsModsBuilder *b = builder_of(id, dir);
+    if (b && on) b->again(dir);
     char (*lines)[LINE_LEN] = malloc((LINE_CAP + 1) * sizeof *lines);
     int n = lines ? read_lines(lines, LINE_CAP) : -1, at = -1, k = 0;
     if (n < 0) {
@@ -1687,11 +1787,18 @@ int romfs_mods_set(const char *id, int on) {
     }
     int ok = write_lines(lines, n);
     free(lines);
+    if (ok && !on && b && b->off) b->off(dir);
     if (ok) {   // read it now: a feature that follows its mod live must not wait until the game opens a file
         ask_rebuild();   // also for a list that is as it was at the last look: a mod turned off and on at once is judged again
         plat_mutex_lock(&check_lock);   // another thread's look, which may have read the list before: over first
         plat_mutex_unlock(&check_lock);
-        maybe_reload();
+        // Another thread may get in between: its look is over too when this returns. It reads the new list, unless it had
+        // found before the change that none was due: then once more. A few times at most: others may go on asking.
+        for (int i = 0; i < 4 && (!i || __atomic_load_n(&asked, __ATOMIC_ACQUIRE) != __atomic_load_n(&answered, __ATOMIC_ACQUIRE)); i++) {
+            maybe_reload();
+            plat_mutex_lock(&check_lock);
+            plat_mutex_unlock(&check_lock);
+        }
     }
     rt_log("romfs mods: %s turned %s from the menu%s", id, on ? "on" : "off", ok ? "" : " (the list could not be written)");
     return ok;
@@ -2047,6 +2154,7 @@ int romfs_mods_premerge_state(void) {
 }
 
 int romfs_mods_next(void) {
+    if (mod_boot_without_mods()) return ROMFS_NEXT_LATER;
     maybe_reload();
     next_look();
     plat_mutex_lock_shared(&lock);
@@ -2129,5 +2237,39 @@ int romfs_mods_move_to(const char *id, int place) {
     rt_log("romfs mods: %s moved from place %d to %d in the priority list from the menu%s", id, from + 1, place + 1,
            ok ? "" : " (the list could not be written)");
     __atomic_store_n(&next_check_ms, 0, __ATOMIC_RELAXED);
+    return ok;
+}
+
+int romfs_mods_set_order(const char (*ids)[65], int count) {
+    if (!mods_root() || !ids) return 0;
+    char (*lines)[LINE_LEN] = malloc(LINE_CAP * sizeof *lines);
+    int n = lines ? read_lines(lines, LINE_CAP) : -1, slot[LINE_CAP], nslots = 0, k = 0, moved = 0;
+    if (n < 0) {
+        free(lines);
+        return 0;
+    }
+    for (int i = 0; i < n; i++) {   // the lines the named mods take up now; of a mod listed twice the first counts
+        int named = 0;
+        for (int a = 0; is_mod_line(lines[i]) && a < count && !named; a++) named = !strcmp(lines[i], ids[a]);
+        for (int j = 0; j < nslots && named; j++) named = strcmp(lines[slot[j]], lines[i]) != 0;
+        if (named) slot[nslots++] = i;
+    }
+    char (*put)[65] = malloc(((size_t)nslots + 1) * sizeof *put);
+    for (int a = 0; put && a < count && k < nslots; a++) {
+        int listed = 0, before = 0;
+        for (int i = 0; i < nslots; i++) listed |= !strcmp(lines[slot[i]], ids[a]);
+        for (int i = 0; i < k; i++) before |= !strcmp(put[i], ids[a]);
+        if (listed && !before) snprintf(put[k++], sizeof put[0], "%s", ids[a]);
+    }
+    for (int i = 0; put && i < k; i++) {
+        if (!strcmp(lines[slot[i]], put[i])) continue;
+        moved = 1;
+        snprintf(lines[slot[i]], sizeof lines[0], "%s", put[i]);
+    }
+    int ok = !put ? 0 : moved ? write_lines(lines, n) : -1;
+    free(put);
+    free(lines);
+    if (moved)
+        rt_log("romfs mods: %d mods put in a profile's order%s", nslots, ok ? "" : " (the list could not be written)");
     return ok;
 }

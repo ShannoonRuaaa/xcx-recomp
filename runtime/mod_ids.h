@@ -89,8 +89,18 @@ typedef struct {
 #define MOD_MANIFEST_REGIONS 16   // regions a mod.json may name
 #define MOD_MANIFEST_VERSIONS 8   // game versions a mod.json may name
 
+// "saves_need" (docs/mod-state.md, "Saves that need a mod"): which saves need the mod that declares it
+enum { MOD_SAVES_NONE = 0, MOD_SAVES_EVERY, MOD_SAVES_NEW, MOD_SAVES_MARKED };
+#define MOD_SAVES_TEXT 400        // its "text", with its NUL
+
 typedef struct {
     char id[64], version[32];
+    char name[96];             // the top-level "name" as written, "" when there is none (or one the mod state can't keep)
+    int script;                // 1: a top-level "script" names a .lua file (runtime/mod_package.c, json_manifest)
+    // "saves_need": MOD_SAVES_*, the flag of MOD_SAVES_MARKED, and the text as written (JSON escapes kept). One this
+    // build can't use leaves saves_which at MOD_SAVES_NONE, with why in saves_bad ("" when fine or not there)
+    int saves_which;
+    char saves_flag[MOD_ID_NAME], saves_text[MOD_SAVES_TEXT], saves_bad[200];
     char features[MOD_MANIFEST_FEATURES][64];
     int nfeatures;
     ModFeatureOption *options; // malloc'd: "options" (mod_state_option)

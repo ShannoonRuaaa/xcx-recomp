@@ -10,6 +10,7 @@
 #include "mod_catalog_card.h"
 #include "mod_catalog_source.h"
 #include "mod_catalog_deps.h"
+#include "mod_ids.h"
 #include "text_clean.h"
 #include "ui_text.h"
 
@@ -26,6 +27,7 @@ typedef struct {
     int bad;
     CatWarn warn;
     void *ctx;
+    char *saves_tr;   // the card's translated "saves_need" sentence: it may come before the key itself
     char *name_tr;    // the card's translated name: "name" itself may come after the card
 } J;
 
@@ -442,27 +444,47 @@ static void path(J *j, const char *key, char *out) {
     memcpy(out, p, CAT_PATH);
 }
 
-// "saves_need" with "which": "none" and nothing else to ask about: the mod says that saves keep working without it.
+// A "saves_need" sentence. One that is too long is left out whole, as the runtime does: half a sentence about the
+// player's saves would mislead.
+static void saves_text(J *j, const char *key, char out[CAT_SAVES_TEXT]) {
+    int flaws = 0;
+    out[0] = 0;
+    if (!at(j, '"')) {
+        wrong(j, key, "a sentence");
+        return;
+    }
+    if (!str(j, out, CAT_SAVES_TEXT, &flaws)) return;
+    if (flaws & STR_BAD) say(j, "\"%s\" is not UTF-8 text (save mod.json as UTF-8); left out", key), out[0] = 0;
+    else if (flaws) say(j, "\"%s\" is longer than %d bytes; left out", key, CAT_SAVES_TEXT - 1), out[0] = 0;
+    text_clean(out, 0);
+}
+
+// "saves_need": {"which", "flag", "text"}. The runtime's reader has the last word on it (mod_state.c read_saves_need;
+// mod_catalog_source.c asks it), so only what can be seen here is checked.
 static void saves_need(J *j, CatRow *r) {
-    char k[16], w[16] = "";
-    int n = 0, flag = 0;
-    r->saves_safe = 0;
+    static const char *const words[] = {"", "every", "new", "marked"};
+    char k[16], w[16] = "", flag[MOD_ID_NAME] = "";
+    int n = 0;
+    r->saves_which = MOD_SAVES_NONE, r->saves_text[0] = 0, r->saves_safe = 0;
     if (!open(j, '{')) {
         wrong(j, "saves_need", "an object");
         return;
     }
     while (member(j, &n, k, sizeof k)) {
         if (!strcmp(k, "which")) text(j, "saves_need.which", w, sizeof w);
-        else {
-            if (!strcmp(k, "flag")) flag = 1;
-            if (!skip(j, 2)) return;
-        }
+        else if (!strcmp(k, "flag")) text(j, "saves_need.flag", flag, sizeof flag);
+        else if (!strcmp(k, "text")) saves_text(j, "saves_need.text", r->saves_text);
+        else if (!skip(j, 2)) return;
         if (j->bad) return;
     }
-    r->saves_safe = !strcmp(w, "none") && !flag;
+    for (int i = MOD_SAVES_EVERY; i <= MOD_SAVES_MARKED; i++)
+        if (!strcmp(w, words[i])) r->saves_which = i;
+    if ((r->saves_which == MOD_SAVES_MARKED) != (flag[0] != 0)) r->saves_which = MOD_SAVES_NONE;
+    r->saves_safe = !strcmp(w, "none") && !flag[0];
+    if (r->saves_safe) r->saves_text[0] = 0;   // nothing asks
 }
 
-// The card's "text": {lang: {name, tagline, points, perf, perf_deck}}; only lang's is kept.
+// The card's "text": {lang: {name, tagline, points, saves_need, perf, perf_deck}}; only lang's is kept.
 typedef struct {
     char tagline[CAT_LINE];
     char points[CAT_POINTS][CAT_LINE];
@@ -495,6 +517,7 @@ static void translations(J *j, const char *lang, Tr *tr) {
             if (!strcmp(k, "tagline")) tr->has_tagline = text(j, "text.tagline", tr->tagline, sizeof tr->tagline);
             else if (!strcmp(k, "points")) points(j, tr->points, &tr->point_count);
             else if (!strcmp(k, "name") && j->name_tr) text(j, "text.name", j->name_tr, CAT_NAME);
+            else if (!strcmp(k, "saves_need") && j->saves_tr) saves_text(j, "text.saves_need", j->saves_tr);
             else if (!strcmp(k, "perf")) text(j, "text.perf", tr->perf, sizeof tr->perf);
             else if (!strcmp(k, "perf_deck")) text(j, "text.perf_deck", tr->perf_deck, sizeof tr->perf_deck);
             else if (!skip(j, 3)) return;
@@ -718,49 +741,58 @@ void cat_card_defaults(CatRow *r, const char *id) {
     r->scope = CAT_SCOPE_ALL, r->coop = CAT_COOP_UNKNOWN, r->applies = CAT_APPLIES_LIVE;
 }
 
-int cat_card_json(CatRow *r, const char *json, size_t n, const char *lang, CatWarn warn, void *ctx) {
+// t: the row as read so far, for the caller to keep or drop.
+static int read_json(CatRow *t, const char *json, size_t n, const char *lang, CatWarn warn, void *ctx) {
     static const char *const scopes[] = {"all", "save", NULL}, *const coops[] = {"shared", "local", "\x01", "never", NULL},   // by CAT_COOP_*: no word means unknown
                              *const applies[] = {"live", "area", "load", "restart", NULL};
-    static CatRow t;   // the row as read so far: r changes only when the whole file is JSON (one reader at a time)
-    char name_tr[CAT_NAME] = "";
-    J j = {json, json + n, 0, warn, ctx, name_tr};
+    char saves_tr[CAT_SAVES_TEXT] = "", name_tr[CAT_NAME] = "";
+    J j = {json, json + n, 0, warn, ctx, saves_tr, name_tr};
     if (!json) return 0;
     if (n >= 3 && !memcmp(json, "\xef\xbb\xbf", 3)) j.p += 3;   // a byte order mark, as Notepad writes
     if (lang && !strcmp(lang, "en")) lang = NULL;   // English is the card itself
-    t = *r;
     int count = 0;
     char k[24];
     if (!open(&j, '{')) return 0;
     while (member(&j, &count, k, sizeof k)) {
-        if (!strcmp(k, "card")) card(&j, &t, lang);
-        else if (!strcmp(k, "scope")) choice(&j, "scope", scopes, &t.scope);
-        else if (!strcmp(k, "coop")) choice(&j, "coop", coops, &t.coop);   // the Lua host's words (mod_package.c)
-        else if (!strcmp(k, "applies")) choice(&j, "applies", applies, &t.applies);
-        else if (!strcmp(k, "saves_need")) saves_need(&j, &t);
-        else if (!strcmp(k, "depends")) deps(&j, "depends", NULL, t.needs, &t.need_count);
-        else if (!strcmp(k, "conflicts")) deps(&j, "conflicts", t.id, t.conflicts, &t.conflict_count);
+        if (!strcmp(k, "card")) card(&j, t, lang);
+        else if (!strcmp(k, "scope")) choice(&j, "scope", scopes, &t->scope);
+        else if (!strcmp(k, "coop")) choice(&j, "coop", coops, &t->coop);   // the Lua host's words (mod_package.c)
+        else if (!strcmp(k, "applies")) choice(&j, "applies", applies, &t->applies);
+        else if (!strcmp(k, "saves_need")) saves_need(&j, t);
+        else if (!strcmp(k, "depends")) deps(&j, "depends", NULL, t->needs, &t->need_count);
+        else if (!strcmp(k, "conflicts")) deps(&j, "conflicts", t->id, t->conflicts, &t->conflict_count);
         else if (!strcmp(k, "name")) {
             char s[CAT_NAME];
-            if (some_text(&j, "name", s, sizeof s)) memcpy(t.name, s, sizeof s);
+            if (some_text(&j, "name", s, sizeof s)) memcpy(t->name, s, sizeof s);
         } else if (!strcmp(k, "tutorial") && at(&j, '{')) {
-            t.flags |= CAT_F_TUTORIAL;   // its pages are tutorials_mod.c's; the rows' source keeps this for our mods only
+            t->flags |= CAT_F_TUTORIAL;   // its pages are tutorials_mod.c's; the rows' source keeps this for our mods only
             if (!skip(&j, 1)) break;
-        } else if (!strcmp(k, "version") && !t.version[0]) version_text(&j, t.version);
+        } else if (!strcmp(k, "version") && !t->version[0]) version_text(&j, t->version);
         else if (!skip(&j, 1)) break;
         if (j.bad) break;
     }
     ws(&j);
     if (j.bad || j.p != j.e) return 0;
-    if (name_tr[0] && strcmp(name_tr, t.name)) {   // the name before it stays for search
-        memcpy(t.name_en, t.name, sizeof t.name_en);
-        memcpy(t.name, name_tr, sizeof name_tr);
+    if (t->saves_which && saves_tr[0]) memcpy(t->saves_text, saves_tr, sizeof saves_tr);
+    if (name_tr[0] && strcmp(name_tr, t->name)) {   // the name before it stays for search
+        memcpy(t->name_en, t->name, sizeof t->name_en);
+        memcpy(t->name, name_tr, sizeof name_tr);
     }
-    *r = t;
     return 1;
 }
 
+int cat_card_json(CatRow *r, const char *json, size_t n, const char *lang, CatWarn warn, void *ctx) {
+    CatRow *t = malloc(sizeof *t);   // r changes only when the whole file is JSON; not on the stack, which is small on some threads
+    if (!t) return 0;
+    *t = *r;
+    const int ok = read_json(t, json, n, lang, warn, ctx);
+    if (ok) *r = *t;
+    free(t);
+    return ok;
+}
+
 unsigned cat_card_traits(const char *json, size_t n, int *live) {
-    J j = {json, json + n, 0, NULL, NULL, NULL};
+    J j = {json, json + n, 0, NULL, NULL, NULL, NULL};
     *live = 0;
     CatRow *r = json ? calloc(1, sizeof *r) : NULL;   // only its categories and co-op are read
     if (!r) return 0;
@@ -850,7 +882,7 @@ static void ini_requires(J *j, CatRow *r, const char *v, const char *end) {
 }
 
 void cat_card_ini(CatRow *r, const char *ini, size_t n, CatWarn warn, void *ctx) {
-    J j = {ini, ini ? ini + n : NULL, 0, warn, ctx, NULL};
+    J j = {ini, ini ? ini + n : NULL, 0, warn, ctx, NULL, NULL};
     while (j.p < j.e) {
         const char *line = j.p, *nl = memchr(line, '\n', (size_t)(j.e - line)), *end = nl ? nl : j.e;
         j.p = nl ? nl + 1 : j.e;
@@ -974,7 +1006,7 @@ static void credit_group(J *j, const char *lang, CatCreditGroup *g) {
 }
 
 int cat_card_credits(const char *json, size_t n, const char *lang, CatCredits *out, CatWarn warn, void *ctx) {
-    J j = {json, json + n, 0, warn, ctx, NULL};
+    J j = {json, json + n, 0, warn, ctx, NULL, NULL};
     out->count = 0;
     if (!json) return 0;
     if (n >= 3 && !memcmp(json, "\xef\xbb\xbf", 3)) j.p += 3;

@@ -1,5 +1,18 @@
 # Character creator: hairstyles
 
+**More Hairstyles** is a mod that comes with XCX Recomp, off by default: turn it on in the [Mod Catalog](mod-catalog.md)
+(F1 > **Mods** > **Open the Mod Catalog**). It needs game version 2.0.0.
+
+- Every face in the character creator has all 122 hairstyles: those of its own gender first, then the other gender's. The
+  game by itself gives each face its own short list.
+- A hairstyle made for the other gender is fitted to your character's head.
+- **Modify**, the last row of the Hair tab, changes the size, position and tilt of the hairstyle you wear.
+- Turn the mod off and your character keeps the hairstyle.
+
+Mustaches and beards are a mod of their own: [Facial Hair Styles](character-creator-beards.md).
+
+The rest of this page is for contributors and mod authors.
+
 How the game's character creator builds its hairstyle list, what stores the choice, and what this port changes: a mod can have every hairstyle of both genders listed on every face, a hair cut for the other gender is fitted to the wearer's head, and a hairstyle can take values of the player's. [game-data-tables.md](game-data-tables.md) explains how the game's tables are read. The Mustache and Beard rows are in [character-creator-beards.md](character-creator-beards.md). Offsets are for the 2.0.0 `main`.
 
 ## How the game builds the list
@@ -29,10 +42,10 @@ Hairstyles per face (the game's own lists) and which preset wears which face. Th
 
 While an enabled mod names the feature `creator-hairstyles`, every hairstyle of both genders is listed on every face: 122 hairstyles, the wearer's gender first (59 male or 63 female), then the other gender's, each half in row order and each with the game's own icon. The designs differ per face, so a hairstyle of another face of the same gender is a new choice. A hair of the other gender is cut for the other skeleton and is fitted ("Fit of a hair cut for the other gender" below).
 
-The hooks (`recomp/avatar_hair.py`) are in every build lifted from the 2.0.0 `main`. The lists are a feature a mod switches on in its `mod.json`; the fit is not, so a hairstyle picked with the feature on keeps its fit without it. A mod for it is a folder in `mods/`, here `mods/more-hairstyles/`, with this `mod.json` in it and a `romfs/` folder beside that, which may be empty but for a note (the Mods tab lists a mod by its `romfs/`). F1 > Mods switches it on:
+The hooks (`recomp/avatar_hair.py`) are in every build lifted from the 2.0.0 `main`. The lists are a feature a mod switches on in its `mod.json`; the fit is not, so a hairstyle picked with the feature on keeps its fit without it. More Hairstyles does it with one key. A mod of your own can too: a folder in `mods/`, here `mods/my-hairstyles/`, with this `mod.json` in it and a `romfs/` folder beside that, which may be empty but for a note (the Mod Catalog lists a mod by its `romfs/`). The catalog switches it on:
 
 ```json
-{ "id": "more-hairstyles", "version": "1", "features": ["creator-hairstyles"], "requires": ["creator-hairstyles"] }
+{ "id": "my-hairstyles", "version": "1", "features": ["creator-hairstyles"], "requires": ["creator-hairstyles"] }
 ```
 
 A build with the hooks registers the capability of the same name ([mod-state.md](mod-state.md), "Mods that need a capability"), so the mod is left out of a build without them. The feature is asked when a creator opens: switching the mod applies to the next creator, never to an open one.

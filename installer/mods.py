@@ -252,6 +252,39 @@ def card_has_program(data):
     return card_has_script(data) or names_script(data, b'draw', (b'.wasm',)) or top_member(data, b'menu') is not None
 
 
+SAVES_WHICH = ('every', 'new', 'marked')
+
+
+def saves_need(folder, lang='en'):
+    """What an installed mod says about the saves made with it ("saves_need" in its mod.json, docs/mod-state.md):
+    (which, text), the text in lang when its card translates it, '' when it gives none. None for a mod that says nothing
+    and for a declaration the game leaves out (runtime/mod_state.c, read_saves_need), as far as it shows here."""
+    try:
+        if (folder / 'mod.json').stat().st_size > 1 << 20:
+            return None
+        data = (folder / 'mod.json').read_bytes()
+        if len(data) > 65536 and names_script(data):   # past the Lua host's limit: the mod doesn't run
+            return None
+        top = json.loads(data.decode('utf-8-sig'))
+    except (OSError, ValueError, RecursionError):   # the last: lists nested thousands deep
+        return None
+    need = top.get('saves_need') if isinstance(top, dict) else None
+    if not isinstance(need, dict) or need.get('which') not in SAVES_WHICH:
+        return None
+    flag = need.get('flag')
+    if not (isinstance(flag, str) and flag) if need['which'] == 'marked' else 'flag' in need:
+        return None
+    if need['which'] == 'marked' and (folder / 'mod.ini').is_file():   # that kind's flags are not kept
+        return None
+
+    def sentence(text):
+        return ' '.join(text.split()) if isinstance(text, str) and len(text.encode('utf-8', 'replace')) < 400 else ''
+    tr = top
+    for key in ('card', 'text', lang):
+        tr = tr.get(key) if isinstance(tr, dict) else None
+    return need['which'], sentence(tr.get('saves_need') if isinstance(tr, dict) else '') or sentence(need.get('text'))
+
+
 LISTS = {'romfs': 'romfs-enabled.txt', 'lua': 'enabled.txt'}
 # The Lua mods the game runs at once (runtime/mod_settings.h, MOD_LIMIT): runtime/mod_package.c runs the first 64 in
 # enabled.txt and leaves the rest off. set_enabled refuses one more, as the game's Mods tab does
