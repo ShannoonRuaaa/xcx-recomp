@@ -210,6 +210,7 @@ static void reboot(void) {
     g_stage_stop_ok = g_stage_run_jobs = false;
     g_stage_result_was = -1;
     g_stage_drop_ver[0] = 0;
+    g_stage_purge = g_withdrawn_new = false;
     g_rollback_known = -1;
     plat_mutex_unlock(&g_upg_mu);
     stage_running = 0;
@@ -320,6 +321,379 @@ static void remove_result(void) {
     char p[2048];
     snprintf(p, sizeof p, "%s/update/result.json", g_game);
     plat_fs_unlink(p);
+}
+
+// ---- a release withdrawn after its download: real checks of a stand-in list (XCX_UPDATE_FEED), up to the quit
+
+// The list: "tag day" per entry, "!" before a tag marks a pre-release. v0.2.1 (or whatever tag has the "0.2.1" version)
+// carries the good package.
+static void list_is(const char *const *e, int n) {
+    Buf b = {0};
+    b_str(&b, "[");
+    for (int i = 0; i < n; i++) {
+        char tag[64], day[32];
+        const bool pre = e[i][0] == '!';
+        if (sscanf(e[i] + pre, "%63s %31s", tag, day) != 2) { printf("FAIL list entry %s\n", e[i]); fails++; continue; }
+        if (i) b_str(&b, ",");
+        b_str(&b, "{\"tag_name\":"); b_json(&b, tag);
+        b_str(&b, pre ? ",\"prerelease\":true" : ",\"prerelease\":false");
+        b_str(&b, ",\"draft\":false,\"created_at\":\""); b_str(&b, day);
+        b_str(&b, "T10:00:00Z\",\"published_at\":\""); b_str(&b, day);
+        b_str(&b, "T11:00:00Z\",\"assets\":[");
+        if (!strcmp(ver_bare(tag), "0.2.1")) {
+            char file[1100], sha[65], url[1200];
+            in(file, sizeof file, "good.zip");
+            sha_of(file, sha);
+            snprintf(url, sizeof url, "file:%s", file);
+            b_str(&b, "{\"name\":\"" ASSET "\",\"browser_download_url\":"); b_json(&b, url);
+            b_str(&b, ",\"size\":"); b_num(&b, (long long)size_of(file));
+            b_str(&b, ",\"digest\":\"sha256:"); b_str(&b, sha); b_str(&b, "\"}");
+        }
+        b_str(&b, "]}");
+    }
+    b_str(&b, "]");
+    put("../list.json", b.p);
+    free(b.p);
+}
+
+// The title screen's check, to its end.
+static UpdStatus check(void) {
+    upd_title_screen();
+    for (int i = 0; i < 1000; i++) {
+        plat_mutex_lock(&g_mu);
+        bool busy = g_checking;
+        plat_mutex_unlock(&g_mu);
+        if (!busy) break;
+        plat_sleep_ms(5);
+    }
+    return upd_status();
+}
+
+// A new start of the game for the check too: what it knows comes from the state file again.
+static void new_run(void) {
+    reboot();
+    plat_mutex_lock(&g_mu);
+    list_free(&g_rel);
+    memset(&g_page, 0, sizeof g_page);
+    g_checked_at = g_attempt_at = g_saved_attempt = 0;
+    g_failed = g_loaded = false;
+    g_list_gen++;
+    gen_bump();
+    plat_mutex_unlock(&g_mu);
+}
+
+static const char *const k_with[] = {"v0.2.1 2026-12-23", "v0.2.0 2026-12-16", "v0.1.23 2026-12-03"};
+static const char *const k_gone[] = {"v0.2.0 2026-12-16", "v0.1.23 2026-12-03"};
+#define LIST(l) list_is(l, (int)(sizeof l / sizeof *l))
+
+// 0.2.1 found by a check, downloaded and ready; staged: built in the background too.
+static void got_021(bool staged) {
+    new_run();
+    LIST(k_with);
+    UpdStatus u = check();
+    CHECK(u.count == 1 && !strcmp(u.newer[0].version, "0.2.1"));
+    if (u.count == 1) upg_start(&u.newer[0]);
+    CHECK(wait_settled().state == UPG_READY);
+    if (!staged) return;
+    CHECK(tick(true).stage == UPG_STAGE_BUILDING);
+#ifdef _WIN32
+    put("staged/xcx.exe", "new build");
+#else
+    put("staged/xcx", "new build");
+#endif
+    put("staged/" UPG_STAGE_MARK, "{\"staged\": \"0.2.1+abc\"}");
+    stage_ends(0);
+    CHECK(tick(true).stage == UPG_STAGE_STAGED);
+}
+
+// The game quits: whether Setup's helper starts.
+static bool installs(void) {
+    started = 0;
+    restart_started = 0;
+    upg_at_quit();
+    wait_settled();
+    return started == 1;
+}
+
+static void clear_update(void) {
+    for (int i = 0; i < 2; i++) {
+        char p[2048];
+        snprintf(p, sizeof p, "%s/update/%s", g_game, i ? "staged" : "setup-0.2.1");
+        upg_rm_tree(p);
+    }
+}
+
+static const char *at(const char *name) {
+    static char p[2048];
+    snprintf(p, sizeof p, "%s/update/%s", g_game, name);
+    return p;
+}
+
+static void test_withdrawn(void) {
+    char feed[1200], v[32];
+    snprintf(feed, sizeof feed, "%s/list.json", g_game);
+    setenv("XCX_UPDATE_FEED", feed, 1);
+    snprintf(g_dir, sizeof g_dir, "%s", g_upg_dir);
+
+    // still listed at the next check: it installs, by a rebuild or by the swap
+    for (int staged = 0; staged < 2; staged++) {
+        got_021(staged);
+        check();
+        CHECK(tick(true).state == UPG_READY);
+        CHECK(installs() && strstr(started_args, staged ? "--apply-staged|" : "--apply-update|"));
+        clear_update();
+    }
+
+    // gone from the list: the package goes, with its background build, the quit installs nothing, and the player is told once
+    for (int staged = 0; staged < 2; staged++) {
+        got_021(staged);
+        LIST(k_gone);
+        CHECK(check().state == UPD_CURRENT);
+        tick(true);
+        UpgStatus st = wait_settled();
+        CHECK(st.state == UPG_IDLE && st.error == UPG_ERR_NONE);
+        CHECK(!strcmp(st.withdrawn, "0.2.1"));
+        CHECK(!exists("setup-0.2.1") && !exists("staged") && !exists("staged.old"));
+        CHECK(!installs());
+        CHECK(upg_withdrawn_take(v, sizeof v) && !strcmp(v, "0.2.1") && !upg_withdrawn_take(v, sizeof v));
+        CHECK(upg_withdrawn(v, sizeof v) && !strcmp(v, "0.2.1"));
+        new_run();   // nothing of it at the next start either
+        CHECK(upg_status().state == UPG_IDLE && !installs());
+        clear_update();
+    }
+
+    // the quit comes before the next look, and after Restart and update: nothing installs, and the game comes back
+    got_021(true);
+    LIST(k_gone);
+    check();
+    CHECK(!installs() && !exists("setup-0.2.1") && !exists("staged"));
+    clear_update();
+    got_021(false);
+    CHECK(upg_restart_now());
+    LIST(k_gone);
+    check();
+    CHECK(tick(true).state == UPG_READY);   // the quit decides
+    CHECK(!upg_withdrawn(v, sizeof v));
+    restarts = 0;
+    CHECK(!installs() && restarts == 1);
+    clear_update();
+
+    // while its background build runs: that is asked to stop, and both folders go once it has
+    got_021(false);
+    CHECK(tick(true).stage == UPG_STAGE_BUILDING);
+    put("staged/part.obj", "half a build");
+    LIST(k_gone);
+    check();
+    CHECK(tick(true).state == UPG_IDLE && exists("stage.stop") && exists("staged") && !exists("setup-0.2.1/" UPG_READY_FILE));
+    started = 0;
+    upg_at_quit();
+    CHECK(started == 0);
+    CHECK(exists("staged.drop"));
+    stage_ends(5);
+    tick(true);
+    wait_settled();
+    CHECK(!exists("setup-0.2.1") && !exists("staged") && !exists("staged.drop"));
+    clear_update();
+
+    // the game is gone before that helper ended, and it had just finished: the next start removes its build
+    got_021(true);
+    put("staged.drop", "");
+    upg_rm_tree(at("setup-0.2.1"));
+    new_run();
+    upg_status();
+    wait_settled();
+    CHECK(!exists("staged") && !exists("staged.drop") && !exists("staged.old"));
+
+    // so does one left without its mark, which Setup would refuse to build into; one with a mark goes on
+    put("staged/part.obj", "half a build");
+    new_run();
+    upg_status();
+    wait_settled();
+    CHECK(!exists("staged"));
+    put("staged/" UPG_STAGE_MARK, "{}");
+    new_run();
+    upg_status();
+    wait_settled();
+    CHECK(exists("staged"));
+    clear_update();
+
+    // the staging can't be moved aside: it still does not count as built, and goes
+    got_021(true);
+    put("staged.old/x", "x");
+    LIST(k_gone);
+    check();
+    tick(true);
+    CHECK(wait_settled().state == UPG_IDLE && !exists("staged") && !installs());
+    upg_rm_tree(at("staged.old"));
+    clear_update();
+
+    // while it downloads: the download stops
+    new_run();
+    LIST(k_with);
+    UpdStatus u = check();
+    setenv("XCX_UPDATE_TEST_SLOW_MS", "400", 1);
+    CHECK(u.count == 1 && upg_start(&u.newer[0]));
+    LIST(k_gone);
+    check();
+    tick(true);
+    CHECK(wait_settled().state == UPG_IDLE && !exists("setup-0.2.1") && !exists("download"));
+    CHECK(upg_withdrawn(v, sizeof v));
+    setenv("XCX_UPDATE_TEST_SLOW_MS", "0", 1);
+
+    // listed again: offered as usual, no longer called withdrawn, and installs
+    LIST(k_with);
+    u = check();
+    CHECK(!upg_withdrawn(v, sizeof v));
+    CHECK(u.count == 1 && upg_start(&u.newer[0]));
+    CHECK(wait_settled().state == UPG_READY && installs());
+    clear_update();
+
+    // found ready at the next start: a check there that no longer lists it drops it
+    got_021(true);
+    new_run();
+    CHECK(upg_status().state == UPG_READY && !strcmp(upg_status().created, "2026-12-23T10:00:00Z"));
+    LIST(k_gone);
+    check();
+    tick(true);
+    CHECK(wait_settled().state == UPG_IDLE && !installs());
+    clear_update();
+
+    // marked a pre-release on GitHub: pulled as well, the game offers none
+    got_021(false);
+    static const char *const pre[] = {"!v0.2.1 2026-12-23", "v0.2.0 2026-12-16"};
+    LIST(pre);
+    check();
+    tick(true);
+    CHECK(wait_settled().state == UPG_IDLE && !installs());
+    clear_update();
+
+    // a newer release took its place on the list: dropped all the same, and that one is offered
+    got_021(false);
+    static const char *const next[] = {"v0.2.2 2026-12-24", "v0.2.0 2026-12-16"};
+    LIST(next);
+    CHECK(check().count == 1);
+    tick(true);
+    CHECK(wait_settled().state == UPG_IDLE && !installs());
+    clear_update();
+
+    // ---- none of these is a withdrawn release: the package stays, and installs
+    static const char *const answers[] = {"offline", "403", "429", "404", "500", "502"};
+    for (int i = 0; i < 6; i++) {
+        got_021(false);
+        LIST(k_gone);   // what the list would say
+        setenv("XCX_UPDATE_FEED_ANSWER", answers[i], 1);
+        CHECK(check().failed);
+        CHECK(tick(true).state == UPG_READY);
+        new_run();      // and at the next start, the check failing again
+        CHECK(check().failed);
+        CHECK(tick(true).state == UPG_READY && installs());
+        unsetenv("XCX_UPDATE_FEED_ANSWER");
+        clear_update();
+    }
+    static const char *const broken[] = {
+        "", "[{\"tag_name\":\"v0.2.0\",\"created_at\":\"2026-12-16T10:00:00Z\"},", "<html>busy</html>", "{\"message\":\"x\"}",
+        "[]",                                                                         // an empty list
+        "[{\"tag_name\":\"v0.2.0\",\"created_at\":\"2026-12-16T10:00:00Z\"},{}]",     // an entry without its tag
+        "[{\"tag_name\":\"v0.2.0\",\"created_at\":\"2026-12-16T10:00:00Z\"},null]",
+        "[{\"tag_name\":\"v0.2.0\"},{\"tag_name\":\"v0.1.23\",\"created_at\":\"soon\"}]"};   // no dates to place it by
+    for (int i = 0; i < 8; i++) {
+        got_021(false);
+        put("../list.json", broken[i]);
+        check();
+        CHECK(tick(true).state == UPG_READY && installs());
+        clear_update();
+    }
+
+    // no check in this run: the list the last run saved, from before the release or after it, is no answer
+    got_021(false);
+    LIST(k_gone);
+    check();        // saved without it, and the game ends before anything looks
+    new_run();
+    upd_init();
+    CHECK(upd_status().state == UPD_CURRENT);
+    CHECK(tick(true).state == UPG_READY && installs());
+    clear_update();
+
+    // it only moved past the page's end: every entry there is newer, or from its own day
+    got_021(false);
+    static char many[30][40];
+    static const char *page[30];
+    for (int i = 0; i < 30; i++) {
+        snprintf(many[i], sizeof many[i], "!v0.2.1-try%d 2026-12-%02d", 30 - i, i > 27 ? 23 : 24);
+        page[i] = many[i];
+    }
+    list_is(page, 30);
+    CHECK(!check().failed);
+    CHECK(tick(true).state == UPG_READY && installs());
+    clear_update();
+    // a full page that reaches back past it: gone
+    got_021(false);
+    snprintf(many[29], sizeof many[29], "v0.2.0 2026-12-16");
+    list_is(page, 30);
+    check();
+    tick(true);
+    CHECK(wait_settled().state == UPG_IDLE && !installs());
+    clear_update();
+
+    // a package without its release's date (0.3.0-rc1 wrote none): not judged by its absence
+    ready_package("0.2.1");
+    new_run();
+    LIST(k_gone);
+    check();
+    CHECK(tick(true).state == UPG_READY && installs());
+    clear_update();
+
+    // a test build whose release came out since: the list still has it, though the game no longer offers it
+    g_tests_setting = "1";
+    got_021(false);
+    clear_update();
+    ready_package("0.3.0-rc2");
+    new_run();
+    static const char *const out[] = {"v0.3.0 2027-01-06", "!test-0.3.0-rc2 2027-01-04", "v0.2.0 2026-12-16"};
+    LIST(out);
+    CHECK(check().count == 1);
+    CHECK(tick(true).state == UPG_READY && installs());
+    g_tests_setting = "0";
+    wait_settled();
+    {
+        char p[2048];
+        snprintf(p, sizeof p, "%s/update/setup-0.3.0-rc2", g_game);
+        upg_rm_tree(p);
+    }
+
+    // the same version published again with another file: Update replaces the package, and the build made from the first
+    // file is not taken for the new one's
+    got_021(true);
+    plat_mutex_lock(&g_upg_mu);
+    snprintf(g_upg_st.sha256, sizeof g_upg_st.sha256, "%064d", 0);   // as a mark from the first upload
+    plat_mutex_unlock(&g_upg_mu);
+    u = upd_status();
+    CHECK(u.count == 1 && upg_start(&u.newer[0]));
+    CHECK(wait_settled().state == UPG_READY && !exists("staged"));
+    CHECK(installs() && strstr(started_args, "--apply-update|"));
+    clear_update();
+
+    // the same after Don't install, which keeps the build: the next Update does not take it for its own
+    got_021(true);
+    upg_cancel();
+    wait_settled();
+    CHECK(exists("staged") && !exists("setup-0.2.1"));
+    u = upd_status();
+    CHECK(u.count == 1 && upg_start(&u.newer[0]));
+    CHECK(wait_settled().state == UPG_READY && !exists("staged"));
+    CHECK(installs() && strstr(started_args, "--apply-update|"));
+    clear_update();
+
+    // a staging whose removal the end of the game cut off: the next start removes it
+    put("staged.old/xcx.exe", "x");
+    new_run();
+    upg_status();
+    wait_settled();
+    CHECK(!exists("staged.old"));
+
+    unsetenv("XCX_UPDATE_FEED");
+    unsetenv("XCX_UPDATE_TEST_SLOW_MS");
+    new_run();
 }
 
 int main(int argc, char **argv) {
@@ -1247,6 +1621,8 @@ int main(int argc, char **argv) {
         snprintf(p2, sizeof p2, "%s/update/staged", g_game);
         upg_rm_tree(p2);
     }
+
+    test_withdrawn();
 
     // ---- through the network path (mod_fetch_ex)
     reboot();

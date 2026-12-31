@@ -566,6 +566,7 @@ static int fonts_up(float scale) {
                                              UI_SWKBD_MOMENTARY_SHIFT, UI_UPD_CARD_KIND, UI_UPD_CARD_TITLE,
                                              UI_UPD_CARD_PRESS, UI_UPD_CARD_IMPORTANT, UI_UPD_CARD_READY,
                                              UI_UPD_CARD_READY_LINE, UI_UPD_CARD_READY_PRESS,     // the update cards
+                                             UI_UPD_CARD_GONE, UI_UPD_CARD_GONE_LINE, UI_UPD_CARD_GONE_PRESS,
                                              UI_COOP_ENDED, UI_COOP_RESTARTING, UI_COOP_YOURS,
                                              UI_COOP_PORT_BUSY};   // the co-op toasts
             for (UiTextId id : entry) b.AddText(ui_text_in(code, id));

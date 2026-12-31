@@ -27,6 +27,7 @@ typedef struct UpdRelease {
     char version[32];        // 0.2.1 (tag without v)
     char name[96];           // release title
     char published[24];      // ISO 8601 UTC
+    char created[24];        // the same for created_at, which orders GitHub's list (upd_withdrawn); "" when absent
     bool critical;           // the body holds the marker <!-- xcx: critical -->
     char *notes;             // Markdown, UTF-8, heap; NULL when empty. The release's whole body in the list and the state
                              // file, only the part the window shows (window_notes) in UpdStatus
@@ -106,6 +107,12 @@ void upd_folder(char *out, size_t n);  // <game folder>/update (the state file's
 bool upd_launcher(void);
 bool upd_check_off(void);              // the player set Check for updates to Off
 bool upd_takes(const char *version);   // a release, or a candidate this game is offered (Offer test builds, or its own release's)
+
+// The last list GitHub gave in this session no longer offers version (created: its release's created_at): the release is
+// gone from a list that reaches back past it, or is marked a pre-release now. False when in doubt: no good answer yet in
+// this session (a list from the state file does not count), an entry that could not be read, or a release whose place may
+// be past the page's end.
+bool upd_withdrawn(const char *version, const char *created);
 
 // What Setup's update helper last did, from the result.json it writes (installer/update.py): the action
 // ("apply-update"), whether it succeeded, the release it was taking the install to ("" when it stopped before it knew),
