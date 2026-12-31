@@ -1183,11 +1183,52 @@ class WholeTest(unittest.TestCase):
 
     def test_a_module_that_was_cut_short(self):
         p = self.root / 'installer' / 'steps.py'
-        for size in (0, 9000):
+        for size in (0, 700, 9000):
             p.write_bytes((ROOT / 'installer' / 'steps.py').read_bytes()[:size])
             code, out, err = self.run_setup()
             self.assertEqual((code, err), (1, ''))
             self.assertEqual(json.loads(out)['params']['paths'], 'installer/steps.py')
+
+    def test_a_message_when_its_own_files_are_the_missing_ones(self):
+        for name in ('text/en.json', 'events.py', 'layout.py'):
+            p = self.root / 'installer' / name
+            data = p.read_bytes()
+            p.unlink()
+            code, out, err = self.run_setup('--progress-lines')
+            self.assertEqual((code, err), (1, ''), name)
+            self.assertEqual(out.strip(), 'error: ' + whole.message([f'installer/{name}']))
+            p.write_bytes(data)
+
+    def test_the_window_says_so_without_its_modules(self):
+        (self.root / 'installer' / 'theme.py').unlink()
+        code = ('import sys, tkinter\nfrom tkinter import messagebox\n'
+                'tkinter.Tk = type("Tk", (), {"withdraw": lambda self: None})\n'
+                'messagebox.showerror = lambda title, text: print(text)\nimport installer.gui\n')
+        r = subprocess.run([sys.executable, '-B', '-c', code], cwd=self.root, capture_output=True, text=True, timeout=120)
+        self.assertEqual((r.returncode, r.stderr, r.stdout.strip()), (1, '', whole.message(['installer/theme.py'])))
+
+    def test_names_that_differ_only_in_case_are_not_listed(self):
+        with mock.patch.object(Path, 'rglob', lambda p, _: [p / 'xt_MARK.h', p / 'xt_mark.h', p / 'one.h'] if p.name == 'llvm' else []), \
+                mock.patch.object(Path, 'is_file', lambda p: True), \
+                mock.patch.object(Path, 'stat', lambda p, **k: SimpleNamespace(st_size=1)):
+            self.assertEqual(set(whole.shipped(self.root)), {'llvm/one.h', 'VERSION'})
+
+    def test_the_text_is_the_catalog_s(self):
+        texts = json.loads((ROOT / 'installer' / 'text' / 'en.json').read_text(encoding='utf-8'))
+        self.assertEqual(whole.TEXT, texts['check.release_incomplete'])
+
+    def test_the_package_check_compares_and_does_not_rewrite(self):
+        sys.path.insert(0, str(ROOT / 'tools'))
+        import make_release
+        with mock.patch('builtins.print'):
+            make_release.check_list(self.root)
+            (self.root / 'tools' / 'game_check.py').unlink()
+            for _ in range(2):
+                with self.assertRaises(SystemExit):
+                    make_release.check_list(self.root)
+            (self.root / whole.LIST).unlink()
+            with self.assertRaises(SystemExit):
+                make_release.check_list(self.root)
 
     def test_another_error_keeps_its_traceback(self):
         shutil.rmtree(self.root / 'tools')
@@ -1205,8 +1246,9 @@ class WholeTest(unittest.TestCase):
 
     def test_a_list_that_was_cut_short(self):
         p = self.root / whole.LIST
-        p.write_bytes(p.read_bytes()[:-20])
-        self.assertTrue(whole.problems(self.root))
+        for data in (p.read_bytes()[:-20], b''):
+            p.write_bytes(data)
+            self.assertTrue(whole.problems(self.root))
 
     def test_the_message_names_a_few_files(self):
         self.assertEqual(whole.named(['a', 'b', 'c']), 'a, b, c')

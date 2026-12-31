@@ -591,7 +591,7 @@ xcx.ini.example, VERSION  the default ini; the release string (the repository's 
 release-notes.json   the "What's new" data, only in a package built from the version's own tag: v<VERSION>, or a candidate's test-<VERSION> ("Making a release")
 ```
 
-- `installer/release-files.txt` holds the size of every file the steps use (`installer/whole.py`). Check stops when one is
+- `installer/release-files.txt` holds the size of every file in the folders the steps use (`installer/whole.py`). Check stops when one is
   missing or has another size: an unpack that ended early or went over an older release's folder. To try a changed file
   in an unpacked release, delete the list.
 - SDL3 comes from the upstream release, not MSYS2: MSYS2's DLL imports the LGPL libiconv.

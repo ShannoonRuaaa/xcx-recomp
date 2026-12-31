@@ -33,19 +33,29 @@ try:
 except ImportError:
     ImageGrab = None
 
-from . import ini
-from . import play as plays
-from . import theme
-from . import widgets as ui
-from .events import GAME_EXE
-from .gui_mods import ModsPage
-from . import layout as layouts
-from . import recent
-from . import state as statefile
-from .shaders import CHOICES as SHADER_CHOICES   # the shader box's entries, in order
-from .guilogic import (DONE, FAILED, PENDING, RUNNING, SKIPPED, STEP_ORDER, Catalog, Form, Model, Process,
-                       amount, default_game_language, describe_event, has_shaders, parse_line, skip_text, time_left,
-                       windows_ui_language)
+try:
+    from . import ini
+    from . import play as plays
+    from . import theme
+    from . import widgets as ui
+    from .events import GAME_EXE
+    from .gui_mods import ModsPage
+    from . import layout as layouts
+    from . import recent
+    from . import state as statefile
+    from .shaders import CHOICES as SHADER_CHOICES   # the shader box's entries, in order
+    from .guilogic import (DONE, FAILED, PENDING, RUNNING, SKIPPED, STEP_ORDER, Catalog, Form, Model, Process,
+                           amount, default_game_language, describe_event, has_shaders, parse_line, skip_text, time_left,
+                           windows_ui_language)
+except Exception:   # a file of the release is missing, cut short or another release's: pythonw shows no traceback
+    from . import whole
+    bad = whole.problems(Path(__file__).resolve().parent.parent)
+    if not bad:
+        raise
+    from tkinter import messagebox
+    tk.Tk().withdraw()
+    messagebox.showerror('XCX Setup', whole.message(bad))
+    sys.exit(1)
 
 POLL_MS = 100
 KILL_AFTER = 10   # seconds a canceled run gets to clean up before closing the window again ends it by force
