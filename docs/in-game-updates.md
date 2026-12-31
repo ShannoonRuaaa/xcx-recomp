@@ -113,6 +113,25 @@ starts again as F1's Restart does. Setup's own record of the run is `update/resu
 is still needed: after a switch that kept the old version, for going back, and after an update in place, to make mods
 with a `.wasm` ready ([wasm-mods.md](wasm-mods.md)) and to make other mods' files ([mod-builds.md](mod-builds.md)), until a later update brings another or you press Play in another Setup.
 
+**A withdrawn release** does not install. When a check finds that the release you downloaded is no longer offered (deleted
+on GitHub, or marked a pre-release there), its download, its package and its background build are removed, and quitting
+changes nothing. A card says so ("XCX Recomp 0.2.1 was withdrawn"), and so does the status window, or the update window when
+another release is out. After **Restart and update** the game comes back without one. If the release is listed again,
+**Update** offers it as usual. The game goes only by what GitHub answers while it runs, and keeps the package when it isn't
+sure:
+
+- no connection, an error, GitHub's hourly limit, an answer that can't be read whole or an empty list, and the list saved
+  by an earlier run. Until a check has succeeded since the release was withdrawn, a package that is ready still installs:
+  the game can't know yet. Checks run at the title screen, once a day, or with **Check now**, so this is the usual case when
+  you quit on the day you downloaded it.
+- a release that may only have moved off the page. The game reads one page of 30, which GitHub orders by day
+  (`created_at`), so a missing release counts as withdrawn only when the page reaches back to an earlier day than the
+  release's own. `xcx-ready.json` keeps that date with the package; one downloaded by 0.3.0-rc1 has none, and stays when
+  its release is missing.
+- a release that is still listed but whose package was replaced or removed. The package already matched the digest the
+  release listed when it was downloaded; when the release lists another file, the window offers **Update** again. A new
+  download always replaces the package together with a build finished from an earlier one of that version.
+
 On Linux the AppImage mounts itself through FUSE; where `/dev/fuse` or `fusermount` is missing (some containers), the
 game asks it to unpack itself into a temporary folder and run from there instead.
 
@@ -146,7 +165,7 @@ rebuild of some minutes.
   so the new version translates its shaders at its first start while you play; the swap stays a matter of seconds.
 - **Room**: the build takes the room of a second game build (several GB) in `update/staged/` until the swap, and the
   replaced version stays in `update/previous/` afterwards. `update/staged/` also stays after **Don't install**,
-  **Skip this version** or turning **Offer test builds** off, until the next update replaces it.
+  **Skip this version** or turning **Offer test builds** off, until the next update replaces it. A withdrawn release's goes.
 - No background build with **Check for updates** off (the package then waits, as above) or under RecompLauncher.
 
 ## Going back

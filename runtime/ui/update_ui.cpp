@@ -67,6 +67,7 @@ int g_card_frames;           // frames it was drawn in
 char g_card_version[32], g_card_name[96];
 bool g_card_critical;
 bool g_card_ready;           // the card says the background build is done (not that a release is out)
+bool g_card_gone;            // the card says a downloaded release was withdrawn
 bool g_card_name_checked;    // the release title's glyphs were looked for in the font (it is dropped when any is missing)
 // The last in-game update that did not finish (update/result.json), read once per opening of the window
 bool g_last_read, g_last_failed;
@@ -412,7 +413,24 @@ void close_page(void) {
 
 }   // namespace
 
+static void plate_open(const char *why);
+
 // ---- the title screen: the day's check and the card
+
+// The card of a release withdrawn since the last look; true when there was one to tell of.
+static bool gone_card(bool menu_open, uint64_t now) {
+    char v[32];
+    if (!upg_withdrawn_take(v, sizeof v)) return false;
+    if (menu_open) return true;
+    snprintf(g_card_version, sizeof g_card_version, "%s", v);
+    g_card_name[0] = 0;
+    g_card_critical = g_card_ready = false;
+    g_card_gone = g_card_name_checked = true;
+    g_card_at_ms = now;
+    g_card_drawn_ms = 0, g_card_frames = 0;
+    rt_log("update: card: %s was withdrawn", v);
+    return true;
+}
 
 void upd_ui_tick(bool menu_open) {
     g_st_fresh = false;   // a new frame: the next question reads a new snapshot
@@ -430,7 +448,7 @@ void upd_ui_tick(bool menu_open) {
             // update just installed, which goes on a thread of its own; update_get.c)
             upg_scan();
         } else {       // into the world: no update card there (only the build's own ready card, below, when the player
-                       // kept the build going in the world)
+                       // kept the build going in the world, and the card of a withdrawn release)
             g_title_at_ms = 0, g_card_at_ms = 0, g_card_done = true;
             g_wn_want_menu = false;   // What's new waits for the next title screen
         }
@@ -446,14 +464,19 @@ void upd_ui_tick(bool menu_open) {
         g_card_name[0] = 0;
         g_card_critical = false;
         g_card_ready = g_card_name_checked = true;
+        g_card_gone = false;
         g_card_at_ms = now;
         g_card_drawn_ms = 0, g_card_frames = 0;
         rt_log("update: card: %s is built", built);
     }
+    // a downloaded release was withdrawn: a card says so (in the world too, when the check ends there), or the window that
+    // is open does
+    if (!wn_first && (!menu_open || g_window || g_status)) gone_card(menu_open, now);
     // F1 while the card is up: it opens the update window (not when What's new asked for F1: that window opens below)
     if (menu_open && !g_menu_was_open && g_card_at_ms && !g_wn_want_menu) {
         g_card_at_ms = 0;
-        open_window("from the title card");
+        if (g_card_gone) plate_open("from the title card");   // with nothing newer the status window has the details
+        else open_window("from the title card");
     }
     if (!menu_open && g_menu_was_open) {
         g_window = g_status = false;
@@ -470,6 +493,7 @@ void upd_ui_tick(bool menu_open) {
     bool card_over = g_card_drawn_ms && now - g_card_drawn_ms > (uint64_t)(kCardSecs * 1000) && g_card_frames >= kCardFrames;
     if (g_card_at_ms && card_over) g_card_at_ms = 0;
     if (!title || g_card_done || menu_open || now < g_next_look_ms) return;
+    if (g_card_at_ms && g_card_gone) return;   // another release's card comes after this one
     g_next_look_ms = now + 500;
     // What's new comes first: the first start on a new version opens F1 with it (menu.cpp upd_ui_take_open); the card
     // waits until it has been seen
@@ -478,6 +502,9 @@ void upd_ui_tick(bool menu_open) {
         g_wn_want_menu = true;
         return;
     }
+    // the same answer can withdraw one release and bring the next: the withdrawn one's card first, or it would take the
+    // place of the other, which shows only once
+    if (upg_withdrawn(built, sizeof built) && gone_card(menu_open, now)) return;
     UpdStatus st;
     if (newest(st)) {
         g_card_done = true;
@@ -492,7 +519,7 @@ void upd_ui_tick(bool menu_open) {
         bool says_more = r->name[0] && !strstr(r->name, r->version);
         snprintf(g_card_name, sizeof g_card_name, "%s", says_more ? r->name : "");
         g_card_critical = st.critical != nullptr;   // any release since the installed one
-        g_card_ready = g_card_name_checked = false;
+        g_card_ready = g_card_gone = g_card_name_checked = false;
         g_card_at_ms = now;
         g_card_drawn_ms = 0, g_card_frames = 0;
         rt_log("update: title card for %s", r->tag);
@@ -531,11 +558,12 @@ void upd_ui_card(ImDrawList *dl, float X, float Y, float H, bool pad) {
         }
     }
     auto width = [&](float sz, const char *t, const char *e = nullptr) { return f->CalcTextSizeA(sz * u, FLT_MAX, 0, t, e).x; };
-    const ImU32 accent = g_card_critical ? kAmber : kMint;
+    const ImU32 accent = g_card_critical || g_card_gone ? kAmber : kMint;
     char title[128];
-    snprintf(title, sizeof title, ui_text(g_card_ready ? UI_UPD_CARD_READY : UI_UPD_CARD_TITLE), g_card_version);
-    const char *line2 = g_card_ready ? ui_text(UI_UPD_CARD_READY_LINE) : g_card_critical ? ui_text(UI_UPD_CARD_IMPORTANT) : g_card_name;
-    const char *press = ui_text(g_card_ready ? UI_UPD_CARD_READY_PRESS : UI_UPD_CARD_PRESS), *mark = strstr(press, "%s");
+    snprintf(title, sizeof title, ui_text(g_card_gone ? UI_UPD_CARD_GONE : g_card_ready ? UI_UPD_CARD_READY : UI_UPD_CARD_TITLE), g_card_version);
+    const char *line2 = g_card_gone ? ui_text(UI_UPD_CARD_GONE_LINE) : g_card_ready ? ui_text(UI_UPD_CARD_READY_LINE) : g_card_critical ? ui_text(UI_UPD_CARD_IMPORTANT) : g_card_name;
+    const char *press = ui_text(g_card_gone ? UI_UPD_CARD_GONE_PRESS : g_card_ready ? UI_UPD_CARD_READY_PRESS : UI_UPD_CARD_PRESS),
+               *mark = strstr(press, "%s");
     const char *kind = ui_text(UI_UPD_CARD_KIND);
     const float capgap = roundf(3 * scale);
     const float capw = pad ? look::cap_width("-", scale, true) + capgap + look::cap_width("+", scale, true)
@@ -925,6 +953,8 @@ static StatusText status_text(const UpdStatus &st) {
         ago(when, sizeof when, st.checked_at);
         snprintf(t.head, sizeof t.head, menu_text(UI_UPD_ST_CURRENT), when);
         t.col = kMint;
+        char gone[32];
+        if (upg_withdrawn(gone, sizeof gone)) snprintf(t.why, sizeof t.why, menu_text(UI_UPD_WITHDRAWN), gone);
         // a newer release the player skipped, named here (the menu has no undo for a skip; after a failed check the
         // last good check takes this line)
         if (st.skipped[0]) snprintf(t.last, sizeof t.last, menu_text(UI_UPD_ST_SKIPPED), st.skipped);
@@ -1019,6 +1049,8 @@ void upd_ui_window(const char *version, uint32_t w, uint32_t h, float scale, boo
     const bool back_only = !r && kept_only(kept, sizeof kept);
     if (!r && !back_only) {   // skipped elsewhere, the setting turned off, or the launcher: nothing to show
         g_window = false;
+        char gone[32];        // the release it showed was withdrawn: the status window says so
+        if (upg_withdrawn(gone, sizeof gone)) open_status("the release was withdrawn");
         return;
     }
     if (back_only != g_window_back) {   // Check now found a release (or the release went): the other buttons, from the start
@@ -1135,6 +1167,12 @@ void upd_ui_window(const char *version, uint32_t w, uint32_t h, float scale, boo
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + row_gap - gs.ItemSpacing.y);
         ImGui::SetCursorPosX(pad_x);
     };
+    char gone[32];   // another release was downloaded and then withdrawn (said also when this one has no package yet)
+    if (r && upg_withdrawn(gone, sizeof gone)) {
+        char msg[320];
+        snprintf(msg, sizeof msg, menu_text(UI_UPD_WITHDRAWN), gone);
+        line(msg, kAmber);
+    }
     if (r && upg_offered(r)) {
         const UpgStatus u = upg_status();
         const bool busy = u.state == UPG_DOWNLOADING || u.state == UPG_VERIFYING || u.state == UPG_UNPACKING;

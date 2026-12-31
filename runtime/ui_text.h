@@ -472,6 +472,8 @@ typedef enum {
     UI_UPD_CARD_PRESS,        // "Press %s to see what's new": %s is where the F1 cap (a pad: Minus and Plus) is drawn
     UI_UPD_CARD_IMPORTANT,    // the second line for a release marked critical
     UI_UPD_CARD_READY, UI_UPD_CARD_READY_LINE, UI_UPD_CARD_READY_PRESS,   // the card when the background build is done
+    UI_UPD_CARD_GONE, UI_UPD_CARD_GONE_LINE, UI_UPD_CARD_GONE_PRESS,      // and when a downloaded release was withdrawn
+    UI_UPD_WITHDRAWN,                                                     // the windows' line for it: its version
     // The character creator's Modify row and the rows of its window (runtime/creator_modify.c): drawn by the game, so in
     // the game's language (ui_text), every game language. Short: a row of the list holds about 20 Latin letters.
     UI_CREATOR_MODIFY, UI_CREATOR_SIZE, UI_CREATOR_SIDE, UI_CREATOR_UP, UI_CREATOR_FORWARD, UI_CREATOR_TILT, UI_CREATOR_RESET,
