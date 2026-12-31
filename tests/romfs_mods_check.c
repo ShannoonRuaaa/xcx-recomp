@@ -52,7 +52,8 @@ int bdat_merge_serve(const char *mount, const char *key, const BdatModFiles *mod
 }
 // Requirements (runtime/mod_state.c's mod_requires_unmet) stand in: mod needy needs "globe", on while globe_on; mod
 // badlist's requires is not a list of names (2, whatever is on).
-static int globe_on;
+static int globe_on, caps_late;   // caps_late: the boot hasn't registered the build's capabilities yet
+int mod_capabilities_ready(void) { return !caps_late; }
 int mod_requires_unmet(const char *folder, char *why, size_t cap) {
     int unmet = !strcmp(folder, "badlist") ? 2 : !strcmp(folder, "needy") && !globe_on;
     if (why && cap) snprintf(why, cap, "%s", unmet == 1 ? "globe" : "");
@@ -759,11 +760,24 @@ int main(void) {
     // a mod whose requirement is unmet is left out as if turned off: its files aren't served and the loaded mods leave
     // it out, while the list (the Mods tab's) keeps it; met again after a reload (a capability switched on), it is back
     char ids[ROMFS_MODS_MAX][65];
-    put("romfs-enabled.txt", "a\nneedy\nb\n");
+    // the start's first look, before the build's capabilities are registered: no verdict yet, so the log gives none
+    put("romfs-enabled.txt", "a\nneedy\nb\nbadlist\n");
+    caps_late = 1;
+    logged[0] = 0;
+    game_reads();
+    verify(strstr(logged, "romfs mods: needy waits: needs globe") && !strstr(logged, "needy left out") && !strstr(logged, "unknown to this build"),
+           "before the capabilities are registered the log says the mod waits, not that the build lacks something");
+    verify(strstr(logged, "romfs mods: badlist left out: its mod.json's requires is not a list of names") != NULL,
+           "a mistake in the mod is one at that look too");
+    verify(!romfs_mod_file("rom:/f/needy_only.bin", out, sizeof out), "a mod that waits is not served");
+    caps_late = 0;
+    romfs_mods_reload();   // as mod_capabilities_publish does; the list is the same
     logged[0] = 0;
     game_reads();
     verify(strstr(logged, "romfs mods: needy left out: needs globe (unknown to this build, or off)") != NULL,
            "the log says which mod is left out and what it needs");
+    put("romfs-enabled.txt", "a\nneedy\nb\n");
+    game_reads();
     verify(!romfs_mod_file("rom:/f/needy_only.bin", out, sizeof out), "an unmet mod's file is not served");
     verify(romfs_mods_enabled(ids, ROMFS_MODS_MAX) == 2 && !strcmp(ids[0], "a") && !strcmp(ids[1], "b"),
            "the loaded mods leave the unmet one out");

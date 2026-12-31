@@ -542,6 +542,8 @@ static void rebuild(const char *list) {
                 rt_log("romfs mods: %s left out: what a mod adds must go by name alone: %s", line, why);
             } else if (unmet == 2) {
                 rt_log("romfs mods: %s left out: its mod.json's requires is not a list of names", line);
+            } else if (unmet && !mod_capabilities_ready()) {   // no verdict yet: once they are, the list is read again (mod_capabilities_publish)
+                rt_log("romfs mods: %s waits: needs %s, and this build's capabilities are registered later in the start", line, why);
             } else if (unmet) {
                 rt_log("romfs mods: %s left out: needs %s (unknown to this build, or off)", line, why);
             } else if (valid) {
