@@ -35,7 +35,7 @@
  "check.nup_other_game": "This is a different game or the Switch 2 Edition: {path}. Setup needs a .nup of Xenoblade Chronicles X: Definitive Edition for Nintendo Switch, with the 2.0.0 update in it.",
  "check.nup_no_program": "This .nup holds add-on content or other parts of the game, but not the game itself: {path}. Setup needs a .nup with the game and its 2.0.0 update in it.",
  "check.romfs_no_table": "This release has no file list for game version {version}, so it cannot use a RomFS of loose files. Use a folder with the RomFS image (romfs.bin).",
- "check.release_incomplete": "The installer folder is incomplete; missing: {paths}. Unpack the release again.",
+ "check.release_incomplete": "Setup's own files are incomplete or mixed with another version: {paths}. Unpack the whole download again into a new, empty folder and start Setup from there.",
  "check.dest_not_folder": "The install location {path} is a file, not a folder.",
  "check.dest_not_empty": "The install folder {path} is not empty and holds no earlier installation. Choose an empty folder, or one that holds only the folders mods, logs and profile.",
  "check.lang_missing": "Choose the game language.",
