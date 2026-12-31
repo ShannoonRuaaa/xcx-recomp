@@ -229,6 +229,7 @@ typedef struct {
     char sha256[65];          // lowercase
     char file[160];           // its name on the page; may be empty
     char page[400];           // where it is; empty for an address that doesn't fit
+    int game_files;           // only a part of the mod, whose other files are in the library: it is installed from there
 } ModLibListed;               // a few KB each: an array of them on the heap
 #define MODLIB_LISTED 32
 // Those of the mod id (NULL: of every mod) with exactly this size (0: any), at most cap; the count. With a size, which is a file's that is

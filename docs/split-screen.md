@@ -71,5 +71,5 @@ The room is for this computer only: nothing about the network needs setting up, 
 it. To play with them, see [playing co-op with friends](coop-with-friends.md). How it works inside:
 `runtime/coop_couch.h`, and the [co-op add-on](sim-online/addon.md).
 
-The split screen follows [@m90403's launcher](https://github.com/m90403/xcx-coop-split-screen), which played the story
+The split screen follows [Fainted93's launcher](https://github.com/m90403/xcx-coop-split-screen), which played the story
 with two players on one PC first.

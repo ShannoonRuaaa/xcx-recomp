@@ -133,7 +133,15 @@ what is in `mods/`:
   the wrong type, or an id another entry already has, is left out.
 - Mods hosted in the library come file by file, each checked against the size and SHA-256 in the index: Lua mods, with
   the `mod.json`, texts, pictures and collections of their page, and mods that are a `mod.json` without a script (settings, rules or
-  collections).
+  collections). An entry with `"install": 2` may also bring [WebAssembly modules](wasm-mods.md) (`.wasm`, 1 MB each, with a `mod.json`
+  in the mod's own folder,
+  and no `mod.ini`), `text/<language>.json`, `text/words.json` and `tutorial/<name>.jpg`. A build that reads `index-4.json` but knows only
+  way 1 lists it as needing a newer version; the older lists never have it.
+  With `"install": 3` the mod's own files come from the library in the same way, and its game files from the zip on its author's page that
+  `"zip"` names (`url`, `sha256`, `size`; at most 1 GB). Of that zip an install takes `romfs/`, which it must have, and beside it `minimap/`,
+  `mapscreen/`, `collectopedia/`, `variants/` and `art/`; the rest, a script too, is left out (`mod_zip_unpack_game_files` in
+  `runtime/mod_zip.c`, `game_files_plan` in `installer/mod_layout.py`). Nothing is placed until both parts are there and checked. Picking that
+  zip as a file is refused, with the name of the mod to install from the library.
   Only those file names are accepted (`package_name` in `installer/mods.py`). Lua mods are on when listed in
   `mods/enabled.txt` and apply when the game starts; the others switch like game-file mods.
 - A mod that needs a capability the game doesn't have ([mod-state.md](mod-state.md)) shows what it needs, and Install is
@@ -489,7 +497,7 @@ python -m installer --rollback --dest GAME [--wait-pid PID] [--relaunch]
 - Each run writes `GAME/update/result.json`: `ok`, `action`, `from` and `to` (releases), `error` (a message id of
   `installer/text/en.json`, empty on success), `params` (the message's parameters, when it has any), `intact` (the
   build that was there is still in place), `exit`, `finished`. Builds also write the launcher's progress lines
-  (`--progress-lines`' format) to `GAME/update/progress.txt`; stdout carries the usual events. `--relaunch` starts the
+  (`--progress-lines`' format, without `wrong-input`) to `GAME/update/progress.txt`; stdout carries the usual events. `--relaunch` starts the
   game, detached, after a success and after a failure that left the old build intact, never after a refusal or a
   cancel that came while it waited for the game.
 - One helper runs per install at a time: `update/helper.lock` is locked by the operating system for the helper's life
@@ -520,7 +528,11 @@ python -m installer --game PATH --lang CODE --dest DIR [--root DIR] [--temp DIR]
 - For a launcher or a script (RecompLauncher passes them, `recomplauncher.json`): `--lang auto` keeps the language already in `xcx.ini`;
   `--dlss-file PATH` copies a DLSS library, only NVIDIA's release the download takes (`DLSS_SHA256`), instead of
   downloading one; `--fsr4` runs the FidelityFX step (step 8) as the window's row does, on by default there;
-  `--progress-lines` prints `progress 0.4 Text` lines instead of JSON events. Empty values
+  `--progress-lines` prints `progress 0.4 Text` lines instead of JSON events. When the folder or `.nup` given is the
+  wrong one (another game, another version, damaged), it also prints `wrong-input base <reason>` before it fails:
+  RecompLauncher then shows the reason beside the file and asks for another
+  (`WRONG_GAME` in `installer/events.py` lists the errors). A file or folder that Setup may not read, or that is gone,
+  gets no such line, since the player may have picked the right one. The output is UTF-8. Empty values
   (`--base=`, a launcher's input left empty) count as not given.
 - `recomplauncher.json` lists `xcx-install.done` as `prepare.done`, so RecompLauncher takes a folder without it as not
   built. `xcx-install.json` cannot say that by its presence: it is saved after every step. `prepare.keeps_copy` and
@@ -576,7 +588,7 @@ The unpacked release; `tools/make_release.py` assembles it and `--zip` packs it:
 
 ```
 XCX-Setup.exe        starts python/pythonw.exe -m installer.gui (installer/launcher/launcher.c, no console)
-installer/            the installer: steps, CLI, window, text catalog
+installer/            the installer: steps, CLI, window, text catalog; release-files.txt lists the package's files
 python/               Python 3.14.9 embeddable + numpy, lz4 (+ tkinter for the window)
 recomp/, tools/       the lifter and the build, check and shader scripts the steps run (copied from the repo)
 llvm/                 llvm-mingw, x86_64-only subset (Apache-2.0 with LLVM exception; mingw-w64 parts permissive)
@@ -591,6 +603,9 @@ xcx.ini.example, VERSION  the default ini; the release string (the repository's 
 release-notes.json   the "What's new" data, only in a package built from the version's own tag: v<VERSION>, or a candidate's test-<VERSION> ("Making a release")
 ```
 
+- `installer/release-files.txt` holds the size of every file in the folders the steps use (`installer/whole.py`). Check stops when one is
+  missing or has another size: an unpack that ended early or went over an older release's folder. To try a changed file
+  in an unpacked release, delete the list.
 - SDL3 comes from the upstream release, not MSYS2: MSYS2's DLL imports the LGPL libiconv.
 - Every bundled third-party piece gets a row in `THIRD_PARTY_NOTICES.md`.
 - The release contains nothing game-derived but the execution profile `tools/data/pgo/pgo-upd.profdata.xz` (run counts
@@ -678,7 +693,7 @@ contributors' section is only for releases.
 For a release (which branch, and what goes into a patch: [releasing.md](releasing.md)):
 
 1. On the release branch (`release-X.Y`), bump `VERSION`, run `python tools/gather_changelog.py --release <VERSION>`
-   (what goes on the What's new window's New features tab is in `changelog/highlights.md`: write it first; a run without
+   (what the What's new window shows beside the changes is in `changelog/highlights.md`: write it first; a run without
    `--release` lists what pull requests propose and the new mods), commit and push.
    The script prints the release notes from the `changelog/<PR>.md` files (grouped by area, in the release notes'
    order), adds them to the top of `CHANGELOG.md`, writes `release-notes.json` (the "What's new" data, with
@@ -725,7 +740,8 @@ script copies its output).
   the setup runs or builds reads its arguments and paths as UTF-8 through an `activeCodePage` manifest: xcx.exe (`runtime/xcx.rc`), ninja (upstream). The Python steps write
   their files and logs as UTF-8, and `build_game.py` quotes paths with spaces on its Ninja command lines.
 - A `.nup` whose data fails its hash checks or ends early stops the setup with `check.input_damaged`, which names the file
-  and asks to copy it again. A game that is gone midway (an unplugged drive) stops it with `check.input_missing`, and the
+  and asks to copy it again. A sound `.nup` of another game or of the Switch 2 Edition stops it with
+  `check.nup_other_game`, one with only add-on content with `check.nup_no_program`. A game that is gone midway (an unplugged drive) stops it with `check.input_missing`, and the
   installed ExeFS is replaced only by one that is whole. The installed RomFS goes only after the new one matched its
   hash, so a wrong game costs nothing; a write that fails after that needs the game again. When the install's `aoc` is a
   link, Setup replaces only the add-on content its record says it put there.

@@ -3232,6 +3232,7 @@ void mod_capabilities_publish(void) {
     plat_mutex_lock(&caps_lock);
     caps_published = 1;
     plat_mutex_unlock(&caps_lock);
+    romfs_mods_reload();   // a look at the list before this one gave no verdict on what a mod needs (romfs_mods.c, rebuild)
     caps_write();
 }
 

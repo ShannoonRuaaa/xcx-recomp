@@ -56,11 +56,14 @@
 #define LIBRARY "https://raw.githubusercontent.com/jmars125/xcx-recomp-mods/main/"
 #define INDEX_FORMAT 2
 #define INDEX_PAGES 4                  // index-4.json: every entry, with its page and what it needs from the game
-#define INSTALL_WAYS 1                 // the entries of index-4.json this build can install: "install" up to this
+#define INSTALL_WAYS 3                 // the entries of index-4.json this build can install: "install" up to this. 2: a hosted mod
+                                       // may also bring .wasm files, texts and a tutorial's pictures (package_name). 3: and has its
+                                       // game files in a zip on its own page ("zip"; mod_zip_unpack_game_files)
 #define INDEX_MAX (64u << 20)          // bytes of a list: MODLIB_ROWS entries with the largest page and files fit.
 #define ZIP_MAX ((uint64_t)1 << 30)   // a download the game unpacks in memory
 #define PACKAGE_FILES 64               // files of a mod hosted in the library
 #define PACKAGE_MAX ((uint64_t)16 << 20)   // their bytes together
+#define WASM_MAX ((uint64_t)1 << 20)   // bytes of a .wasm (wasm_check.c, FILE_MAX)
 #define PAGE_MAX 65536                 // bytes of an entry's "about"
 #define PART_NAMES 16
 
@@ -69,8 +72,12 @@ typedef struct { char id[33], name[96], description[400], file[160], page[400], 
 typedef struct {
     ModLibRow row;
     char url[400], sha256[65], path[128];
+    int has_zip;                           // "zip" is there, the game files of a hosted mod (way 3): 1, or -1 when it says no file the game can fetch
+    char zip_url[400], zip_sha256[65];
+    uint64_t zip_size;
     char download[16], archive[16];   // "manual" / "zip", "rar": entries of index format 3 this list can't install
     int has_parts;
+    int way;                               // "install"; 1 for an entry without one
     int later;                             // "install" is a way this build doesn't know: nothing else of it is judged
     int nparts;
     char pnames[PART_NAMES][64];   // the names of an entry's parts (those that don't hold the others), as the index spells them
@@ -229,11 +236,15 @@ static int string(Json *j, char *out, size_t cap) {
     return 1;
 }
 
+// A number without its fraction; one past 64 bits is the largest there is.
 static int number(Json *j, uint64_t *v) {
     ws(j);
     if (j->p >= j->end || !isdigit((unsigned char)*j->p)) return 0;
     uint64_t x = 0;
-    while (j->p < j->end && isdigit((unsigned char)*j->p)) x = x * 10 + (uint64_t)(*j->p++ - '0');
+    while (j->p < j->end && isdigit((unsigned char)*j->p)) {
+        const uint64_t d = (uint64_t)(*j->p++ - '0');
+        x = x > (UINT64_MAX - d) / 10 ? UINT64_MAX : x * 10 + d;
+    }
     while (j->p < j->end && strchr(".eE+-0123456789", *j->p)) j->p++;
     *v = x;
     return 1;
@@ -324,9 +335,30 @@ static int is_picture(const char *name) {
     return plain_path(name) && (ends_with(name, ".png") || ends_with(name, ".jpg"));
 }
 
+// A WebAssembly module in the package's root, with a name the game takes (mod_package.c, mod_draw.c, mod_screen_row.h).
+static int is_wasm(const char *name) {
+    const size_t n = strspn(name, "abcdefghijklmnopqrstuvwxyz0123456789_-");
+    return n >= 1 && n <= 58 && !strcmp(name + n, ".wasm");
+}
+
+// text/<language>.json and text/words.json (folder_text.c), and tutorial/<name>.jpg (tutorials_mod.c)
+static int is_text_or_tutorial(const char *name) {
+    if (!strncmp(name, "tutorial/", 9)) {
+        const size_t n = strspn(name + 9, "abcdefghijklmnopqrstuvwxyz0123456789_-");
+        return n >= 1 && !strcmp(name + 9 + n, ".jpg");
+    }
+    if (strncmp(name, "text/", 5) || !ends_with(name, ".json")) return 0;
+    const char *lang = name + 5;
+    const size_t n = strlen(lang) - 5;
+    char spelled[9];
+    if (!strcmp(lang, "words.json")) return 1;
+    return n <= 8 && mod_root_lang(lang, n, spelled) && !strncmp(lang, spelled, n);
+}
+
 // Whether a mod hosted in the library may bring a file of this name: its manifest, its script and what its page uses, in
-// the one spelling the game opens.
-static int package_name(const char *name) {
+// the one spelling the game opens. way: its entry's "install".
+static int package_name(const char *name, int way) {
+    if (way >= 2 && (is_wasm(name) || is_text_or_tutorial(name))) return 1;
     static const char *const whole[] = {"mod.ini", "mod.json", "main.lua", "info.ini", "LICENSE", "LICENSE.txt"};
     static const char *const docs[] = {"README.md", "README.*.md", "CHANGELOG.md", "CHANGELOG.*.md"};
     for (size_t i = 0; i < sizeof whole / sizeof *whole; i++)
@@ -563,11 +595,35 @@ static void own_files(Entry *e, Json parts_text, OwnPageFile *whole, int whole_o
     e->own = NULL;
 }
 
+static int fetchable(const char *url) {
+    return !strncmp(url, "https://", 8) || (!strncmp(url, "file:", 5) && getenv("XCX_MOD_TEST_FILES"));
+}
+
+// "zip", the game files of a hosted mod: {"url", "sha256", "size"}, all three.
+static void entry_zip(Json *j, Entry *e) {
+    int size_ok = 0, sha_ok = 0, url_ok = 0;
+    e->has_zip = -1;
+    if (!eat(j, '{')) { skip(j, 2); return; }
+    if (!eat(j, '}')) {
+        do {
+            char key[32];
+            if (!string(j, key, sizeof key) || !eat(j, ':')) { j->bad = 1; return; }
+            if (!strcmp(key, "url")) url_ok = own_text(j, e->zip_url, sizeof e->zip_url) && strlen(e->zip_url) + 1 < sizeof e->zip_url;
+            else if (!strcmp(key, "sha256")) sha_ok = own_text(j, e->zip_sha256, sizeof e->zip_sha256) && valid_sha(e->zip_sha256);
+            else if (!strcmp(key, "size")) size_ok = own_size(j, &e->zip_size) && e->zip_size <= ZIP_MAX;
+            else skip(j, 3);
+        } while (!j->bad && eat(j, ','));
+        if (!eat(j, '}')) j->bad = 1;
+    }
+    if (url_ok && sha_ok && size_ok && fetchable(e->zip_url)) e->has_zip = 1;
+}
+
 static void entry(Json *j, Entry *e) {
     Json parts_text = {0};
     OwnPageFile whole = {0};
     int page_ok = 0, size_ok = -1;   // -1: no size
     memset(e, 0, sizeof *e);
+    e->way = 1;
     if (!eat(j, '{')) { j->bad = 1; return; }
     if (eat(j, '}')) return;
     do {
@@ -594,6 +650,7 @@ static void entry(Json *j, Entry *e) {
         }
         else if (!strcmp(key, "file")) own_text(j, whole.file, sizeof whole.file);
         else if (!strcmp(key, "page")) page_ok = own_address(j, whole.page, sizeof whole.page);
+        else if (!strcmp(key, "zip")) entry_zip(j, e);
         else if (!strcmp(key, "pictures")) pictures(j, r);
         else if (!strcmp(key, "needs")) needs(j, r);
         else if (!strcmp(key, "requires")) entry_requires(j, e);
@@ -605,6 +662,7 @@ static void entry(Json *j, Entry *e) {
             if (!known) skip(j, 2);
             while (known && from < j->p) known = isdigit((unsigned char)*from++) != 0;   // a whole number
             e->later = !known || way > INSTALL_WAYS;
+            e->way = e->later ? 0 : (int)way;
             if (e->later) snprintf(r->unmet, sizeof r->unmet, "install");
         } else if (!strcmp(key, "about")) {
             ws(j);
@@ -631,37 +689,46 @@ static void entry(Json *j, Entry *e) {
 }
 
 // Whether the files of a mod hosted in the library are ones it may bring, and make a mod: a mod.ini or a mod.json, and a
-// main.lua for a script mod only (kind "lua").
+// script for a script mod only (kind "lua"): main.lua, or a .wasm, which goes with a mod.json alone. One in a mod of kind
+// "romfs" draws or has a page.
 static int package_ok(const Entry *e) {
     char want[80];
     snprintf(want, sizeof want, "mods/%s", e->row.id);
     if (!e->nfiles || e->nfiles > PACKAGE_FILES || strcmp(e->path, want)) return 0;
-    int ini = 0, json = 0, script = 0;
+    int ini = 0, json = 0, lua = 0, wasm = 0;
     uint64_t total = 0;
     for (int i = 0; i < e->nfiles; i++) {
         const PackageFile *f = &e->files[i];
-        if (!package_name(f->name) || !valid_sha(f->sha256) || f->size > PACKAGE_MAX) return 0;
+        if (!package_name(f->name, e->way) || !valid_sha(f->sha256) || f->size > (is_wasm(f->name) ? WASM_MAX : PACKAGE_MAX)) return 0;
         for (int k = 0; k < i; k++)
             if (!strcmp(e->files[k].name, f->name)) return 0;
-        ini |= !strcmp(f->name, "mod.ini"), json |= !strcmp(f->name, "mod.json"), script |= !strcmp(f->name, "main.lua");
+        ini |= !strcmp(f->name, "mod.ini"), json |= !strcmp(f->name, "mod.json"), lua |= !strcmp(f->name, "main.lua");
+        wasm |= is_wasm(f->name);
         total += f->size;
     }
-    if (total > PACKAGE_MAX) return 0;
-    return !strcmp(e->row.kind, "lua") ? script && (ini || json) : json && !ini && !script;
+    if (total > PACKAGE_MAX || (wasm && (ini || !json))) return 0;
+    return !strcmp(e->row.kind, "lua") ? (lua || wasm) && (ini || json) : json && !ini && !lua;
+}
+
+// A hosted mod: its files, and from way 3 on, and only then, the zip with its game files. A row then says that it changes some.
+static int hosted_ok(const Entry *e) {
+    if (e->url[0] || (e->way == 3 ? e->has_zip != 1 || e->row.no_files : e->has_zip)) return 0;
+    for (int i = 0; e->has_zip && i < e->nfiles; i++)
+        if (!strcmp(e->files[i].name, "mod.ini")) return 0;   // only a mod described by its mod.json is on as a script and as game files at once
+    return package_ok(e);
 }
 
 // Whether an entry is complete enough to install, by the rules of installer/mods.py. This list installs a mod hosted in
-// the library (its files, one by one) and one zip per mod, which it unpacks itself (mod_zip.c), so it refuses what only
+// the library (its files, one by one, and its game files from a zip) and one zip per mod, which it unpacks itself (mod_zip.c), so it refuses what only
 // XCX Setup installs: a mod downloaded from its own page ("download": "manual"), a mod in parts, and an archive other
 // than zip.
 static int usable(const Entry *e) {
     const ModLibRow *r = &e->row;
     if (!valid_id(r->id)) return 0;
-    if (!strcmp(r->kind, "lua") || (!strcmp(r->kind, "romfs") && e->nfiles)) return !e->url[0] && package_ok(e);
+    if (!strcmp(r->kind, "lua") || (!strcmp(r->kind, "romfs") && (e->nfiles || e->way == 3))) return hosted_ok(e);
     if (!strcmp(r->kind, "romfs"))
-        return !e->download[0] && !e->has_parts && (!e->archive[0] || !strcmp(e->archive, "zip")) &&
-               valid_sha(e->sha256) && r->size && (!strncmp(e->url, "https://", 8) ||
-               (!strncmp(e->url, "file:", 5) && getenv("XCX_MOD_TEST_FILES")));
+        return !e->download[0] && !e->has_parts && !e->has_zip && (!e->archive[0] || !strcmp(e->archive, "zip")) &&
+               valid_sha(e->sha256) && r->size && fetchable(e->url);
     return 0;
 }
 
@@ -710,8 +777,10 @@ static int parse_index_into(const char *text, size_t n, Entry *out, int cap, uin
                             entry_free(&e);
                         } else if ((own || (want != 2 && pointable(&e))) && !dup) {
                             e.row.in_library = 1;
-                            if (!e.row.size)   // hosted: its files together
+                            if (!e.row.size || e.has_zip == 1) {   // hosted: its files together
+                                e.row.size = e.zip_size;
                                 for (int i = 0; i < e.nfiles; i++) e.row.size += e.files[i].size;
+                            }
                             e.row.manual = !own;
                             if (later && strcmp(e.row.kind, "lua") && strcmp(e.row.kind, "romfs"))
                                 strcpy(e.row.kind, "romfs"), e.row.no_files = 1;   // one of the two the rows know, claiming nothing
@@ -1880,31 +1949,39 @@ static int quiet_room(uint64_t need) {
 }
 #define NO_ROOM "the disk doesn't have enough room"
 
+// A zip of the list, checked and unpacked into staged by one of the two in mod_zip.h.
+typedef const char *Unpack(const uint8_t *zip, size_t size, const char *folder);
+static const char *zip_job(const char *url, uint64_t size, const char *sha, const char *staged, Unpack *unpack) {
+    char path[4300];
+    snprintf(path, sizeof path, "%s.zip", staged);
+    const char *err = fetch_checked(url, path, size, sha);
+    if (!err) {
+        uint64_t got = 0, unpacked = 0;
+        uint8_t *zip = plat_file_read(path, &got);
+        if (zip && on_quiet) mod_zip_walk(zip, (size_t)got, add_size, NULL, &unpacked);   // a zip it doesn't like is the unpacking's to refuse
+        err = !zip ? "the download could not be read back" : on_quiet && !quiet_room(unpacked) ? NO_ROOM : unpack(zip, (size_t)got, staged);
+        if (err) fail(!zip || !strcmp(err, MOD_ZIP_NO_MEMORY) ? MODLIB_WHY_OTHER
+                      : !strcmp(err, MOD_ZIP_NOT_WRITTEN) ? write_why(size) : !strcmp(err, MOD_ZIP_SCRIPT) ? MODLIB_WHY_SCRIPT : MODLIB_WHY_BAD_FILE, err);
+        free(zip);
+    }
+    plat_fs_unlink(path);
+    return err;
+}
+
 static const char *install_job(const Entry *e, const char *staged) {
     const ModLibRow *r = &e->row;
-    char path[4300];
+    char path[4300], romfs[4300];
+    join(romfs, sizeof romfs, staged, "romfs");
     if (!e->nfiles) {
         if (r->size > ZIP_MAX) return fail(MODLIB_WHY_OTHER, "the mod is too large to install in game; use XCX Setup's Mods button");
-        snprintf(path, sizeof path, "%s.zip", staged);
-        const char *err = fetch_checked(e->url, path, r->size, e->sha256);
+        const char *err = zip_job(e->url, r->size, e->sha256, staged, mod_zip_unpack_romfs);
         if (!err) {
-            uint64_t size = 0, unpacked = 0;
-            uint8_t *zip = plat_file_read(path, &size);
-            if (zip && on_quiet) mod_zip_walk(zip, (size_t)size, add_size, NULL, &unpacked);   // a zip it doesn't like is the unpacking's to refuse
-            err = !zip ? "the download could not be read back" : on_quiet && !quiet_room(unpacked) ? NO_ROOM
-                       : mod_zip_unpack_romfs(zip, (size_t)size, staged);
-            if (err) fail(!zip || !strcmp(err, MOD_ZIP_NO_MEMORY) ? MODLIB_WHY_OTHER
-                          : !strcmp(err, MOD_ZIP_NOT_WRITTEN) ? write_why(r->size) : !strcmp(err, MOD_ZIP_SCRIPT) ? MODLIB_WHY_SCRIPT : MODLIB_WHY_BAD_FILE, err);
-            free(zip);
-            char romfs[4300];
-            join(romfs, sizeof romfs, staged, "romfs");
             // programs come from the library itself: a mod.json that names one would be a mod without it
-            if (!err && plat_fs_kind(romfs) != PLAT_FS_DIR && (!data_only(staged) || draws(staged)))
+            if (plat_fs_kind(romfs) != PLAT_FS_DIR && (!data_only(staged) || draws(staged)))
                 err = fail(draws(staged) || script_mod(staged) ? MODLIB_WHY_SCRIPT : MODLIB_WHY_BAD_FILE, "the zip has a script, a drawing or a page and no game files");
-            else if (!err && (script_mod(staged) || draws(staged)))
+            else if (script_mod(staged) || draws(staged))
                 err = fail(MODLIB_WHY_SCRIPT, MODLIB_NAMES_PROGRAM);
         }
-        plat_fs_unlink(path);
         return err;
     }
     for (int i = 0; i < e->nfiles; i++) {
@@ -1920,9 +1997,15 @@ static const char *install_job(const Entry *e, const char *staged) {
         if (err) return err;
         if (!on_quiet) bytes_before += f->size;
     }
+    if (e->has_zip) {   // last, since it is the large one; no name of a hosted file is one of what it holds (package_name), so neither writes over the other
+        const char *err = zip_job(e->zip_url, e->zip_size, e->zip_sha256, staged, mod_zip_unpack_game_files);
+        if (err) return err;
+        if (!on_quiet) bytes_before += e->zip_size;
+    }
     // the manifest is what makes it the kind the list says: the switch writes other lists for each
     snprintf(path, sizeof path, "%s/mod.ini", staged);
-    if (!strcmp(r->kind, "lua") ? plat_fs_kind(path) != PLAT_FS_FILE && !script_mod(staged) : !data_only(staged))
+    const int lua = !strcmp(r->kind, "lua"), ini = plat_fs_kind(path) == PLAT_FS_FILE;
+    if (e->has_zip ? ini || plat_fs_kind(romfs) != PLAT_FS_DIR || lua != script_mod(staged) : lua ? !ini && !script_mod(staged) : !data_only(staged))
         return fail(MODLIB_WHY_BAD_FILE, "its mod.json is not what the library says");
     return NULL;
 }
@@ -1960,8 +2043,9 @@ static int listed_no_coop(const ModLibRow *r) {
     return !strcmp(word, "never");
 }
 
-// library.ini of the mod in staged, which has all its other files; 0 when it can't be written whole.
-static int write_library_ini(const char *staged, const ModLibRow *row) {
+// library.ini of the mod in staged, which has all its other files; 0 when it can't be written whole. zip: the SHA-256 of the zip a hosted
+// mod has its game files from, else NULL.
+static int write_library_ini(const char *staged, const ModLibRow *row, const char *zip) {
     char text[2048], path[4300], content[65];
     if (!copy_digest(staged, content)) return 0;
     ModLibRow *r = malloc(sizeof *r);
@@ -1975,6 +2059,7 @@ static int write_library_ini(const char *staged, const ModLibRow *row) {
         n += snprintf(text + n, sizeof text - (size_t)n, "group = %s\ngroup_name = %s\npart = %s\nincludes = %s\n", r->group,
                       r->group_name[0] ? r->group_name : r->group, r->part, r->includes);
     if (listed_no_coop(r)) n += snprintf(text + n, sizeof text - (size_t)n, "coop = never\n");
+    if (zip) n += snprintf(text + n, sizeof text - (size_t)n, "zip = %s\n", zip);
     n += snprintf(text + n, sizeof text - (size_t)n, "content = %s\n", content);
     free(r);
     snprintf(path, sizeof path, "%s/library.ini", staged);
@@ -2510,6 +2595,8 @@ static void entry_files(const Entry *e, char out[65]) {
     sha256_init(&s);
     sha256_update(&s, (const uint8_t *)e->url, strlen(e->url) + 1);
     sha256_update(&s, (const uint8_t *)e->sha256, strlen(e->sha256) + 1);
+    sha256_update(&s, (const uint8_t *)e->zip_url, strlen(e->zip_url) + 1);
+    sha256_update(&s, (const uint8_t *)e->zip_sha256, strlen(e->zip_sha256) + 1);
     for (int i = 0; i < e->nfiles; i++) {
         sha256_update(&s, (const uint8_t *)e->files[i].name, strlen(e->files[i].name) + 1);
         sha256_update(&s, (const uint8_t *)e->files[i].sha256, 65);
@@ -2622,7 +2709,7 @@ static const char *set_fetch(int i, const Entry *e, const char *tried) {
     plat_file_mkdir_p(staged);
     bytes_before = 0, bytes_all = e->row.size;
     const char *err = set.given ? fill_job(i, staged) : install_job(e, staged);
-    if (!err && !write_library_ini(staged, &e->row)) err = fail(write_why(0), "its library.ini could not be written; is the disk full?");
+    if (!err && !write_library_ini(staged, &e->row, e->has_zip ? e->zip_sha256 : NULL)) err = fail(write_why(0), "its library.ini could not be written; is the disk full?");
     if (!err && !flush_tree(staged)) err = fail(write_why(0), "its files could not be written to the disk");
     if (err) rm_tree(staged);
     else memcpy(set.files[i], files, sizeof files);
@@ -3370,7 +3457,7 @@ const char *modlib_quiet_fetch(const char *id, char dir[4200]) {
     rm_tree(dir);
     plat_file_mkdir_p(dir);
     const char *err = install_job(&e, dir);
-    if (!err && !write_library_ini(dir, &e.row)) err = "its library.ini could not be written";
+    if (!err && !write_library_ini(dir, &e.row, e.has_zip ? e.zip_sha256 : NULL)) err = "its library.ini could not be written";
     if (!err && !flush_tree(dir)) err = "its files could not be written to the disk";
     if (err) rm_tree(dir);
     return err;
@@ -3607,14 +3694,16 @@ int modlib_listed(const char *id, uint64_t size, ModLibListed *out, int cap) {
             memcpy(l->file, f->file, sizeof l->file);
             memcpy(l->page, f->page, sizeof l->page);
         }
-        // The one archive of a mod the game downloads itself: the player may have fetched it in a browser (install_job says so of one that is too large).
-        if (size && size == e->row.size && n < cap && !e->nown && !e->nfiles && e->url[0] && valid_sha(e->sha256) && !strcmp(e->row.kind, "romfs") &&
-            valid_id(e->row.id) && (!id || !strcmp(e->row.id, id))) {
+        // The one archive of a mod the game downloads itself: the player may have fetched it in a browser (install_job says so of one that is
+        // too large). The zip of a hosted mod is only its game files.
+        if (size && size == (e->has_zip ? e->zip_size : e->row.size) && n < cap && !e->nown && (e->has_zip == 1 || (!e->nfiles && !strcmp(e->row.kind, "romfs") &&
+            e->url[0] && valid_sha(e->sha256))) && valid_id(e->row.id) && (!id || !strcmp(e->row.id, id))) {
             ModLibListed *l = &out[n++];
             memset(l, 0, sizeof *l);
             l->row = e->row;
             if (!l->row.name[0]) snprintf(l->row.name, sizeof l->row.name, "%s", e->row.id);
-            memcpy(l->sha256, e->sha256, sizeof l->sha256);
+            memcpy(l->sha256, e->has_zip ? e->zip_sha256 : e->sha256, sizeof l->sha256);
+            l->game_files = e->has_zip;
         }
     }
     plat_mutex_unlock(&lock);

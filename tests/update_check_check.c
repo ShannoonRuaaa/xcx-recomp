@@ -569,7 +569,7 @@ static void test_whats_new(const char *root) {
             k += snprintf(many + k, sizeof many - k, "%s{\"title\":\"A%d\",\"text\":\"t\",\"setting\":\"XCX_HDR\",\"opens\":\"catalog\"}", i ? "," : "", i);
         // a mod among them goes with the mods, unless they have it; one with no id, no name or a repeated one is left out
         k += snprintf(many + k, sizeof many - k, ",{\"title\":\"Old\",\"text\":\"line\",\"opens\":\"mod:old\"},{\"title\":\"Again\",\"text\":\"x\",\"opens\":\"mod:a\"},"
-                                                "{\"title\":\"Last\",\"text\":\"t\"}],\"mods\":[{\"id\":\"a\",\"name\":\"A\",\"tagline\":\"does\",\"author\":\"Me\",\"cover\":\"p/c.jpg\","
+                                                "{\"title\":\"Last\",\"text\":\"t\"}],\"mods\":[{\"id\":\"a\",\"name\":\"A\",\"tagline\":\"does\",\"author\":\"Me\",\"cover\":\"p/c.jpg\",\"category\":[\"battle\",4,\"classic\",\"visuals\"],"
                                                 "\"text\":{\"de\":{\"name\":\"D\",\"tagline\":\"tut\"},\"xx\":7}},{\"id\":\"b\"},{\"name\":\"B\"},7,{\"id\":\"a\",\"name\":\"A2\"}");
         for (int i = 0; i < 40; i++) k += snprintf(many + k, sizeof many - k, ",{\"id\":\"m%d\",\"name\":\"M%d\"}", i, i);
         snprintf(many + k, sizeof many - k, "]}");
@@ -583,6 +583,14 @@ static void test_whats_new(const char *root) {
         CHECK(w && w->mod_count == 42 && !strcmp(w->mod[0].name, "A") && !strcmp(w->mod[0].author, "Me") && !strcmp(w->mod[0].cover, "p/c.jpg"));
         CHECK(w && w->mod[0].text_count == 1 && !strcmp(w->mod[0].text[0].lang, "de") && !strcmp(w->mod[0].text[0].tagline, "tut"));
         CHECK(w && !strcmp(w->mod[40].id, "m39") && !strcmp(w->mod[41].id, "old") && !strcmp(w->mod[41].name, "Old") && !strcmp(w->mod[41].tagline, "line"));
+        CHECK(w && !strcmp(w->mod[0].category[0], "battle") && !strcmp(w->mod[0].category[1], "classic") && !w->mod[1].category[0][0]);
+        // what each contributor did goes by the name; one not among the contributors is left out
+        write_text(notes, "{\"version\":\"0.2.0\",\"mods\":[{\"id\":\"a\",\"name\":\"A\"}],\"contributors\":[\"Ann\",\"Bob\",\"Cy\",\"Dee\"],"
+                          "\"credits\":[{\"name\":\"Bob\",\"text\":\"Water\"},{\"name\":\"Dee\",\"text\":\"Grass\"},{\"name\":\"Cy\",\"github\":\"cy99\"},{\"name\":\"Zed\",\"text\":\"x\"},7]}");
+        wn_reset();
+        upd_whats_new_init(false);
+        w = upd_whats_new();
+        CHECK(w && w->people_count == 4 && !w->done[0][0] && !strcmp(w->done[1], "Water") && !w->done[2][0] && !strcmp(w->done[3], "Grass") && !strcmp(w->github[2], "cy99") && !w->github[1][0]);
         write_text(notes, "{\"version\":\"0.2.0\",\"mods\":[{\"id\":\"a\",\"name\":\"A\"}]}");
         wn_reset();
         upd_whats_new_init(false);

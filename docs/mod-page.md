@@ -100,9 +100,10 @@ The stats and the card, as the page draws them:
 is on too, by the `id` of that mod's card. The paragraph says what yours adds there. The page draws a card with the
 other mod's name and its state (On, Off or Not installed), your sentence, and a line saying it is optional. Pressing the
 card opens the other mod's page, when the catalog has it. Use it only for something yours
-really does with the other mod, never for one it needs (that is the card's `depends`), and only on your side: the
-other mod's page doesn't list it. Your page may show a picture of what it adds there, under the card. Put the cards
-under a heading of your own, such as `## Works with`, low on the page.
+really does with the other mod, never for one it needs (that is the card's `depends`). The other mod's page can list
+yours back when its author wants that, as the pages of Feats and Kill Chain do; its paragraph then says what your mod
+adds to it. Your page may show a picture of what your mod adds there, under the card. Put the cards under a heading of
+your own, such as `## Works with`, low on the page.
 
 ```markdown
 ## Works with

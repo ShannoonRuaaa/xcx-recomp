@@ -33,7 +33,7 @@ write where they mean to (see Cheat files). Items Not Used Up in Battle or Upgra
 stores after the count that empty the item's slot when the stack is no larger than the amount used, so a stack of one
 (often the case with Skell battle items) stays as well. EXP x0.5, EXP x2 and EXP x3 are the recomp's own as well:
 the EXP cheats' code with other multipliers. So is Hover in 0.5 m Steps: the code of Hover (on foot) with smaller steps
-and a slow rise while the button is held. The list is `tools/data/cheats/EC4ED46BBC4A9EBB.txt`.
+and a slow rise while the button is held. Bypass Ground Gear Level Requirement is new, and by Eaise. The list is `tools/data/cheats/EC4ED46BBC4A9EBB.txt`.
 The runtime embeds it and every install builds its code cheats into the game, so they need no files and no extra
 setup run. Values a cheat set stay where they are when it is switched off.
 

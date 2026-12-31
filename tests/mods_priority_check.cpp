@@ -68,7 +68,7 @@ __attribute__((weak)) int romfs_mods_move_to(const char *id, int place) {   // a
 }
 // the mods folder: what each mod is called in the merges' lines (runtime/bdat_merge_serve.c, label_of)
 __attribute__((weak)) const char *romfs_mods_dir(void) { return "m"; }
-__attribute__((weak)) uint8_t *plat_file_read(const char *path, uint64_t *size) {
+uint8_t *plat_file_read(const char *path, uint64_t *size) {
     const char *t = !strcmp(path, "m/other/library.ini") ? "id = other\r\nname = Other mod\r\n" :
                     !strcmp(path, "m/whole.piece/library.ini") ? "name = Whole mod: Piece\n" :
                     !strcmp(path, "m/whole/library.ini") ? "name=Whole mod" : nullptr;
@@ -171,7 +171,7 @@ const char *cfg_value(const char *) { return "en"; }
 unsigned cfg_version(void) { return 1; }
 const char *ov_language(void) { return "en-US"; }
 const char *plat_ui_language(void) { return "en"; }
-int plat_font_path(const char *, char *, size_t) { return 0; }
+int plat_font_path(const char *, char *, size_t, int, int *) { return 0; }
 int64_t plat_file_size(const char *) { return -1; }
 }
 // the catalog's launch pad at the top of the page (ui/catalog_window.cpp): not part of this test

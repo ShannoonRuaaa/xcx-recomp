@@ -58,7 +58,8 @@ const char *mod_file_error_text(const ModFileError *e) {
     return e->other == MOD_FILE_NO_GAME ? "the game's own files can't be read yet"
            : e->other == MOD_FILE_NOT_IT ? "the file is not the one the mod library lists"
            : e->other == MOD_FILE_NEEDS_GAME ? "it needs a newer version of the game"
-           : e->other == MOD_FILE_SCRIPT ? "a mod that runs a script can't be installed from a file" : "";
+           : e->other == MOD_FILE_SCRIPT ? "a mod that runs a script can't be installed from a file"
+           : e->other == MOD_FILE_LISTED ? "the file is only the game files of a mod of the mod library, which installs it whole" : "";
 }
 
 static int library_why(const ModFileError *e) {
@@ -71,7 +72,7 @@ static int library_why(const ModFileError *e) {
     default: return MODLIB_WHY_BAD_FILE;
     }
     if (e->other) return e->other == MOD_FILE_NOT_IT ? MODLIB_WHY_CHECKSUM : e->other == MOD_FILE_NEEDS_GAME ? MODLIB_WHY_NEEDS_GAME
-                              : e->other == MOD_FILE_SCRIPT ? MODLIB_WHY_SCRIPT : MODLIB_WHY_OTHER;
+                              : e->other == MOD_FILE_SCRIPT ? MODLIB_WHY_SCRIPT : e->other == MOD_FILE_LISTED ? MODLIB_WHY_BAD_FILE : MODLIB_WHY_OTHER;
     return e->layout == MOD_LAYOUT_NO_MEMORY ? MODLIB_WHY_OTHER : MODLIB_WHY_BAD_FILE;
 }
 
@@ -291,7 +292,7 @@ int mod_file_know(ModFile *f, const char *path, ModArchiveTick tick, void *ctx) 
             if (ok) know(path, f->size, f->mtime, sha);
         }
         for (int i = 0; ok && i < n && !f->sha256[0]; i++)
-            if (!strcmp(sha, all[i].sha256)) f->row = all[i].row, memcpy(f->sha256, sha, sizeof sha);
+            if (!strcmp(sha, all[i].sha256)) f->row = all[i].row, f->game_files = all[i].game_files, memcpy(f->sha256, sha, sizeof sha);
     }
     free(all);
     if (ok && !f->sha256[0]) own_row(f);
@@ -391,6 +392,10 @@ static int read_archive(ModFile *f, const char *path, const char *top, ModArchiv
     mod_layout_free(&f->layout);
     memset(&f->list, 0, sizeof f->list);
     f->read = f->picked = 0, f->unpacked = 0;
+    if (f->game_files) {
+        snprintf(err->detail, sizeof err->detail, "%s", f->row.name);
+        return err->other = MOD_FILE_LISTED, 0;
+    }
     if (!rom_archive_ready()) return err->other = MOD_FILE_NO_GAME, 0;
     if (!mod_archive_list(path, &f->list, tick, ctx, &ar)) {
         memset(&f->list, 0, sizeof f->list);
@@ -613,6 +618,16 @@ static int names_code(const char *staged, ModFileError *err) {
     return yes;
 }
 
+// Whether the library has the file as only the game files of a mod. Asked again here: whoever queued it may not have kept what mod_file_know said.
+static int only_game_files(const ModFile *f) {
+    ModLibListed *all = calloc(MODLIB_LISTED, sizeof *all);
+    const int n = all ? modlib_listed(f->row.id, (uint64_t)f->size, all, MODLIB_LISTED) : 0;
+    int yes = f->game_files;
+    for (int i = 0; i < n; i++) yes |= all[i].game_files && !strcmp(all[i].sha256, f->sha256);
+    free(all);
+    return yes;
+}
+
 static int fill_file(Install *in, ModFile *f, const char *staged, ModFileError *err) {
     ModArchiveError ar;
     char copy[4300], sha[65];
@@ -622,6 +637,10 @@ static int fill_file(Install *in, ModFile *f, const char *staged, ModFileError *
     in->base = 0;
     in->total = (uint64_t)f->size + (f->read ? f->unpacked : (uint64_t)f->size);
     snprintf(copy, sizeof copy, "%s.zip", staged);   // whatever it is: the name the library's clean-up knows
+    if (f->sha256[0] && only_game_files(f)) {
+        snprintf(err->detail, sizeof err->detail, "%s", f->row.name);
+        return err->other = MOD_FILE_LISTED, 0;
+    }
     if (f->sha256[0]) {   // copied and the copy hashed, so that what is unpacked is what the library lists
         if (!plat_file_stat(f->path, &size, &mtime)) return archive_error(err, MOD_AR_OPEN, "");
         if (size != f->size) return err->other = MOD_FILE_NOT_IT, 0;

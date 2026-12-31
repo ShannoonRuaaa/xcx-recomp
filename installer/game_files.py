@@ -23,6 +23,10 @@ def from_nup(path, temp):
         if exefs.exists():
             shutil.rmtree(exefs)
         nup.write_tree(found['exefs'], exefs)
+    except nup.OtherGame as e:   # nothing is wrong with the file: copying it again would not help
+        if e.parts:
+            raise InstallError('check.nup_no_program', path=str(path)) from None
+        raise InstallError('check.nup_other_game', path=str(path)) from None
     except nup.NupError as e:
         raise InstallError('check.input_damaged', input='game', path=str(path), detail=str(e)) from None
     files = sorted(found['romfs'].items(), key=lambda e: e[0].encode())
@@ -30,14 +34,15 @@ def from_nup(path, temp):
 
 
 def unreadable(e, game):
-    """What to say about an OSError of reading the game given: that it is gone or damaged. The temp folder (a .nup's ExeFS
-    is written there) and a full or read-only disk are not the game's fault: the error itself."""
+    """What to say about an OSError of reading the game given: that it is gone, held or off limits, or damaged. The temp
+    folder (a .nup's ExeFS is written there) and a full or read-only disk are not the game's fault: the error itself."""
     elsewhere = isinstance(e.filename, str) and not Path(e.filename).is_relative_to(game)
     if elsewhere or e.errno in (errno.ENOSPC, errno.EDQUOT, errno.EROFS):
         return e
     if not Path(game).exists():
         return InstallError('check.input_missing', input='game', path=str(game))
-    return InstallError('check.input_damaged', input='game', path=str(game), detail=e.strerror or str(e))
+    id = 'check.input_unreadable' if isinstance(e, PermissionError) else 'check.input_damaged'
+    return InstallError(id, input='game', path=str(game), detail=e.strerror or str(e))
 
 
 def still_there(found):
@@ -47,6 +52,17 @@ def still_there(found):
             raise InstallError('check.input_missing', input='game', path=str(found[name]))
 
 
+def may_read(game):
+    """Raise the OSError of a game that is there and cannot be read (held by another program, no right to open it):
+    is_nup and find take it for no game at all."""
+    if game.is_file():
+        with game.open('rb') as f:   # some locks and a failing disk stop only the read
+            f.read(4)
+    for folder in (game, game / 'exefs', game / 'romfs'):
+        if folder.is_dir():
+            next(folder.iterdir(), None)
+
+
 def look(game, temp):
     if not game.exists():
         raise InstallError('check.input_missing', input='game', path=str(game))
@@ -54,6 +70,7 @@ def look(game, temp):
         return from_nup(game, temp)
     found = extracted.find(game)
     if not found:
+        may_read(game)
         raise InstallError('check.game_not_supported', path=str(game))
     return found
 

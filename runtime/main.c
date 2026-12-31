@@ -57,6 +57,7 @@
 #include "pii_mask.h"
 #include "mod_safestart.h"
 #include "plan_log.h"
+#include "log_place.h"
 #include "run_marker.h"
 #include "state_log.h"
 #include "test_hooks.h"
@@ -69,11 +70,11 @@
 // ---- logging, tracing, hashing
 unsigned rt_trace;
 
-// Log file. A game run whose stderr is not a file already (started from Explorer, a shortcut or a console) also
-// writes its log to logs\xcx.log next to xcx.exe, so a player has one to attach to a report; run_game.py and
-// `2> file` keep their own file. Each start moves the earlier logs to xcx.1.log .. xcx.4.log. A file stops at 64 MiB
-// (XCX_TRACE can write that much). Lines from before log_open wait in a static buffer: mem_init runs first so that
-// nothing else lands in the guest address space, and an earlier open would put the CRT's heap there.
+// Log file. A game run also writes its log to logs\xcx.log next to xcx.exe, so a player has one to attach to a report;
+// run_game.py and `2> file` keep their own file (log_place.h). Each start moves the earlier logs to xcx.1.log ..
+// xcx.4.log. A file stops at 64 MiB (XCX_TRACE can write that much). Lines from before log_open wait in a static
+// buffer: mem_init runs first so that nothing else lands in the guest address space, and an earlier open would put the
+// CRT's heap there.
 #define LOG_KEEP 5
 #define LOG_CAP (64ull << 20)
 enum { LOG_EARLY, LOG_FILE, LOG_OFF };
@@ -172,19 +173,8 @@ int rt_crash_report_nth(int i, char *out, size_t cap) {
 // the main thread before the boot starts other threads.
 static void log_open(int game) {
     char dir[PLAT_PATH_MAX * 3], from[PLAT_PATH_MAX * 3 + 16], to[PLAT_PATH_MAX * 3 + 16];
-    char *cut = NULL;
-    if (game && !plat_stderr_path(dir, sizeof dir) && plat_exe_path(dir, sizeof dir)) {
-        cut = plat_last_sep(dir);
-        char *f = strrchr(dir, '/');
-        if (f > cut) cut = f;
-    }
-    const char *couch = getenv("XCX_COUCH_DIR");   // the second player's copy logs into its own folder (coop_couch.c)
-    if (game && couch && *couch) {
-        snprintf(dir, sizeof dir, "%s", couch);
-        cut = dir + strlen(dir);
-    }
-    if (cut && (size_t)(cut - dir) + sizeof "/logs" <= sizeof dir) {
-        strcpy(cut, "/logs");
+    const LogPlace place = log_place(game, dir, sizeof dir);
+    if (place == LOG_PLACE_OWN) {
         plat_file_mkdir_p(dir);
         for (int i = LOG_KEEP - 1; i > 0; i--) {   // xcx.3.log -> xcx.4.log, ..., xcx.log -> xcx.1.log
             if (i > 1) snprintf(from, sizeof from, "%s/xcx.%d.log", dir, i - 1);
@@ -194,11 +184,8 @@ static void log_open(int game) {
         }
         snprintf(g_log_path, sizeof g_log_path, "%s/xcx.log", dir);
         g_log_file = plat_append_open(g_log_path);
-        snprintf(g_crash_path, sizeof g_crash_path, "%s/crash.txt", dir);
-    } else if (plat_stderr_path(dir, sizeof dir) && (cut = plat_last_sep(dir))) {   // run_game.py, `2> file`
-        *cut = 0;
-        snprintf(g_crash_path, sizeof g_crash_path, "%s/crash.txt", dir);
     }
+    if (place != LOG_PLACE_NONE) snprintf(g_crash_path, sizeof g_crash_path, "%s/crash.txt", dir);
     if (!g_log_file) {
         __atomic_store_n(&g_log_state, LOG_OFF, __ATOMIC_RELEASE);
         return;
